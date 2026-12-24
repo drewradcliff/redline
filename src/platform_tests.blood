@@ -78,3 +78,11 @@ test "this machine answers the basics" {
         assert redline.platform.git(.Some("/usr/bin/true")) is .None
     }
 }
+
+test "relative paths start from the given directory" {
+    assert redline.platform.absolute("/a/b", ".") == "/a/b"
+    assert redline.platform.absolute("/a/b", "./git") == "/a/b/git"
+    assert redline.platform.absolute("/a/b", "c/git") == "/a/b/c/git"
+    assert redline.platform.absolute("/a/b", "../git") == "/a/b/../git"
+    assert redline.platform.absolute("/a/b", "/c/../git") == "/c/../git"
+}

@@ -48,6 +48,22 @@ no_git() {
   grep -q 'no working Git' err || { echo "FAIL no_git: no explanation"; return 1; }
   expect no_git 2 $rc
 }
+# Relative paths start from the caller's directory. A caller whose home is a symbolic link must not
+# have its real location published by that.
+relative() {
+  begin relative
+  mkdir real_home && ln -s real_home home && export HOME="$tmp/relative/home" || return 1
+  printf '#!/bin/sh\nexec git "$@"\n' >real_home/fakegit && chmod +x real_home/fakegit && cp real_home/fakegit . || return 1
+  try() { "$bin" run -n 1 --warmup 0 --json "$@" >"$tmp/relative/out" 2>"$tmp/relative/err" || { echo "FAIL relative: $*: $(tail -n 1 "$tmp/relative/err")"; return 1; }; }
+  try --workdir work --git ./fakegit || return 1
+  cd work && try --workdir . --git ../fakegit && try --workdir ../work --git git || return 1
+  grep -q '"program": "/.*/git"' ../out || { echo "FAIL relative: --git git does not record which Git ran"; return 1; }
+  cd ../real_home && try --workdir ../work --git ./fakegit || return 1
+  if grep -q real_home ../out; then echo "FAIL relative: the home directory is in the result"; return 1; fi
+  "$bin" run --git fakegit >../out 2>../err; rc=$?
+  grep -q '\./fakegit' ../err || { echo "FAIL relative: no hint for a bare name that is not on PATH"; return 1; }
+  expect relative 2 $rc
+}
 # interrupt NAME SIGNAL: sent once iterations are under way.
 interrupt() {
   begin "$1"
@@ -64,7 +80,8 @@ isolation >"$tmp/3" 2>&1 & c=$!
 no_git >"$tmp/4" 2>&1 & d=$!
 interrupt sigint INT >"$tmp/5" 2>&1 & e=$!
 interrupt sigterm TERM >"$tmp/6" 2>&1 & f=$!
+relative >"$tmp/7" 2>&1 & g=$!
 failed=0
-for p in $a $b $c $d $e $f; do wait "$p" || failed=1; done
-cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6"
+for p in $a $b $c $d $e $f $g; do wait "$p" || failed=1; done
+cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7"
 exit $failed
