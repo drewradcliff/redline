@@ -1,0 +1,76 @@
+namespace redline.runner_tests
+
+/// A quick run in `dir`.
+priv fn small(dir: str) -> redline.runner.Config {
+    redline.runner.Config { iterations: 2, warmup: 1, workdir: dir.clone(), shape: redline.testing.SMALL, commit: "" }
+}
+
+test "a run keeps raw samples, summarizes only measured iterations and cleans up" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = try { redline.runner.run(small(dir.path()))? } catch { redline.runner.Unready { message } => { assert message == ""; return } }
+        assert r.status is .Completed
+        assert r.iterations.len() == 3 && r.iterations[0].warmup && !r.iterations[1].warmup
+        assert r.git_start.samples_ns.len() == 20
+        assert r.summary.len() == redline.worktree.OPERATIONS.len() + 1
+        for row in r.summary { assert row.statistics.samples == 2 }
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a failing operation fails the run, stops it and cleans up" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let c = small(dir.path())
+        c.git = redline.testing.fake_git(tools.path(), "grep", "exit 4")?
+        let r = try { redline.runner.run(c)? } catch { redline.runner.Unready { message } => { assert message == ""; return } }
+        assert r.status is .Failed
+        assert r.iterations.len() == 1 && r.iterations[0].status is .Failed && r.iterations[0].total_ns is .None
+        assert r.summary.len() == 0
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+/// The user presses Ctrl-C as soon as anything looks.
+priv layer Pressed: std.sys.Signals needs { std.sys.Signals } {
+    fn try_recv(_w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } { .Some(.Int) }
+    ..
+}
+
+test "an interrupt ends the run as interrupted and cleans up" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Signals.Test, Pressed } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = try { redline.runner.run(small(dir.path()))? } catch { redline.runner.Unready { message } => { assert message == ""; return } }
+        assert r.status is .Interrupted
+        assert r.iterations.len() == 1 && r.summary.len() == 0
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a fixture that is not the expected one is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let c = small(dir.path())
+        c.commit = "0000000000000000000000000000000000000000"
+        let message = try { let _ = redline.runner.run(c)?; "" } catch { redline.runner.Unready { message } => message }
+        assert message.contains("not the expected")
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a machine without a usable Git or directory is unready" {
+    provide { std.sys.Host } {
+        let no_git = redline.runner.Config { git: "/nonexistent/git" }
+        let a = try { let _ = redline.runner.run(no_git)?; "" } catch { redline.runner.Unready { message } => message }
+        assert a.contains("no working Git")
+        let no_dir = redline.runner.Config { workdir: "/nonexistent/dir" }
+        let b = try { let _ = redline.runner.run(no_dir)?; "" } catch { redline.runner.Unready { message } => message }
+        assert b.contains("cannot create a workspace")
+    }
+}

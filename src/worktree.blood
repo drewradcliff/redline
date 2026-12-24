@@ -1,0 +1,171 @@
+/// The `git-worktree-lifecycle` workload: what a coding agent does to a checkout around its model
+/// calls. One iteration creates a worktree, searches it, edits files, reads the diff and removes it.
+///
+/// An iteration touches only its own worktree directory, so several can run at once later.
+namespace redline.worktree
+
+pub const NAME: str = "git-worktree-lifecycle"
+/// Raise this whenever the fixture, the operations or what is timed changes. Results with different
+/// versions are not comparable.
+pub const VERSION: u64 = 1
+
+pub const OPERATIONS: [str; 5] = ["worktree_add", "search", "edit", "diff", "worktree_remove"]
+
+/// One timed operation that completed and passed its check.
+@derive(Eq, Show, std.Json)
+pub struct Sample {
+    pub operation: str
+    pub duration_ns: u64
+}
+
+/// The operation that ended an iteration, and why.
+@derive(Eq, Show, std.Json)
+pub struct Failure {
+    pub operation: str
+    pub reason: str
+    pub detail: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Completed, Failed, Interrupted }
+
+/// One pass through the operations. `samples` holds only operations that passed.
+pub struct Iteration {
+    pub outcome: Outcome
+    pub samples: Vec<Sample>
+    pub failure: Option<Failure> = .None
+}
+
+/// Runs one iteration in a worktree named `slot`. `stop` is asked before each operation. Whatever
+/// happens, the worktree is gone afterwards or the iteration reports why it is not.
+pub fn run(f: redline.fixture.Fixture, slot: str, stop: () -> bool) -> Iteration needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let tree = std.path.join(std.path.join(f.root, "worktrees"), slot)
+    let samples: Vec<Sample> = []
+    for operation in OPERATIONS {
+        if stop() {
+            return Iteration { outcome: .Interrupted, samples, failure: discard(f, tree) }
+        }
+        let failed: Option<redline.exec.Failed> = try {
+            samples.push(Sample { operation: operation.clone(), duration_ns: perform(f, tree, operation)? })
+            .None
+        } catch { e => .Some(e) }
+        if failed is .Some(e) {
+            let _ = discard(f, tree)
+            let failure = Failure { operation: operation.clone(), reason: e.reason.code(), detail: e.detail.clone() }
+            return Iteration { outcome: .Failed, samples, failure: .Some(failure) }
+        }
+    }
+    Iteration { outcome: .Completed, samples }
+}
+
+/// Performs and times one operation, then checks its result outside the timed region.
+priv fn perform(f: redline.fixture.Fixture, tree: str, operation: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    if operation == "worktree_add" { return add(f, tree)? }
+    if operation == "search" { return search(f, tree)? }
+    if operation == "edit" { return edit(f, tree)? }
+    if operation == "diff" { return diff(f, tree)? }
+    remove(f, tree)?
+}
+
+priv fn add(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = f.git.run(f.repo, ["worktree", "add", "--quiet", "--detach", tree.clone(), f.commit.clone()])?
+    require(exists(std.path.join(tree, ".git"))?, "the worktree was not created")?
+    settle(f, tree)?
+    done.elapsed_ns
+}
+
+/// Makes the cost of `diff` independent of the clock, untimed. Git compares timestamps in whole
+/// seconds and rereads every file whose second is not older than its index's, so right after a
+/// checkout `diff` would take up to three times longer depending on where in a second the checkout
+/// fell. Dating the index two seconds ahead gives the state any later index refresh leaves behind.
+/// Edits still show, because each one changes its file's size.
+priv fn settle(f: redline.fixture.Fixture, tree: str) needs { std.sys.Fs, std.sys.Clock } fails { redline.exec.Failed } {
+    let slot = std.path.file_name_in(std.path.host_flavor(), tree) ?? ""
+    let index = std.path.join(f.repo, ".git/worktrees/$slot/index")
+    let ahead = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 2_000_000_000 }
+    try { std.sys.Fs.set_times(index, .Omit, .At(ahead))? } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "dating the worktree's index: $kind" },
+    }
+}
+
+priv fn search(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = f.git.run(tree, ["grep", "-n", "--no-color", "--fixed-strings", redline.fixture.MARKER])?
+    require(done.stdout == f.search_output, "the search did not find exactly the expected lines")?
+    done.elapsed_ns
+}
+
+/// Reads, changes and rewrites each file in this process, as an agent's edit tool does.
+priv fn edit(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { redline.exec.Failed } {
+    let started = std.sys.Clock.now()
+    let changed: u64 = 0
+    try {
+        for path in f.edits {
+            let full = std.path.join(tree, path)
+            let before = std.sys.Fs.read_text(full)?
+            let after = before.replace(redline.fixture.EDIT_FROM, redline.fixture.EDIT_TO)
+            redline.fixture.write_plain(full, after)?
+            if after.len() != before.len() { changed += 1 }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "editing a file: $kind" },
+        std.Malformed { .. } => fail redline.exec.Failed { reason: .Incorrect, detail: "a fixture file is not UTF-8" },
+    }
+    let elapsed_ns = std.sys.Clock.now() - started
+    require(changed == f.edits.len(), "an edit did not change its file")?
+    elapsed_ns
+}
+
+/// The diff check also proves the checkout: a file that was missing or wrong would show up in it.
+priv fn diff(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = f.git.run(tree, ["diff", "--no-color", "--no-ext-diff"])?
+    require(diff_matches(done.stdout, f.edits), "the diff does not hold exactly the expected edits")?
+    done.elapsed_ns
+}
+
+priv fn remove(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = f.git.run(f.repo, ["worktree", "remove", "--force", tree.clone()])?
+    require(!exists(tree)?, "the worktree directory is still there")?
+    done.elapsed_ns
+}
+
+/// Whether `patch` changes exactly `edits`, in order, with the expected line counts in each.
+pub fn diff_matches(patch: str, edits: [str]) -> bool {
+    let file: u64 = 0
+    let added: u64 = 0
+    let removed: u64 = 0
+    for line in patch.lines() {
+        if line.starts_with("+++ ") {
+            if file >= edits.len() || line != "+++ b/${edits[file]}" { return false }
+            file += 1
+        } else if line.starts_with("--- ") {
+            if file >= edits.len() || line != "--- a/${edits[file]}" { return false }
+        } else if line.starts_with("+") {
+            added += 1
+        } else if line.starts_with("-") {
+            removed += 1
+        }
+    }
+    file == edits.len() && added == file * redline.fixture.EDIT_ADDED && removed == file * redline.fixture.EDIT_REMOVED
+}
+
+/// Removes a worktree an unfinished iteration left, untimed. Answers why it could not.
+priv fn discard(f: redline.fixture.Fixture, tree: str) -> Option<Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        std.sys.Fs.remove_tree(tree)?
+        let _ = f.git.run(f.repo, ["worktree", "prune", "--expire=now"])?
+        .None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some(Failure { operation: "cleanup", reason: "io_error", detail: "removing the worktree: $kind" }),
+        redline.exec.Failed { reason, detail } => .Some(Failure { operation: "cleanup", reason: reason.code(), detail }),
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { redline.exec.Failed } {
+    try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "checking a path: $kind" },
+    }
+}
+
+priv fn require(ok: bool, detail: str) fails { redline.exec.Failed } {
+    if !ok { fail redline.exec.Failed { reason: .Incorrect, detail: detail.clone() } }
+}

@@ -1,0 +1,80 @@
+namespace redline.platform_tests
+
+test "macOS facts" {
+    let text = "kern.osproductversion: 27.2.1\nkern.osrelease: 27.2.0\nmachdep.cpu.brand_string: Apple M4\nhw.memsize: 17179869184\nhw.logicalcpu: 10\nhw.perflevel0.logicalcpu: 4\nhw.perflevel1.logicalcpu: 6\n"
+    let h = redline.platform.parse_sysctl(text)
+    assert h.os_version == .Some("27.2.1") && h.cpu_model == .Some("Apple M4")
+    assert h.memory_bytes == .Some(17179869184) && h.logical_cpus == .Some(10)
+    assert h.performance_cpus == .Some(4) && h.efficiency_cpus == .Some(6)
+}
+
+test "missing facts are unknown, not zero" {
+    let mac = redline.platform.parse_sysctl("")
+    assert mac.logical_cpus is .None && mac.memory_bytes is .None && mac.cpu_model is .None
+    let linux = redline.platform.parse_linux("", "", "")
+    assert linux.logical_cpus is .None && linux.memory_bytes is .None && linux.os_version is .None
+    assert redline.platform.parse_load("") is .None
+    assert redline.platform.parse_df("") is .None
+}
+
+test "Linux facts on x86-64" {
+    let cpu = "processor\t: 0\nmodel name\t: AMD Ryzen 9 9950X 16-Core Processor\n\nprocessor\t: 1\nmodel name\t: AMD Ryzen 9 9950X 16-Core Processor\n"
+    let h = redline.platform.parse_linux(cpu, "MemTotal:       65711172 kB\nMemFree: 1 kB\n", "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 26.04 LTS\"\n")
+    assert h.logical_cpus == .Some(2) && h.memory_bytes == .Some(67288240128)
+    assert h.cpu_model == .Some("AMD Ryzen 9 9950X 16-Core Processor") && h.os_version == .Some("Ubuntu 26.04 LTS")
+}
+
+test "Linux on ARM has CPUs without a model name" {
+    let h = redline.platform.parse_linux("processor\t: 0\nBogoMIPS\t: 48.00\n", "", "")
+    assert h.logical_cpus == .Some(1) && h.cpu_model is .None
+}
+
+test "power state" {
+    assert redline.platform.parse_pmset_mode(" sleep 1\n lowpowermode         0\n") == .Some("normal")
+    assert redline.platform.parse_pmset_mode(" lowpowermode 1\n") == .Some("low_power")
+    assert redline.platform.parse_pmset_mode(" powermode 2\n") == .Some("high_power")
+    assert redline.platform.parse_pmset_mode("") is .None
+    assert redline.platform.parse_pmset_source("Now drawing from 'AC Power'\n") == .Some("ac")
+    assert redline.platform.parse_pmset_source("Now drawing from 'Battery Power'\n") == .Some("battery")
+}
+
+test "file system type on macOS" {
+    let df = "Filesystem   1024-blocks      Used Available Capacity  Mounted on\n/dev/disk3s5   239362496 179577728  35244968    84%    /System/Volumes/Data\n"
+    let .Some(v) = redline.platform.parse_df(df) else { assert false; return }
+    assert v.mount == "/System/Volumes/Data" && v.free_bytes == 36090847232
+    let mounts = "/dev/disk3s1s1 on / (apfs, sealed, local)\n/dev/disk3s5 on /System/Volumes/Data (apfs, local)\n/dev/disk9 on /Volumes/My Disk (exfat, local)\n"
+    assert redline.platform.parse_filesystem(mounts, "/System/Volumes/Data") == .Some("apfs")
+    assert redline.platform.parse_filesystem(mounts, "/Volumes/My Disk") == .Some("exfat")
+    assert redline.platform.parse_filesystem(mounts, "/nowhere") is .None
+}
+
+test "file system type on Linux, where the last mount wins" {
+    let mounts = "/dev/nvme0n1p2 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /mnt/my\\040disk btrfs rw 0 0\n/dev/sdc1 / xfs rw 0 0\n"
+    assert redline.platform.parse_filesystem(mounts, "/tmp") == .Some("tmpfs")
+    assert redline.platform.parse_filesystem(mounts, "/") == .Some("xfs")
+    assert redline.platform.parse_filesystem(mounts, "/mnt/my disk") == .Some("btrfs")
+    let .Some(v) = redline.platform.parse_df("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sdb1 100 50 50 50% /mnt/my disk\n") else { assert false; return }
+    assert v.mount == "/mnt/my disk"
+}
+
+test "load average on both systems" {
+    assert redline.platform.parse_load("{ 1.98 1.93 1.92 }\n") == .Some(1.98)
+    assert redline.platform.parse_load("0.31 0.20 0.11 1/234 5678\n") == .Some(0.31)
+}
+
+test "Git versions" {
+    assert redline.platform.git_supported("2.54.0 (Apple Git-157)")
+    assert redline.platform.git_supported("2.32.0") && redline.platform.git_supported("3.0.0")
+    assert !redline.platform.git_supported("2.31.9") && !redline.platform.git_supported("nonsense")
+}
+
+test "this machine answers the basics" {
+    provide { std.sys.Host } {
+        let h = redline.platform.host()
+        assert h.logical_cpus is .Some(_) && h.memory_bytes is .Some(_) && h.architecture is .Some(_)
+        assert redline.platform.storage(std.sys.temp_dir()).filesystem is .Some(_)
+        assert redline.platform.load_average() is .Some(_)
+        assert redline.platform.git(.None) is .Some(_)
+        assert redline.platform.git(.Some("/usr/bin/true")) is .None
+    }
+}

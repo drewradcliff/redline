@@ -1,0 +1,239 @@
+/// What this machine is, read through unprivileged system tools and files. All operating system
+/// differences live here. A fact that cannot be read is `.None`, never a guess.
+///
+/// Hostnames, usernames, serial numbers and mount paths are never collected.
+namespace redline.platform
+
+@derive(Eq, Show, std.Json)
+pub struct Host {
+    pub os: str
+    pub os_version: Option<str> = .None
+    pub kernel_version: Option<str> = .None
+    pub architecture: Option<str> = .None
+    pub cpu_model: Option<str> = .None
+    pub logical_cpus: Option<u64> = .None
+    pub performance_cpus: Option<u64> = .None
+    pub efficiency_cpus: Option<u64> = .None
+    pub memory_bytes: Option<u64> = .None
+    /// macOS: `normal`, `low_power` or `high_power`. Linux: the CPU frequency governor.
+    pub power_mode: Option<str> = .None
+    /// `ac` or `battery`.
+    pub power_source: Option<str> = .None
+}
+
+/// The file system holding the benchmark's working directory.
+@derive(Eq, Show, std.Json)
+pub struct Storage {
+    pub filesystem: Option<str> = .None
+    pub free_bytes: Option<u64> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Git {
+    pub program: str
+    pub version: str
+    /// `/usr/bin/git` on macOS is a launcher that looks up the real Git on every call.
+    pub apple_launcher: bool
+}
+
+/// The oldest Git that honors `GIT_CONFIG_GLOBAL`, which isolation depends on.
+pub const MIN_GIT: (u64, u64) = (2, 32)
+
+pub fn host() -> Host needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let arch: Option<str> = match std.os.host_arch() {
+        .Some(.Aarch64) => .Some("arm64"),
+        .Some(.X86_64) => .Some("x86_64"),
+        .None => .None,
+    }
+    if std.os.target() is .MacOs {
+        let facts = parse_sysctl(output("sysctl", ["kern.osproductversion", "kern.osrelease", "machdep.cpu.brand_string", "hw.memsize", "hw.logicalcpu", "hw.perflevel0.logicalcpu", "hw.perflevel1.logicalcpu"]))
+        facts.architecture = arch
+        facts.power_mode = parse_pmset_mode(output("pmset", ["-g"]))
+        facts.power_source = parse_pmset_source(output("pmset", ["-g", "batt"]))
+        return facts
+    }
+    let facts = parse_linux(read("/proc/cpuinfo"), read("/proc/meminfo"), read("/etc/os-release"))
+    facts.architecture = arch
+    facts.kernel_version = nonempty(read("/proc/sys/kernel/osrelease"))
+    facts.power_mode = nonempty(read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"))
+    facts
+}
+
+pub fn storage(directory: str) -> Storage needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(volume) = parse_df(output("df", ["-Pk", directory.clone()])) else { return Storage {} }
+    let mounts = if std.os.target() is .MacOs { output("mount", []) } else { read("/proc/self/mounts") }
+    Storage { filesystem: parse_filesystem(mounts, volume.mount), free_bytes: .Some(volume.free_bytes) }
+}
+
+/// The one-minute load average.
+pub fn load_average() -> Option<f64> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    parse_load(if std.os.target() is .MacOs { output("sysctl", ["-n", "vm.loadavg"]) } else { read("/proc/loadavg") })
+}
+
+/// The Git to benchmark: `chosen`, or the first on `PATH`. `.None` when there is none that runs.
+pub fn git(chosen: Option<str>) -> Option<Git> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let program = match chosen {
+        .Some(p) => p.clone(),
+        .None => std.sys.which("git", .BinaryOnly) ?? "",
+    }
+    if program.is_empty() { return .None }
+    let version = output(program, ["--version"]).trim()
+    if !version.starts_with("git version ") { return .None }
+    .Some(Git {
+        apple_launcher: std.os.target() is .MacOs && program == "/usr/bin/git",
+        program,
+        version: version.replace("git version ", ""),
+    })
+}
+
+/// Whether `version` (`2.54.0 (Apple Git-157)`) is at least [[MIN_GIT]].
+pub fn git_supported(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() < 2 { return false }
+    let major = std.num.parse_u64(parts[0]) ?? 0
+    let minor = std.num.parse_u64(parts[1]) ?? 0
+    major > MIN_GIT.0 || major == MIN_GIT.0 && minor >= MIN_GIT.1
+}
+
+pub fn parse_sysctl(text: str) -> Host {
+    Host {
+        os: "macos",
+        os_version: field(text, "kern.osproductversion", ":"),
+        kernel_version: field(text, "kern.osrelease", ":"),
+        cpu_model: field(text, "machdep.cpu.brand_string", ":"),
+        logical_cpus: number(field(text, "hw.logicalcpu", ":")),
+        performance_cpus: number(field(text, "hw.perflevel0.logicalcpu", ":")),
+        efficiency_cpus: number(field(text, "hw.perflevel1.logicalcpu", ":")),
+        memory_bytes: number(field(text, "hw.memsize", ":")),
+    }
+}
+
+/// ARM kernels publish no model name, so `cpu_model` is often `.None` there.
+pub fn parse_linux(cpuinfo: str, meminfo: str, os_release: str) -> Host {
+    let cpus: u64 = 0
+    for line in cpuinfo.lines() {
+        if line.starts_with("processor") { cpus += 1 }
+    }
+    let memory: Option<u64> = match field(meminfo, "MemTotal", ":") {
+        .Some(amount) => match number(.Some(amount.replace("kB", "").trim())) {
+            .Some(kib) => .Some(kib * 1024),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let name: Option<str> = match field(os_release, "PRETTY_NAME", "=") {
+        .Some(quoted) => nonempty(quoted.replace("\"", "")),
+        .None => .None,
+    }
+    Host {
+        os: "linux",
+        os_version: name,
+        cpu_model: field(cpuinfo, "model name", ":"),
+        logical_cpus: if cpus > 0 { .Some(cpus) } else { .None },
+        memory_bytes: memory,
+    }
+}
+
+pub fn parse_pmset_mode(text: str) -> Option<str> {
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() == 2 && (words[0] == "lowpowermode" || words[0] == "powermode") {
+            if words[1] == "0" { return .Some("normal") }
+            if words[1] == "1" { return .Some("low_power") }
+            if words[1] == "2" { return .Some("high_power") }
+        }
+    }
+    .None
+}
+
+pub fn parse_pmset_source(text: str) -> Option<str> {
+    if text.contains("'AC Power'") { return .Some("ac") }
+    if text.contains("'Battery Power'") { return .Some("battery") }
+    .None
+}
+
+pub struct Volume {
+    pub mount: str
+    pub free_bytes: u64
+}
+
+/// The volume in `df -Pk` output. The mount path is the last column and may hold spaces.
+pub fn parse_df(text: str) -> Option<Volume> {
+    let lines = text.trim().lines()
+    if lines.len() != 2 { return .None }
+    let words = words_of(lines[1])
+    for i in 1..words.len() {
+        if words[i].ends_with("%") && i + 1 < words.len() {
+            let .Some(kib) = number(.Some(words[i - 1].clone())) else { return .None }
+            let mount = words[i + 1].clone()
+            for k in i + 2..words.len() { mount.push(" "); mount.push(words[k]) }
+            return .Some(Volume { mount, free_bytes: kib * 1024 })
+        }
+    }
+    .None
+}
+
+/// The type of the file system mounted at `mount`, from macOS `mount` output
+/// (`DEVICE on MOUNT (TYPE, ...)`) or Linux `/proc/self/mounts` (`DEVICE MOUNT TYPE ...`). A later
+/// line covers an earlier one.
+pub fn parse_filesystem(mounts: str, mount: str) -> Option<str> {
+    let found: Option<str> = .None
+    let escaped = mount.replace(" ", "\\040")
+    for line in mounts.lines() {
+        let parts = line.split(" on $mount (")
+        if parts.len() == 2 {
+            found = nonempty(parts[1].split(",")[0].replace(")", ""))
+        } else {
+            let words = words_of(line)
+            if words.len() >= 3 && words[1] == escaped { found = .Some(words[2].clone()) }
+        }
+    }
+    found
+}
+
+/// The first number in `{ 1.98 1.93 1.92 }` or `0.31 0.20 0.11 1/234 5678`.
+pub fn parse_load(text: str) -> Option<f64> {
+    for word in words_of(text) {
+        let value: Option<f64> = try { .Some(std.num.parse_f64(word)?) } catch { std.Malformed { .. } => .None }
+        if value is .Some(_) { return value }
+    }
+    .None
+}
+
+/// The value after `separator` on the first line whose key is exactly `key`.
+priv fn field(text: str, key: str, separator: str) -> Option<str> {
+    for line in text.lines() {
+        let at: u64 = line.find(separator) ?? continue
+        if line[0..at].trim() == key { return nonempty(line[at + separator.len()..line.len()]) }
+    }
+    .None
+}
+
+priv fn number(text: Option<str>) -> Option<u64> {
+    let .Some(t) = text else { return .None }
+    try { .Some(std.num.parse_u64(t.trim())?) } catch { std.Malformed { .. } | std.Overflow => .None }
+}
+
+priv fn nonempty(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+priv fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in line.replace("\t", " ").split(" ") {
+        if !word.is_empty() { out.push(word.clone()) }
+    }
+    out
+}
+
+/// A tool's stdout, or `""` when it fails: every caller treats missing output as an unknown fact.
+priv fn output(program: str, args: [str]) -> str needs { std.sys.Process, std.sys.Clock } {
+    let tool = redline.exec.Tool { program: program.clone(), env: ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"], timeout_ns: 10_000_000_000 }
+    let done: Option<redline.exec.Timed> = (try { tool.run("", args)? }).ok()
+    if done is .Some(t) { t.stdout.clone() } else { "" }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}

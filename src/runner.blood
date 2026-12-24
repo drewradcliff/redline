@@ -1,0 +1,132 @@
+/// Prepares a workspace, runs the workload's iterations and collects a [[redline.report.Result]].
+namespace redline.runner
+
+@derive(Eq, Show)
+pub struct Config {
+    pub iterations: u64 = 20
+    pub warmup: u64 = 3
+    /// Where the temporary workspace goes; empty for the system's temporary directory.
+    pub workdir: str = ""
+    /// The Git to run; empty for the first on `PATH`.
+    pub git: str = ""
+    pub shape: redline.fixture.Shape = redline.fixture.STANDARD
+    /// The commit the fixture must have; empty to accept any.
+    pub commit: str = redline.fixture.STANDARD_COMMIT
+}
+
+/// Why no benchmark could be run at all. Nothing was measured.
+pub struct Unready { pub message: str }
+
+/// How often `git --version` runs to measure the cost of starting Git.
+priv const SPAWN_SAMPLES: u64 = 20
+/// Free space a run needs, several times what the fixture and one worktree occupy.
+pub const MIN_FREE_BYTES: u64 = 500_000_000
+
+/// Runs the benchmark. The temporary workspace is removed on every return path.
+pub fn run(c: Config) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+    let chosen: Option<str> = if c.git.is_empty() { .None } else { .Some(c.git.clone()) }
+    let .Some(git) = redline.platform.git(chosen) else { fail Unready { message: "no working Git found; install Git or pass --git" } }
+    if !redline.platform.git_supported(git.version) {
+        fail Unready { message: "Git ${git.version} is too old; Redline needs ${redline.platform.MIN_GIT.0}.${redline.platform.MIN_GIT.1} or newer" }
+    }
+    let base = if c.workdir.is_empty() { std.sys.temp_dir() } else { c.workdir.clone() }
+    let storage = redline.platform.storage(base)
+    if storage.free_bytes is .Some(free) && free < MIN_FREE_BYTES {
+        fail Unready { message: "only ${free / 1_000_000} MB free in the working directory; Redline needs ${MIN_FREE_BYTES / 1_000_000} MB" }
+    }
+
+    let signals = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch {
+        std.sys.IoError { kind, .. } => fail Unready { message: "cannot watch for interrupts: $kind" },
+    }
+    defer close_signals(move signals)
+    let dir = try { std.r#test.TempDir.new_in(base, "redline")? } catch {
+        std.sys.IoError { kind, .. } => fail Unready { message: "cannot create a workspace in the working directory: $kind" },
+    }
+    defer remove_workspace(move dir)
+    measure(c, move git, move storage, dir.path(), signals)?
+}
+
+priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline.platform.Storage, root: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let started_at = std.time.format_rfc3339(std.sys.Clock.wall())
+    let load_before = redline.platform.load_average()
+
+    std.sys.Stdio.eprintln("redline: preparing a ${c.shape.files}-file repository")
+    let f = try { redline.fixture.prepare(root, c.shape, git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
+        redline.exec.Failed { detail, .. } => fail Unready { message: "cannot prepare the fixture: ${redline.report.redact(detail, root, home)}" },
+        std.sys.IoError { kind, .. } => fail Unready { message: "cannot prepare the fixture: $kind" },
+    }
+    if !c.commit.is_empty() && f.commit != c.commit {
+        fail Unready { message: "the fixture is commit ${f.commit}, not the expected ${c.commit}; results would not be comparable" }
+    }
+    let git_starts = spawn_samples(f)
+
+    std.sys.Stdio.eprintln("redline: running ${c.warmup} warmup and ${c.iterations} measured iterations")
+    let records: Vec<redline.report.Record> = []
+    let status: redline.report.Status = .Completed
+    for i in 0..c.warmup + c.iterations {
+        let it = redline.worktree.run(f, "agent-0", { => interrupted(signals) })
+        records.push(redline.report.record(it, i, i < c.warmup, root, home))
+        // The workload is deterministic, so a failure means something is broken, not unlucky.
+        if it.outcome is .Failed { status = .Failed; break }
+        if it.outcome is .Interrupted { status = .Interrupted; break }
+    }
+    let warnings: Vec<str> = []
+    try { f.verify_untouched()? } catch {
+        redline.exec.Failed { detail, .. } => {
+            if status is .Completed { status = .Failed }
+            warnings.push(redline.report.redact(detail, root, home))
+        },
+    }
+
+    git.program = redline.report.redact(git.program, root, home)
+    redline.report.assemble(redline.report.Inputs {
+        status,
+        started_at,
+        config: redline.report.Configuration {
+            iterations: c.iterations,
+            warmup_iterations: c.warmup,
+            concurrency: 1,
+            cache_state: "warm_uncontrolled",
+            command_timeout_ms: f.git.timeout_ns / 1_000_000,
+        },
+        fixture: redline.report.FixtureInfo { commit: f.commit.clone(), shape: c.shape, source_bytes: f.bytes, search_matches: f.search_matches, edited_files: f.edits.len() },
+        host: redline.platform.host(),
+        storage,
+        git,
+        load_before,
+        load_after: redline.platform.load_average(),
+        git_starts,
+        iterations: records,
+        warnings,
+    })
+}
+
+/// The time `git --version` takes: the floor under every Git operation, process creation included.
+/// The first start is discarded because it can include one-time checks.
+priv fn spawn_samples(f: redline.fixture.Fixture) -> Vec<u64> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<u64> = []
+    for i in 0..SPAWN_SAMPLES + 1 {
+        let elapsed: u64 = try { f.git.run("", ["--version"])?.elapsed_ns } catch { redline.exec.Failed { .. } => return [] }
+        if i > 0 { out.push(elapsed) }
+    }
+    out
+}
+
+priv fn interrupted(signals: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    let got: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(signals)? } catch { std.sys.IoError { .. } => .None }
+    got is .Some(_)
+}
+
+priv fn close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals, std.sys.Stdio } {
+    try { std.sys.Signals.close(move signals)? } catch { 
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("redline: could not stop watching for interrupts: $kind"),
+    }
+}
+
+priv fn remove_workspace(move dir: std.r#test.TempDir) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = dir.path()
+    try { std.r#test.TempDir.close(move dir)? } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("redline: could not remove $path: $kind"),
+    }
+}

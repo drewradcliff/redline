@@ -1,0 +1,46 @@
+/// Order statistics over raw nanosecond samples. Integer arithmetic only, so a stored sample set
+/// always summarizes to the same numbers on every platform.
+namespace redline.stats
+
+/// A summary of at least one sample.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Summary {
+    pub samples: u64
+    pub median_ns: u64
+    pub min_ns: u64
+    pub max_ns: u64
+    /// Median absolute deviation: the typical distance of a sample from the median.
+    pub mad_ns: u64
+}
+
+/// Summarizes `samples`, or `.None` when there are none: no data is never a zero.
+pub fn summarize(samples: [u64]) -> Option<Summary> {
+    if samples.len() == 0 { return .None }
+    let sorted = sorted_copy(samples)
+    let mid = median_sorted(sorted)
+    let distances: Vec<u64> = []
+    for s in sorted { distances.push(if s > mid { s - mid } else { mid - s }) }
+    distances.sort()
+    .Some(Summary {
+        samples: sorted.len(),
+        median_ns: mid,
+        min_ns: sorted[0],
+        max_ns: sorted[sorted.len() - 1],
+        mad_ns: median_sorted(distances),
+    })
+}
+
+priv fn sorted_copy(samples: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(samples.len())
+    for s in samples { out.push(s) }
+    out.sort()
+    out
+}
+
+/// The middle sample, or the mean of the middle two rounded down. `low + (high - low) / 2` cannot
+/// overflow.
+priv fn median_sorted(sorted: [u64]) -> u64 requires sorted.len() > 0 {
+    let half = sorted.len() / 2
+    if sorted.len() % 2 == 1 { return sorted[half] }
+    sorted[half - 1] + (sorted[half] - sorted[half - 1]) / 2
+}

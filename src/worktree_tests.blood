@@ -1,0 +1,131 @@
+namespace redline.worktree_tests
+
+priv fn never() -> bool { false }
+
+/// No worktree directory and no leftover registration.
+priv fn is_clean(f: redline.fixture.Fixture) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, redline.exec.Failed } {
+    let listed = f.git.run(f.repo, ["worktree", "list", "--porcelain"])?.stdout
+    let count: u64 = 0
+    for line in listed.lines() { if line.starts_with("worktree ") { count += 1 } }
+    count == 1 && std.sys.Fs.list(std.path.join(f.root, "worktrees"))?.len() == 0
+}
+
+test "fixture text and paths depend only on the shape" {
+    let shape = redline.testing.SMALL
+    assert redline.fixture.path_of(shape, 9) == "packages/p000/src/m0001/file00009.ts"
+    assert redline.fixture.text_of(shape, 3) == redline.fixture.text_of(shape, 3)
+    assert redline.fixture.text_of(shape, 3) != redline.fixture.text_of(shape, 4)
+    assert redline.fixture.text_of(shape, 10).contains(redline.fixture.MARKER)
+    assert !redline.fixture.text_of(shape, 11).contains(redline.fixture.MARKER)
+}
+
+test "preparing twice gives the same commit" {
+    provide { std.sys.Host } {
+        let a = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move a)
+        let b = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move b)
+        let one = redline.fixture.prepare(a.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        let two = redline.fixture.prepare(b.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        assert one.commit == two.commit && one.commit.len() == 40
+        assert one.edits.len() == 4 && one.search_matches == 4
+    }
+}
+
+test "an iteration runs every operation in order and leaves nothing behind" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let f = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        for _ in 0..2u64 {
+            let it = redline.worktree.run(f, "a", { => never() })
+            assert it.outcome is .Completed && it.failure is .None
+            assert it.samples.len() == redline.worktree.OPERATIONS.len()
+            for i in 0..it.samples.len() {
+                assert it.samples[i].operation == redline.worktree.OPERATIONS[i]
+                assert it.samples[i].duration_ns > 0
+            }
+            assert is_clean(f)?
+        }
+        f.verify_untouched()?
+    }
+}
+
+test "a command that exits nonzero fails the iteration and is not a sample" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        let bad = redline.testing.with_git(good, redline.testing.fake_git(dir.path(), "diff", "echo broken >&2; exit 9")?)
+        let it = redline.worktree.run(bad, "a", { => never() })
+        assert it.outcome is .Failed
+        assert it.samples.len() == 3
+        let .Some(why) = it.failure else { assert false; return }
+        assert why.operation == "diff" && why.reason == "nonzero_exit"
+        assert why.detail.contains("code(9)") && why.detail.contains("broken")
+        assert is_clean(good)?
+    }
+}
+
+test "a command that succeeds with the wrong answer fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        for command in ["grep", "diff"] {
+            let lying = redline.testing.with_git(good, redline.testing.fake_git(dir.path(), command, "echo nothing; exit 0")?)
+            let it = redline.worktree.run(lying, "a", { => never() })
+            assert it.outcome is .Failed
+            let .Some(why) = it.failure else { assert false; return }
+            assert why.reason == "incorrect_result"
+            assert is_clean(good)?
+        }
+    }
+}
+
+test "a command that hangs is killed and reported as a timeout" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        let slow = redline.testing.with_git(good, redline.testing.fake_git(dir.path(), "grep", "sleep 30")?)
+        slow.git.timeout_ns = 1_500_000_000
+        let started = std.sys.Clock.now()
+        let it = redline.worktree.run(slow, "a", { => never() })
+        assert std.sys.Clock.now() - started < 15_000_000_000
+        let .Some(why) = it.failure else { assert false; return }
+        assert why.operation == "search" && why.reason == "timed_out"
+        assert is_clean(good)?
+    }
+}
+
+test "a missing program is a spawn failure" {
+    provide { std.sys.Host } {
+        let tool = redline.exec.Tool { program: "/nonexistent/git", env: ["PATH=/usr/bin:/bin"] }
+        let reason: Option<redline.exec.Reason> = try { let _ = tool.run("", ["--version"])?; .None } catch { e => .Some(e.reason) }
+        assert reason == .Some(redline.exec.Reason.Spawn)
+    }
+}
+
+test "an interrupted iteration removes its worktree" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let f = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        let tree = std.path.join(dir.path(), "worktrees/a")
+        let it = redline.worktree.run(f, "a", { => std.sys.Fs.exists(tree) ?? false })
+        assert it.outcome is .Interrupted
+        assert it.samples.len() == 1
+        assert is_clean(f)?
+    }
+}
+
+test "the diff check accepts only the expected files and line counts" {
+    let edits: Vec<str> = ["a.ts"]
+    let good = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n-x\n+y\n+z\n"
+    assert redline.worktree.diff_matches(good, edits)
+    assert !redline.worktree.diff_matches("", edits)
+    assert !redline.worktree.diff_matches(good.replace("a.ts", "b.ts"), edits)
+    assert !redline.worktree.diff_matches("${good}+extra\n", edits)
+    assert !redline.worktree.diff_matches("$good$good", edits)
+}

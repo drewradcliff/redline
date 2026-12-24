@@ -1,0 +1,9 @@
+/// Redline: a hardware benchmark for agentic software development.
+Package {
+    name: "redline"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    src: "src"
+    entry: "redline.main"
+    caps: [.Fs, .Process, .Env, .Stdio, .Clock]
+}

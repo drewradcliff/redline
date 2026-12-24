@@ -1,0 +1,51 @@
+/// `redline doctor`: what this machine is and whether it can run the benchmark.
+namespace redline.doctor
+
+@derive(Eq, Show, std.Json)
+pub struct Report {
+    pub schema: str
+    pub redline_version: str
+    pub ready: bool
+    pub host: redline.platform.Host
+    pub storage: redline.platform.Storage
+    pub git: Option<redline.platform.Git>
+    pub problems: Vec<str>
+}
+
+pub fn examine() -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let git = redline.platform.git(.None)
+    let storage = redline.platform.storage(std.sys.temp_dir())
+    let found = problems(git, storage)
+    if git is .Some(g) { git = .Some(redline.platform.Git { program: redline.report.redact(g.program, "", std.sys.Env.var("HOME") ?? ""), version: g.version.clone(), apple_launcher: g.apple_launcher }) }
+    Report {
+        schema: "redline.doctor/1",
+        redline_version: redline.report.REDLINE_VERSION,
+        ready: found.is_empty(),
+        host: redline.platform.host(),
+        storage,
+        git,
+        problems: found,
+    }
+}
+
+/// What would stop `redline run`.
+pub fn problems(git: Option<redline.platform.Git>, storage: redline.platform.Storage) -> Vec<str> {
+    let out: Vec<str> = []
+    match git {
+        .None => out.push("no working Git on PATH"),
+        .Some(g) => if !redline.platform.git_supported(g.version) { out.push("Git ${g.version} is older than ${redline.platform.MIN_GIT.0}.${redline.platform.MIN_GIT.1}") },
+    }
+    if storage.free_bytes is .Some(free) && free < redline.runner.MIN_FREE_BYTES { out.push("less than ${redline.runner.MIN_FREE_BYTES / 1_000_000} MB free in the temporary directory") }
+    out
+}
+
+pub fn to_text(r: Report) -> str {
+    let out = "\nRedline ${r.redline_version}  doctor\n\n"
+    out.push(redline.report.host_text(r.host))
+    out.push(if r.git is .Some(g) { redline.report.git_text(g) } else { redline.report.row("Git", "not found") })
+    out.push(redline.report.storage_text(r.storage))
+    out.push("\n")
+    for p in r.problems { out.push("  problem: $p\n") }
+    out.push(if r.ready { "  Ready to run.\n\n" } else { "  Not ready.\n\n" })
+    out
+}

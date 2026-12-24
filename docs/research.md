@@ -1,0 +1,63 @@
+# Research
+
+Findings from December 2026: first Blood, then existing benchmarks.
+
+## Blood 0.0.22
+
+Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it on that machine. "Read" means it was only seen in Blood's source or documentation.
+
+| Capability | State | Detail |
+|---|---|---|
+| Running programs | Works | `std.sys.Process.run_status`: arguments, directory, environment, captured output, exit code or signal |
+| Time limits | Works | The child's whole process group is killed. The error is `TimedOut` |
+| Timing | Works | `std.sys.Clock.now` is monotonic and in nanoseconds. Start-to-exit times matched Python's |
+| Signals | Works | `std.sys.Signals` turns SIGINT and SIGTERM into values the program polls |
+| Files | Works | Reading, writing, timestamps, tree removal and safe temporary directories |
+| JSON | Works | `@derive(std.Json)`, including reading a result back |
+| Arguments | Works | `@derive(cli.Command)` provides subcommands, help, version and errors |
+| Tests | Works | Property tests, replaceable services and cached results |
+| CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset` and `/proc` |
+| Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either |
+| Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for the next milestone |
+| Building for Linux on a Mac | Partial | Both architectures compiled, but linking failed because Apple's linker cannot produce Linux programs |
+| CI | Read | Prebuilt compilers exist for macOS ARM64, Linux x86-64 and Linux ARM64 |
+
+### Limitations
+
+- **Pre-alpha.** Nothing is stable before 1.0, and 0.0.21 and 0.0.22 were released on consecutive days. The version is pinned.
+- **The ownership checker has gaps.** Blood's security policy says that it still accepts some unsafe programs.
+- **Batch running is unsuitable for timing.** `std.sys.run_batch` sleeps between checks for finished children. Redline does not use it.
+- **`std.sys.Fs.write` is not a plain write.** It also flushes to disk and renames. Redline opens and writes the file itself.
+- **`defer` does not run after a trap**, such as an out-of-range index, so a Redline bug of that kind would leave the workspace behind.
+- **`TempDir` is part of Blood's test library.** Redline relies on it in production because it checks more before deleting than a local version would.
+
+No limitation needed a native helper.
+
+## Existing work
+
+No tool was found that compares ordinary machines, across operating systems, on the development operations agents run. Benchmarking agents' work without a model is not new, though, and Redline should not claim it is.
+
+| Project | What it does | What Redline takes from it | How Redline differs |
+|---|---|---|---|
+| [Intel AgentSysPerf](https://github.com/intel/agentsysperf) | Replays recorded agent sessions and finds where a server CPU saturates | Reject runs that diverge; say what was not measured | Real Git work on developers' machines, not Linux servers |
+| [Metrum Agentic Bench](https://docs.metrum.ai/metrum-ai-bench/v4.2.0/docs/agentic-bench-methodology) | Counts the live agents a GPU server sustains | Count only verified work; validate one agent before many | No model or GPU |
+| [TraceLab](https://github.com/uw-syfi/TraceLab) | Traces of real coding agent sessions | Evidence for choosing later workloads and delays | TraceLab is a data set, not a benchmark |
+| [Replica](https://github.com/gabrielvfonseca/replica) | Times ways to create workspaces on APFS | Untimed preparation, a pinned fixture, a load check | More than creation, and not tied to one file system |
+| [Hyperfine](https://github.com/sharkdp/hyperfine) | Times whole commands | Warmups, no shell, raw samples in JSON | Times and checks each step of a sequence |
+| [pnpm-worktree-benchmark](https://github.com/krishhgg/pnpm-worktree-benchmark) | Worktree, install and build at 1, 4 and 8 at once on macOS | Compare rounds of agents, not single worktrees | Several operating systems |
+| [Docker's worktree check](https://docs.docker.com/desktop/features/vmm/performance-checks/git-worktree/) | Times worktree creation in a 47,000-file repository | Check the checkout outside the timed region | A full sequence on a generated repository |
+
+Blood's own `bbench` also compares commands, with careful statistics. Its interleaved ordering is a good model for `redline compare`.
+
+[fio](https://github.com/axboe/fio), [fs_mark](https://github.com/josefbacik/fs_mark) and [mdtest](https://github.com/hpc/ior) measure storage and metadata directly. They could help explain a Redline result, but they do not replace real work.
+
+### macOS and Linux
+
+**No controlled comparison of worktree or metadata speed on the same hardware was found.** APFS being slower than Linux file systems remains a hypothesis:
+
+- [A 2018 profile](https://gregoryszorc.com/blog/2018/10/29/global-kernel-locks-in-apfs/) blamed a global APFS lock for slow parallel directory reads. It used an old macOS version and different Linux hardware.
+- [Theo Browne's video](https://www.youtube.com/watch?v=9tGrhrVKCrE) describes a move to Linux machines. No transcript was available, so no figure from it is used here.
+
+### Not read
+
+Intel's catalog page did not render, so its public repository was used. Phoronix's [macOS and Linux comparison on an M4](https://www.phoronix.com/review/macos-gravity-linux-m4) refused automated access and is worth reading by hand. The Metrum page was read through a summarizing tool.

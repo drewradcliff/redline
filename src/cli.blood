@@ -1,0 +1,65 @@
+/// The command line: arguments in, output and an exit status out.
+namespace redline.cli
+
+/// Measure how fast this machine performs the development operations coding agents run.
+@derive(cli.Command, Eq, Show)
+@cli.Command(name: "redline", version: "0.1.0")
+pub enum Args {
+    @cli.Command(help: "Show this machine and check that the benchmark can run")
+    Doctor {
+        @cli.Command(help: "Print JSON")
+        json: bool,
+    },
+    @cli.Command(help: "Run the Git worktree lifecycle benchmark in a temporary repository")
+    Run {
+        @cli.Command(short: "n", default: "20", value_name: "N", help: "Measured iterations, 1 to 1000")
+        iterations: u64,
+        @cli.Command(default: "3", value_name: "N", help: "Unmeasured iterations to run first, 0 to 100")
+        warmup: u64,
+        @cli.Command(value_name: "DIR", help: "Put the temporary workspace here instead of the system's temporary directory")
+        workdir: Option<str>,
+        @cli.Command(value_name: "PATH", help: "Benchmark this Git instead of the first on PATH")
+        git: Option<str>,
+        @cli.Command(help: "Print the full result, raw samples included, as JSON")
+        json: bool,
+    },
+}
+
+/// Exit statuses.
+pub const OK: u8 = 0
+/// The workload failed; its timings are not valid.
+pub const FAILED: u8 = 1
+/// Bad arguments, or a machine that cannot run the benchmark.
+pub const UNREADY: u8 = 2
+pub const INTERRUPTED: u8 = 130
+
+pub fn parse(words: Vec<str>) -> Args fails { cli.Usage } {
+    let args = cli.parse<Args>(words)?
+    if args is .Run { iterations, warmup, .. } {
+        if iterations < 1 || iterations > 1000 { fail cli.refuse("--iterations must be from 1 to 1000") }
+        if warmup > 100 { fail cli.refuse("--warmup must be from 0 to 100") }
+    }
+    args
+}
+
+pub fn execute(args: Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    match args {
+        .Doctor { json } => {
+            let report = redline.doctor.examine()
+            let text = if json { "${std.json.format_pretty(std.json.encode(report))?}\n" } else { redline.doctor.to_text(report) }
+            std.sys.Stdio.write_out(text)?
+            if report.ready { OK } else { UNREADY }
+        },
+        .Run { iterations, warmup, workdir, git, json } => {
+            let config = redline.runner.Config { iterations, warmup, workdir: workdir.clone() ?? "", git: git.clone() ?? "" }
+            let result = try { redline.runner.run(config)? } catch {
+                redline.runner.Unready { message } => {
+                    std.sys.Stdio.eprintln("redline: $message")
+                    return UNREADY
+                },
+            }
+            std.sys.Stdio.write_out(if json { redline.report.to_json(result)? } else { redline.report.to_text(result) })?
+            match result.status { .Completed => OK, .Failed => FAILED, .Interrupted => INTERRUPTED }
+        },
+    }
+}

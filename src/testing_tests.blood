@@ -1,0 +1,25 @@
+/// Shared helpers for tests that run real Git in a temporary directory.
+namespace redline.testing
+
+/// A fixture small enough to prepare in every test: 40 files, 4 with the marker, 4 edited.
+pub const SMALL: redline.fixture.Shape = redline.fixture.Shape { files: 40, files_per_directory: 8, marker_every: 10, edit_every: 10, seed: 1 }
+
+pub const SEARCH_PATH: str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+
+/// Writes a `git` that runs `body` for the subcommand `command` and real Git otherwise.
+pub fn fake_git(dir: str, command: str, body: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "git-$command")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 493)?
+    let text = "#!/bin/sh\nif [ \"$$1\" = \"$command\" ]; then $body; fi\nexec git \"$$@\"\n"
+    let wrote: bool = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close(move fd)?
+    if !wrote { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+    path
+}
+
+/// `f` with its Git replaced by `program`.
+pub fn with_git(f: redline.fixture.Fixture, program: str) -> redline.fixture.Fixture {
+    let out = f.clone()
+    out.git.program = program.clone()
+    out
+}

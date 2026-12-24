@@ -1,0 +1,12 @@
+namespace redline
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } {
+    try {
+        let args = redline.cli.parse(std.os.args())?
+        redline.cli.execute(args)?
+    } catch {
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("redline: cannot write output: $kind"); 1 },
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("redline: cannot encode the result"); 1 },
+        usage => cli.report(usage),
+    }
+}

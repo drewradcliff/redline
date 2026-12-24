@@ -1,0 +1,43 @@
+# Working on Redline
+
+These instructions are for every contributor and coding agent. `CLAUDE.md` only includes this file.
+
+Redline is a benchmark. **A wrong number is worse than a missing one**, so measurement integrity comes before features, speed and polish.
+
+## Commands
+
+```sh
+make setup     # once: the pinned Blood compiler, into .toolchain
+make test      # after each change
+make verify    # before finishing: check, lint, tests, build, end-to-end
+```
+
+## Blood
+
+Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and changes without backward compatibility.
+
+- Do not write Blood from memory of Rust or Zig. Run `.toolchain/blood-0.0.22/blood guide list`, then `blood guide TOPIC`, or `blood map --sig 'std.path.*'` for exact signatures.
+- The version is pinned in `package.blood`, `scripts/bootstrap.sh` (with checksums) and `Makefile`. Change all three together, then re-run a benchmark comparison: a compiler change can move timings.
+- If Blood lacks something, record it in `docs/research.md` and use the narrowest workaround. Do not move the project to another language.
+
+## Measurement rules
+
+1. Time only the operation. Preparation, checks and cleanup stay outside the timed region.
+2. Check every operation's result. A failure is reported as a failure and never becomes a sample.
+3. Keep every raw sample in the JSON, and never drop outliers.
+4. An unknown fact is null, never zero or a guess.
+5. Changing the fixture, the operations, their order or what is timed needs a new `VERSION` in `src/worktree.blood`. Results from different versions are not comparable.
+6. Say what was observed. A slow operation does not show why it was slow.
+7. Do not run benchmarks while anything else is running, tests included.
+8. Never write a benchmark number that did not come from a real run.
+
+## Safety rules
+
+- Write only inside the workspace created by `runner.run`.
+- Start programs only through `redline.exec`, which sets a time limit and a fixed environment. Never let Git inherit the caller's environment: a stray `GIT_DIR` would point it at a real repository.
+- Pass any text that may hold a path through `redline.report.redact` before it reaches a result.
+- No network access, elevated privileges or uploads.
+
+## Where things are
+
+`docs/architecture.md` describes the modules. Tests sit beside the code as `src/*_tests.blood`; `scripts/e2e.sh` tests the built binary. Failure tests use a real `git` wrapper that fails, hangs or lies (`src/testing_tests.blood`), not a mock.

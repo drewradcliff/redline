@@ -1,0 +1,44 @@
+namespace redline.stats_tests
+
+test "no samples is no summary, not zero" {
+    let none: Vec<u64> = []
+    assert redline.stats.summarize(none) is .None
+}
+
+test "one sample is its own summary" {
+    let one: Vec<u64> = [7]
+    assert redline.stats.summarize(one) == .Some(redline.stats.Summary { samples: 1, median_ns: 7, min_ns: 7, max_ns: 7, mad_ns: 0 })
+}
+
+test "odd count takes the middle sample whatever the order" {
+    let xs: Vec<u64> = [90, 10, 30]
+    assert redline.stats.summarize(xs) == .Some(redline.stats.Summary { samples: 3, median_ns: 30, min_ns: 10, max_ns: 90, mad_ns: 20 })
+    assert xs[0] == 90
+}
+
+test "even count averages the middle two" {
+    let xs: Vec<u64> = [40, 10, 20, 31]
+    let .Some(s) = redline.stats.summarize(xs) else { assert false; return }
+    assert s.median_ns == 25
+}
+
+test "huge samples do not overflow the median" {
+    let xs: Vec<u64> = [std.u64.MAX, std.u64.MAX - 2]
+    let .Some(s) = redline.stats.summarize(xs) else { assert false; return }
+    assert s.median_ns == std.u64.MAX - 1
+}
+
+test "the summary brackets every sample" (seed: u64, mut random: std.Tape) {
+    let xs: Vec<u64> = []
+    for _ in 0..random.pick(40) + 1 { xs.push(random.pick(1_000_000)) }
+    let .Some(s) = redline.stats.summarize(xs) else { assert false; return }
+    let below: u64 = 0
+    let above: u64 = 0
+    for x in xs {
+        assert x >= s.min_ns && x <= s.max_ns
+        if x < s.median_ns { below += 1 }
+        if x > s.median_ns { above += 1 }
+    }
+    assert s.samples == xs.len()
+    assert below * 2 <= xs.len() && above * 2 <= xs.len()
+}

@@ -1,0 +1,95 @@
+/// Runs external programs in a fixed environment and times them.
+///
+/// Every child has a time limit, so it leads its own process group: a timeout kills the whole
+/// group, and a terminal's Ctrl-C reaches Redline (which cleans up) instead of the child.
+namespace redline.exec
+
+/// The longest any single child may run.
+pub const DEFAULT_TIMEOUT_NS: u64 = 120_000_000_000
+
+/// A program that did not do its job. `reason` is a stable code; `detail` is for people.
+@derive(Eq, Show)
+pub struct Failed {
+    pub reason: Reason
+    pub detail: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    /// The program could not be started, or its output could not be read.
+    Spawn
+    /// It ran past its time limit and was killed.
+    TimedOut
+    /// It ended with a nonzero status or a signal.
+    Exit
+    /// It succeeded but did not do what the workload requires.
+    Incorrect
+    /// Redline's own file access failed.
+    Io
+}
+
+pub fn Reason.code(r: Reason) -> str {
+    match r {
+        .Spawn => "spawn_failed",
+        .TimedOut => "timed_out",
+        .Exit => "nonzero_exit",
+        .Incorrect => "incorrect_result",
+        .Io => "io_error",
+    }
+}
+
+/// The wall time from just before the spawn to just after the reap, and the child's stdout.
+pub struct Timed {
+    pub elapsed_ns: u64
+    pub stdout: str
+}
+
+/// How children run: the program, its whole environment, and its time limit.
+pub struct Tool {
+    pub program: str
+    pub env: Vec<str>
+    pub timeout_ns: u64 = DEFAULT_TIMEOUT_NS
+}
+
+/// Runs `tool` with `args` in `cwd` (empty for the current directory). Only exit status 0 is a
+/// success; anything else fails, so a failed child can never become a timing sample.
+pub fn Tool.run(tool: Tool, cwd: str, args: [str]) -> Timed needs { std.sys.Process, std.sys.Clock } fails { Failed } {
+    let cmd = std.sys.command(tool.program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    if !cwd.is_empty() { std.sys.in_dir(mut cmd, cwd) }
+    cmd.env = .Some(tool.env.clone())
+    std.sys.timeout(mut cmd, tool.timeout_ns)
+
+    let what = describe(tool.program, args)
+    let started = std.sys.Clock.now()
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. } => fail Failed {
+            reason: .TimedOut,
+            detail: "$what: killed after ${tool.timeout_ns / 1_000_000} ms",
+        },
+        std.sys.IoError { kind, .. } => fail Failed { reason: .Spawn, detail: "$what: $kind" },
+    }
+    let elapsed_ns = std.sys.Clock.now() - started
+
+    if !(out.status is .Code(0)) {
+        fail Failed { reason: .Exit, detail: "$what: ${out.status}: ${first_line(out.stderr)}" }
+    }
+    Timed { elapsed_ns, stdout: out.stdout }
+}
+
+/// The program's name and first two arguments: enough to identify a step in an error message.
+priv fn describe(program: str, args: [str]) -> str {
+    let text = std.path.file_name_in(std.path.host_flavor(), program) ?? program.clone()
+    for i in 0..std.num.min<u64>(args.len(), 2) {
+        text.push(" ")
+        text.push(args[i])
+    }
+    text
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.lines() {
+        if !line.trim().is_empty() { return line.trim() }
+    }
+    "no error output"
+}

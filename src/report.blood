@@ -1,0 +1,258 @@
+/// The result document, and its JSON and terminal forms. Raw samples are always kept, so any
+/// summary can be recomputed or replaced later.
+namespace redline.report
+
+/// Raise the number when a field changes meaning or goes away.
+pub const SCHEMA: str = "redline.result/1"
+pub const REDLINE_VERSION: str = "0.1.0"
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Status { Completed, Failed, Interrupted }
+
+@derive(Eq, Show, std.Json)
+pub struct Result {
+    pub schema: str
+    pub redline_version: str
+    pub status: Status
+    pub started_at: str
+    pub workload: Workload
+    pub configuration: Configuration
+    pub fixture: FixtureInfo
+    pub environment: Environment
+    /// `git --version`, timed the same way as the workload's Git commands.
+    pub git_start: GitStart
+    pub iterations: Vec<Record>
+    /// Measured iterations that completed; no warmups, no failures.
+    pub summary: Vec<OperationSummary>
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Workload { pub name: str, pub version: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Configuration {
+    pub iterations: u64
+    pub warmup_iterations: u64
+    pub concurrency: u64
+    pub cache_state: str
+    pub command_timeout_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FixtureInfo {
+    pub commit: str
+    pub shape: redline.fixture.Shape
+    pub source_bytes: u64
+    pub search_matches: u64
+    pub edited_files: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Environment {
+    pub host: redline.platform.Host
+    pub storage: redline.platform.Storage
+    pub git: redline.platform.Git
+    pub load_average_before: Option<f64>
+    pub load_average_after: Option<f64>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GitStart { pub samples_ns: Vec<u64>, pub summary: Option<redline.stats.Summary> }
+
+@derive(Eq, Show, std.Json)
+pub struct Record {
+    pub index: u64
+    pub warmup: bool
+    pub status: Status
+    pub operations: Vec<redline.worktree.Sample>
+    /// The sum of the operations, present only when all of them completed.
+    pub total_ns: Option<u64>
+    pub failure: Option<redline.worktree.Failure>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OperationSummary { pub operation: str, pub statistics: redline.stats.Summary }
+
+/// The name of the summary row for a whole iteration.
+pub const TOTAL: str = "total"
+
+pub struct Inputs {
+    pub status: Status
+    pub started_at: str
+    pub config: Configuration
+    pub fixture: FixtureInfo
+    pub host: redline.platform.Host
+    pub storage: redline.platform.Storage
+    pub git: redline.platform.Git
+    pub load_before: Option<f64>
+    pub load_after: Option<f64>
+    pub git_starts: Vec<u64>
+    pub iterations: Vec<Record>
+    pub warnings: Vec<str>
+}
+
+/// Turns a finished iteration into its published record.
+pub fn record(it: redline.worktree.Iteration, index: u64, warmup: bool, root: str, home: str) -> Record {
+    let total: u64 = 0
+    for s in it.samples { total += s.duration_ns }
+    let failure: Option<redline.worktree.Failure> = match it.failure {
+        .Some(f) => .Some(redline.worktree.Failure { operation: f.operation.clone(), reason: f.reason.clone(), detail: redact(f.detail, root, home) }),
+        .None => .None,
+    }
+    Record {
+        index,
+        warmup,
+        status: match it.outcome { .Completed => .Completed, .Failed => .Failed, .Interrupted => .Interrupted },
+        operations: it.samples.clone(),
+        total_ns: if it.outcome is .Completed { .Some(total) } else { .None },
+        failure,
+    }
+}
+
+pub fn assemble(move i: Inputs) -> Result {
+    let summary = summarize(i.iterations)
+    let warnings = i.warnings.clone()
+    for w in cautions(i, summary) { warnings.push(w.clone()) }
+    Result {
+        schema: SCHEMA,
+        redline_version: REDLINE_VERSION,
+        status: i.status,
+        started_at: i.started_at.clone(),
+        workload: Workload { name: redline.worktree.NAME, version: redline.worktree.VERSION },
+        configuration: i.config.clone(),
+        fixture: i.fixture.clone(),
+        environment: Environment { host: i.host.clone(), storage: i.storage.clone(), git: i.git.clone(), load_average_before: i.load_before, load_average_after: i.load_after },
+        git_start: GitStart { summary: redline.stats.summarize(i.git_starts), samples_ns: i.git_starts.clone() },
+        iterations: i.iterations.clone(),
+        summary,
+        warnings,
+    }
+}
+
+/// One row per operation, then the total, over measured iterations that completed.
+pub fn summarize(iterations: [Record]) -> Vec<OperationSummary> {
+    let out: Vec<OperationSummary> = []
+    for name in redline.worktree.OPERATIONS {
+        let samples: Vec<u64> = []
+        for r in iterations {
+            if counted(r) {
+                for s in r.operations { if s.operation == name { samples.push(s.duration_ns) } }
+            }
+        }
+        if redline.stats.summarize(samples) is .Some(statistics) { out.push(OperationSummary { operation: name.clone(), statistics }) }
+    }
+    let totals: Vec<u64> = []
+    for r in iterations { if counted(r) && r.total_ns is .Some(t) { totals.push(t) } }
+    if redline.stats.summarize(totals) is .Some(statistics) { out.push(OperationSummary { operation: TOTAL, statistics }) }
+    out
+}
+
+priv fn counted(r: Record) -> bool { !r.warmup && r.status is .Completed }
+
+/// Conditions that make this result a weaker basis for comparison.
+priv fn cautions(i: Inputs, summary: [OperationSummary]) -> Vec<str> {
+    let out: Vec<str> = []
+    if i.load_before is .Some(load) && i.host.logical_cpus is .Some(cpus) && load > cpus.to_f64() / 4.0 {
+        out.push("the machine was busy before the run: load average above a quarter of its logical CPUs")
+    }
+    if i.host.power_source == .Some("battery") { out.push("running on battery power") }
+    if i.host.power_mode == .Some("low_power") || i.host.power_mode == .Some("powersave") { out.push("a reduced-power mode is active") }
+    if i.storage.filesystem == .Some("tmpfs") || i.storage.filesystem == .Some("ramfs") {
+        out.push("the working directory is in memory, not on a disk; use --workdir to measure a disk")
+    }
+    if i.git.apple_launcher { out.push("Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git") }
+    if i.config.iterations < 10 { out.push("fewer than 10 measured iterations") }
+    for row in summary {
+        if row.operation == TOTAL && row.statistics.mad_ns * 10 > row.statistics.median_ns {
+            out.push("iterations varied widely: median deviation above 10% of the median")
+        }
+    }
+    out
+}
+
+/// Removes this run's directory and the user's home directory from text that may be published.
+pub fn redact(text: str, root: str, home: str) -> str {
+    let out = if root.is_empty() { text.clone() } else { text.replace(root, "<workspace>") }
+    if home.len() > 1 { out.replace(home, "~") } else { out }
+}
+
+pub fn to_json(r: Result) -> str fails { std.json.Bad } {
+    let text = std.json.format_pretty(std.json.encode(r))?
+    text.push("\n")
+    text
+}
+
+pub fn to_text(r: Result) -> str {
+    let out = "\nRedline ${r.redline_version}  ${r.workload.name} v${r.workload.version}\n\n"
+    out.push(host_text(r.environment.host))
+    out.push(git_text(r.environment.git))
+    out.push(storage_text(r.environment.storage))
+    out.push(row("Fixture", "${r.fixture.shape.files} files, ${r.fixture.source_bytes / 1000} kB, commit ${r.fixture.commit[0..std.num.min<u64>(12, r.fixture.commit.len())]}"))
+    let measured: u64 = 0
+    for i in r.iterations { if counted(i) { measured += 1 } }
+    out.push(row("Iterations", "$measured of ${r.configuration.iterations} measured, after ${r.configuration.warmup_iterations} warmup; one at a time, warm caches"))
+    if r.git_start.summary is .Some(s) { out.push(row("Git start", "${ms(s.median_ns)} ms median for git --version, included in each Git operation")) }
+
+    if r.summary.len() > 0 {
+        out.push("\n  ${left("Operation (ms)", 18)}${right("median", 10)}${right("min", 10)}${right("max", 10)}${right("mad", 10)}\n")
+        for o in r.summary {
+            let s = o.statistics
+            out.push("  ${left(o.operation, 18)}${right(ms(s.median_ns), 10)}${right(ms(s.min_ns), 10)}${right(ms(s.max_ns), 10)}${right(ms(s.mad_ns), 10)}\n")
+        }
+    }
+    for i in r.iterations {
+        if i.failure is .Some(f) { out.push("\n  Iteration ${i.index} failed in ${f.operation} (${f.reason}): ${f.detail}\n") }
+    }
+    if r.warnings.len() > 0 { out.push("\n") }
+    for w in r.warnings { out.push("  note: $w\n") }
+    if r.status is .Interrupted { out.push("\n  Interrupted: this result is incomplete.\n") }
+    if r.status is .Failed { out.push("\n  FAILED: do not use these timings.\n") }
+    out.push("\n")
+    out
+}
+
+pub fn host_text(h: redline.platform.Host) -> str {
+    let out = row("System", "${h.os} ${h.os_version ?? "(version unknown)"}, ${h.architecture ?? "unknown architecture"}")
+    let cores = if h.performance_cpus is .Some(p) && h.efficiency_cpus is .Some(e) { " ($p performance, $e efficiency)" } else { "" }
+    let count = if h.logical_cpus is .Some(n) { "$n logical CPUs" } else { "CPU count unknown" }
+    out.push(row("CPU", "${h.cpu_model ?? "model unknown"}, $count$cores"))
+    out.push(row("Memory", if h.memory_bytes is .Some(b) { "${gib(b)} GiB" } else { "unknown" }))
+    out.push(row("Power", "${h.power_mode ?? "mode unknown"}, ${h.power_source ?? "source unknown"}"))
+    out
+}
+
+pub fn git_text(g: redline.platform.Git) -> str { row("Git", "${g.version} at ${g.program}") }
+
+pub fn storage_text(s: redline.platform.Storage) -> str {
+    let free = if s.free_bytes is .Some(b) { "${gib(b)} GiB free" } else { "free space unknown" }
+    row("Workspace", "${s.filesystem ?? "unknown file system"}, $free")
+}
+
+pub fn row(label: str, value: str) -> str { "  ${left(label, 12)}$value\n" }
+
+/// Nanoseconds as milliseconds with two decimals, rounded to nearest.
+pub fn ms(ns: u64) -> str {
+    let hundredths = (ns + 5_000) / 10_000
+    let cents = hundredths % 100
+    "${hundredths / 100}.${if cents < 10 { "0" } else { "" }}$cents"
+}
+
+priv fn gib(bytes: u64) -> str {
+    let tenths = bytes / 107_374_182
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+priv fn left(text: str, width: u64) -> str {
+    let out = text.clone()
+    for _ in std.num.min<u64>(text.len(), width)..width { out.push(" ") }
+    out
+}
+
+priv fn right(text: str, width: u64) -> str {
+    let out = ""
+    for _ in std.num.min<u64>(text.len(), width)..width { out.push(" ") }
+    out.push(text)
+    out
+}
