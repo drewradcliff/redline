@@ -28,6 +28,7 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 - **The ownership checker has gaps.** Blood's security policy says that it still accepts some unsafe programs.
 - **Batch running is unsuitable for timing.** `std.sys.run_batch` sleeps between checks for finished children. Redline does not use it.
 - **`std.sys.Fs.write` is not a plain write.** It also flushes to disk and renames. Redline opens and writes the file itself.
+- **`std.sys.cwd` needs C-level access** that only `main` has. Redline resolves `.` with `std.sys.Fs.resolve` instead.
 - **`defer` does not run after a trap**, such as an out-of-range index, so a Redline bug of that kind would leave the workspace behind.
 - **`TempDir` is part of Blood's test library.** Redline relies on it in production because it checks more before deleting than a local version would.
 

@@ -70,12 +70,19 @@ pub fn load_average() -> Option<f64> needs { std.sys.Fs, std.sys.Process, std.sy
     parse_load(if std.os.target() is .MacOs { output("sysctl", ["-n", "vm.loadavg"]) } else { read("/proc/loadavg") })
 }
 
-/// The Git to benchmark: `chosen`, or the first on `PATH`. `.None` when there is none that runs.
+/// `path`, taken from the directory `cwd` when it is relative. `..` stays for the system to follow,
+/// because folding it here would go wrong after a symbolic link.
+pub fn absolute(cwd: str, path: str) -> str {
+    if std.path.is_abs(path) { return path.clone() }
+    let full = std.path.join(cwd, path)
+    if path.split("/").contains("..") { full } else { std.path.normalize(full) }
+}
+
+/// The Git to benchmark: the absolute path `chosen`, or a name to look up on `PATH`, `git` unless
+/// `chosen` gives another. `.None` when there is none that runs.
 pub fn git(chosen: Option<str>) -> Option<Git> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
-    let program = match chosen {
-        .Some(p) => p.clone(),
-        .None => std.sys.which("git", .BinaryOnly) ?? "",
-    }
+    let name = if chosen is .Some(c) { c.clone() } else { "git" }
+    let program = if name.contains("/") { name } else { std.sys.which(name, .BinaryOnly) ?? "" }
     if program.is_empty() { return .None }
     let version = output(program, ["--version"]).trim()
     if !version.starts_with("git version ") { return .None }

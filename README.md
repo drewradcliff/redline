@@ -30,7 +30,7 @@ build/redline run --json > result.json
 | `-n`, `--iterations N` | Measured iterations, 1 to 1000 (default 20) |
 | `--warmup N` | Unmeasured iterations first, 0 to 100 (default 3) |
 | `--workdir DIR` | Where the temporary workspace goes. This chooses the disk and file system being measured |
-| `--git PATH` | Benchmark this Git instead of the first on `PATH` |
+| `--git PATH` | Benchmark this Git instead of the first on `PATH`. A name without a slash is looked up on `PATH`, so use `./git` for a file in the current directory |
 | `--json` | Print the whole result, raw samples included |
 
 Progress goes to stderr and results to stdout. Exit statuses are 0 for a valid result, 1 when the workload failed, 2 when the arguments are wrong or the machine cannot run it, and 130 when interrupted.
