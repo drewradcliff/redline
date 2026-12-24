@@ -31,7 +31,7 @@ main ─ cli ─┬─ doctor ─────────────┐
 
 **Cleanup is enforced by the compiler.** The workspace (`std.test.TempDir`) and the signal watcher are linear values: code that could return without releasing them does not compile. `TempDir` also refuses to delete anything it did not create.
 
-**The workload supplies its own expected answers.** The fixture generator knows which lines the search must print and which files the diff must show, so checks compare exact results instead of exit statuses.
+**The workload supplies its own expected answers.** The fixture generator knows which lines the search must print and the whole patch the diff must show, so checks compare exact results instead of exit statuses.
 
 **System facts come from standard tools and `/proc`,** not foreign function calls. This keeps the package free of unsafe code, and the parsers are tested on both systems' output from either one.
 

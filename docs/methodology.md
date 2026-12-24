@@ -13,7 +13,7 @@ This describes `git-worktree-lifecycle` version 1 and result schema `redline.res
 | `worktree_add` | `git worktree add --detach` | The worktree exists |
 | `search` | `git grep -n --fixed-strings` for one identifier | Output equals the 50 expected lines |
 | `edit` | Read, change and rewrite 16 files inside Redline | Every file changed |
-| `diff` | `git diff` | Exactly the 16 edits appear, which also proves the checkout was complete and correct |
+| `diff` | `git diff` | The whole patch equals the expected one, computed without Git: every path, line and blob ID. Git may shorten the IDs |
 | `worktree_remove` | `git worktree remove --force` | The directory is gone |
 
 `total` is the sum of the five. It leaves out checks and Redline's own work between operations. After the last iteration, Redline confirms that the main repository is unchanged.
