@@ -83,6 +83,24 @@ test "a command that succeeds with the wrong answer fails the iteration" {
     }
 }
 
+test "a diff with the right files and line counts but the wrong content fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = redline.fixture.prepare(dir.path(), redline.testing.SMALL, "git", redline.testing.SEARCH_PATH)?
+        // An added line, a removed line, a context line and a blob ID.
+        for swap in ["s/^+export const revisedBy.*/+wrong/", "s/^-export const revision.*/-wrong/", "s/^ export function.*/ wrong/", "s/^index ......./index 0000000/"] {
+            let lying = redline.testing.with_git(good, redline.testing.fake_git(dir.path(), "diff", "git \"$$@\" | sed '$swap'; exit 0")?)
+            let it = redline.worktree.run(lying, "a", { => never() })
+            assert it.outcome is .Failed
+            assert it.samples.len() == 3
+            let .Some(why) = it.failure else { assert false; return }
+            assert why.operation == "diff" && why.reason == "incorrect_result"
+            assert is_clean(good)?
+        }
+    }
+}
+
 test "a command that hangs is killed and reported as a timeout" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
@@ -120,12 +138,37 @@ test "an interrupted iteration removes its worktree" {
     }
 }
 
-test "the diff check accepts only the expected files and line counts" {
-    let edits: Vec<str> = ["a.ts"]
-    let good = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n-x\n+y\n+z\n"
-    assert redline.worktree.diff_matches(good, edits)
-    assert !redline.worktree.diff_matches("", edits)
-    assert !redline.worktree.diff_matches(good.replace("a.ts", "b.ts"), edits)
-    assert !redline.worktree.diff_matches("${good}+extra\n", edits)
-    assert !redline.worktree.diff_matches("$good$good", edits)
+test "blob IDs are the ones Git computes" {
+    assert redline.fixture.blob_id("") == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    assert redline.fixture.blob_id("hello\n") == "ce013625030ba8dba906f756967f9e9ca394464a"
+}
+
+test "the diff check rejects a change to any line" {
+    let good = redline.fixture.patch_of("a.ts", redline.fixture.text_of(redline.testing.SMALL, 0))
+    let want = "$good${redline.fixture.patch_of("b.ts", redline.fixture.text_of(redline.testing.SMALL, 1))}"
+    assert redline.worktree.diff_matches(want, want)
+    let lines = want.split("\n")
+    assert lines.len() == 25
+    for skip in 0..lines.len() {
+        let changed = ""
+        for i in 0..lines.len() {
+            if i > 0 { changed.push("\n") }
+            changed.push(lines[i])
+            if i == skip { changed.push("x") }
+        }
+        assert !redline.worktree.diff_matches(changed, want)
+    }
+    assert !redline.worktree.diff_matches("", want)
+    assert !redline.worktree.diff_matches(good, want)
+    assert !redline.worktree.diff_matches("$want$good", want)
+    assert !redline.worktree.diff_matches(want.replace("\n", "\r\n"), want)
+}
+
+test "the diff check allows shortened blob IDs and nothing looser" {
+    let want = "index 0123456789abcdef0123456789abcdef01234567..89abcdef0123456789abcdef0123456789abcdef 100644\n"
+    assert redline.worktree.diff_matches("index 0123456..89abcdef0 100644\n", want)
+    assert !redline.worktree.diff_matches("index 012345..89abcde 100644\n", want)
+    assert !redline.worktree.diff_matches("index 0123457..89abcde 100644\n", want)
+    assert !redline.worktree.diff_matches("index 0123456..89abcdf 100644\n", want)
+    assert !redline.worktree.diff_matches("index 0123456..89abcde 100755\n", want)
 }

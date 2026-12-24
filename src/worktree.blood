@@ -115,10 +115,10 @@ priv fn edit(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, s
     elapsed_ns
 }
 
-/// The diff check also proves the checkout: a file that was missing or wrong would show up in it.
+/// The check compares the whole patch, so an edit that was missing, wrong or extra fails it.
 priv fn diff(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
     let done = f.git.run(tree, ["diff", "--no-color", "--no-ext-diff"])?
-    require(diff_matches(done.stdout, f.edits), "the diff does not hold exactly the expected edits")?
+    require(diff_matches(done.stdout, f.diff_output), "the diff does not hold exactly the expected edits")?
     done.elapsed_ns
 }
 
@@ -128,24 +128,29 @@ priv fn remove(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs,
     done.elapsed_ns
 }
 
-/// Whether `patch` changes exactly `edits`, in order, with the expected line counts in each.
-pub fn diff_matches(patch: str, edits: [str]) -> bool {
-    let file: u64 = 0
-    let added: u64 = 0
-    let removed: u64 = 0
-    for line in patch.lines() {
-        if line.starts_with("+++ ") {
-            if file >= edits.len() || line != "+++ b/${edits[file]}" { return false }
-            file += 1
-        } else if line.starts_with("--- ") {
-            if file >= edits.len() || line != "--- a/${edits[file]}" { return false }
-        } else if line.starts_with("+") {
-            added += 1
-        } else if line.starts_with("-") {
-            removed += 1
-        }
+/// Whether `patch` is `expected` line for line, allowing only for Git shortening the blob IDs.
+pub fn diff_matches(patch: str, expected: str) -> bool {
+    let got = patch.split("\n")
+    let want = expected.split("\n")
+    if got.len() != want.len() { return false }
+    for i in 0..want.len() {
+        if got[i] != want[i] && !index_matches(got[i], want[i]) { return false }
     }
-    file == edits.len() && added == file * redline.fixture.EDIT_ADDED && removed == file * redline.fixture.EDIT_REMOVED
+    true
+}
+
+/// Whether `got` is the `index OLD..NEW MODE` line `want` with each ID cut to 7 or more digits.
+priv fn index_matches(got: str, want: str) -> bool {
+    let g = got.split(" ")
+    let w = want.split(" ")
+    if g.len() != 3 || w.len() != 3 || w[0] != "index" || g[0] != w[0] || g[2] != w[2] { return false }
+    let short = g[1].split("..")
+    let full = w[1].split("..")
+    if short.len() != 2 || full.len() != 2 { return false }
+    for i in 0..2u64 {
+        if short[i].len() < 7 || !full[i].starts_with(short[i]) { return false }
+    }
+    true
 }
 
 /// Removes a worktree an unfinished iteration left, untimed. Answers why it could not.

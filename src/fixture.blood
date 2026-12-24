@@ -28,10 +28,6 @@ pub const MARKER: str = "resolveWorkspaceSession"
 pub const EDIT_FROM: str = "export const revision = 1\n"
 pub const EDIT_TO: str = "export const revision = 2\nexport const revisedBy = \"redline\"\n"
 
-/// Lines an edit adds and removes, as Git counts them.
-pub const EDIT_ADDED: u64 = 2
-pub const EDIT_REMOVED: u64 = 1
-
 /// Isolation and determinism for every Git command. This file is the only configuration Git reads.
 priv const GIT_CONFIG: str = """
     [user]
@@ -68,6 +64,8 @@ pub struct Fixture {
     /// Exactly what `git grep -n` must print.
     pub search_output: str
     pub search_matches: u64
+    /// Exactly what `git diff` must print after the edits, but with whole blob IDs.
+    pub diff_output: str
 }
 
 /// The path of file `i`. Zero padding makes generation order Git's order.
@@ -97,6 +95,26 @@ pub fn text_of(shape: Shape, i: u64) -> str {
     out
 }
 
+/// The patch `git diff` prints for the edit to a file holding `before`, worked out without Git. The
+/// edit is always on line 2, so its hunk is the start of the file. Git shortens the blob IDs.
+pub fn patch_of(path: str, before: str) -> str {
+    let after = before.replace(EDIT_FROM, EDIT_TO)
+    let lines = before.split("\n")
+    let out = "diff --git a/$path b/$path\nindex ${blob_id(before)}..${blob_id(after)} 100644\n--- a/$path\n+++ b/$path\n@@ -1,5 +1,6 @@\n"
+    out.push(" ${lines[0]}\n-$EDIT_FROM")
+    for line in EDIT_TO.lines() { out.push("+$line\n") }
+    for i in 2..5u64 { out.push(" ${lines[i]}\n") }
+    out
+}
+
+/// The ID Git gives a file holding `text`.
+pub fn blob_id(text: str) -> str {
+    let hash = std.crypto.Sha1.new()
+    hash.update(std.bytes.of_str("blob ${text.len()}\0"))
+    hash.update(std.bytes.of_str(text))
+    std.enc.hex_str(hash.finish())
+}
+
 /// Writes the repository under `root`, which must be an empty directory this run owns, and
 /// commits it. `git_program` is the Git to use and `search_path` the `PATH` it sees.
 pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> Fixture needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed, std.sys.IoError } {
@@ -112,13 +130,17 @@ pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> F
     let edits: Vec<str> = []
     let search_output = ""
     let search_matches: u64 = 0
+    let diff_output = ""
     for i in 0..shape.files {
         let path = path_of(shape, i)
         let text = text_of(shape, i)
         if i % shape.files_per_directory == 0 { std.sys.Fs.make_dir_all(std.path.join(repo, directory_of(shape, i)))? }
         write_plain(std.path.join(repo, path), text)?
         bytes += text.len()
-        if i % shape.edit_every == 0 { edits.push(path.clone()) }
+        if i % shape.edit_every == 0 {
+            edits.push(path.clone())
+            diff_output.push(patch_of(path, text))
+        }
         if i % shape.marker_every == 0 {
             let number: u64 = 0
             for line in text.lines() {
@@ -137,7 +159,7 @@ pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> F
     // A cloned repository is packed; two thousand loose objects would not resemble one.
     let _ = git.run(repo, ["repack", "-a", "-d", "--quiet"])?
     let commit = git.run(repo, ["rev-parse", "HEAD"])?.stdout.trim()
-    Fixture { root: root.clone(), repo, git, commit, bytes, edits, search_output, search_matches }
+    Fixture { root: root.clone(), repo, git, commit, bytes, edits, search_output, search_matches, diff_output }
 }
 
 /// Fails unless the repository is still exactly as `prepare` left it.
