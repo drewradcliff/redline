@@ -73,6 +73,14 @@ interrupt() {
   grep -q Interrupted out || { echo "FAIL $1: the result does not say so"; return 1; }
   expect "$1" 130 $rc
 }
+# Nothing runs after the last removal, so an interrupt during it must be noticed at the end.
+last_sigint() {
+  begin last_sigint
+  printf '#!/bin/sh\nif [ "$1 $2" = "worktree remove" ]; then kill -INT $PPID; fi\nexec git "$@"\n' >git && chmod +x git || return 1
+  "$bin" run -n 1 --warmup 0 --json --workdir work --git ./git >out 2>err; rc=$?
+  grep -q '^  "status": "interrupted"' out || { echo "FAIL last_sigint: the result does not say so"; return 1; }
+  expect last_sigint 130 $rc
+}
 
 usage >"$tmp/1" 2>&1 & a=$!
 json >"$tmp/2" 2>&1 & b=$!
@@ -81,7 +89,8 @@ no_git >"$tmp/4" 2>&1 & d=$!
 interrupt sigint INT >"$tmp/5" 2>&1 & e=$!
 interrupt sigterm TERM >"$tmp/6" 2>&1 & f=$!
 relative >"$tmp/7" 2>&1 & g=$!
+last_sigint >"$tmp/8" 2>&1 & h=$!
 failed=0
-for p in $a $b $c $d $e $f $g; do wait "$p" || failed=1; done
-cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7"
+for p in $a $b $c $d $e $f $g $h; do wait "$p" || failed=1; done
+cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8"
 exit $failed
