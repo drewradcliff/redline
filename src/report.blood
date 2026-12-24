@@ -207,7 +207,7 @@ pub fn to_text(r: Result) -> str {
     }
     if r.warnings.len() > 0 { out.push("\n") }
     for w in r.warnings { out.push("  note: $w\n") }
-    if r.status is .Interrupted { out.push("\n  Interrupted: this result is incomplete.\n") }
+    if r.status is .Interrupted { out.push("\n  Interrupted: this result may be incomplete.\n") }
     if r.status is .Failed { out.push("\n  FAILED: do not use these timings.\n") }
     out.push("\n")
     out

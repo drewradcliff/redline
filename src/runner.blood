@@ -44,6 +44,14 @@ pub fn run(c: Config) -> redline.report.Result needs { std.sys.Fs, std.sys.Proce
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot watch for interrupts: $kind" },
     }
     defer close_signals(move signals)
+    let result = in_workspace(c, move git, move storage, base, signals)?
+    // Nothing else looks for an interrupt after the last operation starts, so look once all is done.
+    if result.status is .Completed && interrupted(signals) { result.status = .Interrupted }
+    result
+}
+
+/// Measures in a new directory under `base`, which is gone again on return.
+priv fn in_workspace(c: Config, move git: redline.platform.Git, move storage: redline.platform.Storage, base: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
     let dir = try { std.r#test.TempDir.new_in(base, "redline")? } catch {
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot create a workspace in the working directory: $kind" },
     }

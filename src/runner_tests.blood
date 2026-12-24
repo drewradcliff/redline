@@ -52,6 +52,29 @@ test "an interrupt ends the run as interrupted and cleans up" {
     }
 }
 
+/// The user presses Ctrl-C while the workspace, the only thing in `workdir`, is being removed.
+priv layer PressedLast(move workdir: str): std.sys.Signals needs { std.sys.Signals, std.sys.Fs } {
+    fn try_recv(_w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } {
+        if std.sys.Fs.list(workdir)?.len() == 0 { .Some(.Int) } else { .None }
+    }
+    ..
+}
+
+test "an interrupt after the last operation still ends the run as interrupted" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Signals.Test } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.path()
+        provide { PressedLast(path.clone()) } {
+            let r = try { redline.runner.run(small(path))? } catch { redline.runner.Unready { message } => { assert message == ""; return } }
+            assert r.status is .Interrupted
+            // Every iteration finished first, so its timings are kept.
+            assert r.iterations.len() == 3 && r.iterations[2].status is .Completed
+            assert r.summary.len() == redline.worktree.OPERATIONS.len() + 1
+        }
+    }
+}
+
 test "a fixture that is not the expected one is refused" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
