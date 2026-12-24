@@ -2,7 +2,7 @@
 
 An open-source benchmark for how well a machine runs the development work coding agents do.
 
-**Status: early.** Redline has one workload, runs one simulated agent at a time and has been run only on macOS on Apple silicon. It does not yet say how many agents a machine can handle.
+**Status: early.** Redline has one workload, runs one simulated agent at a time and is developed on macOS on Apple silicon. It does not yet say how many agents a machine can handle.
 
 Redline needs no API key, account or network access to run, and it never uploads anything.
 
@@ -15,7 +15,7 @@ make setup    # installs the pinned Blood compiler into .toolchain, checked agai
 make build    # writes build/redline
 ```
 
-Linux x86-64 and ARM64 are intended to work, but nobody has run Redline there yet.
+Linux x86-64 works too: a user reported building and running Redline there with Blood 0.0.22 and Clang 19. Linux ARM64 is intended to work, but nobody has reported running it yet.
 
 ## Use
 
