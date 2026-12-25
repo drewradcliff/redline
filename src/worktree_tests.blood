@@ -19,6 +19,18 @@ test "fixture text and paths depend only on the shape" {
     assert !redline.fixture.text_of(shape, 11).contains(redline.fixture.MARKER)
 }
 
+/// Published results name these, so this list changes only together with the workload's version.
+test "version 1's step IDs and categories are fixed" {
+    assert redline.worktree.VERSION == 1
+    let seen: Vec<str> = []
+    for step in redline.worktree.STEPS {
+        assert !seen.contains(step.id) && step.id != redline.report.TOTAL && step.id != "cleanup"
+        seen.push(step.id.clone())
+        assert std.json.format_pretty(std.json.encode(step.category))? == "\"${step.id}\""
+    }
+    assert seen == ["worktree_add", "search", "edit", "diff", "worktree_remove"]
+}
+
 test "preparing twice gives the same commit" {
     provide { std.sys.Host } {
         let a = std.r#test.TempDir.with_prefix("redline-test")?
@@ -32,7 +44,7 @@ test "preparing twice gives the same commit" {
     }
 }
 
-test "an iteration runs every operation in order and leaves nothing behind" {
+test "an iteration runs every step in order and leaves nothing behind" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -40,9 +52,9 @@ test "an iteration runs every operation in order and leaves nothing behind" {
         for _ in 0..2u64 {
             let it = redline.worktree.run(f, "a", { => never() })
             assert it.outcome is .Completed && it.failure is .None
-            assert it.samples.len() == redline.worktree.OPERATIONS.len()
+            assert it.samples.len() == redline.worktree.STEPS.len()
             for i in 0..it.samples.len() {
-                assert it.samples[i].operation == redline.worktree.OPERATIONS[i]
+                assert it.samples[i].step == redline.worktree.STEPS[i].id && it.samples[i].category == redline.worktree.STEPS[i].category
                 assert it.samples[i].duration_ns > 0
             }
             assert is_clean(f)?
@@ -61,7 +73,7 @@ test "a command that exits nonzero fails the iteration and is not a sample" {
         assert it.outcome is .Failed
         assert it.samples.len() == 3
         let .Some(why) = it.failure else { assert false; return }
-        assert why.operation == "diff" && why.reason == "nonzero_exit"
+        assert why.step == "diff" && why.category == .Some(redline.worktree.Category.Diff) && why.reason == "nonzero_exit"
         assert why.detail == "git diff --no-color: code(9)" && it.said == "broken"
         assert is_clean(good)?
     }
@@ -95,7 +107,7 @@ test "a diff with the right files and line counts but the wrong content fails th
             assert it.outcome is .Failed
             assert it.samples.len() == 3
             let .Some(why) = it.failure else { assert false; return }
-            assert why.operation == "diff" && why.reason == "incorrect_result"
+            assert why.step == "diff" && why.reason == "incorrect_result"
             assert is_clean(good)?
         }
     }
@@ -112,7 +124,7 @@ test "a command that hangs is killed and reported as a timeout" {
         let it = redline.worktree.run(slow, "a", { => never() })
         assert std.sys.Clock.now() - started < 15_000_000_000
         let .Some(why) = it.failure else { assert false; return }
-        assert why.operation == "search" && why.reason == "timed_out"
+        assert why.step == "search" && why.reason == "timed_out"
         assert is_clean(good)?
     }
 }

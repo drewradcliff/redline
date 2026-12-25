@@ -37,7 +37,7 @@ Progress goes to stderr and results to stdout. Exit statuses are 0 for a valid r
 
 ## What it measures
 
-Redline generates a 2,000-file Git repository in a temporary directory. Each iteration then creates a worktree, searches it, edits 16 files, reads the diff and removes the worktree. Every operation is timed separately and its result is checked. A failed operation stops the run and is never counted as a timing.
+Redline generates a 2,000-file Git repository in a temporary directory. Each iteration then creates a worktree, searches it, edits 16 files, reads the diff and removes the worktree. Every step is timed separately and its result is checked. A failed step stops the run and is never counted as a timing.
 
 [docs/methodology.md](docs/methodology.md) says exactly what is timed, and what the numbers do not show.
 

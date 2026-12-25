@@ -17,7 +17,7 @@ main ─ cli ─┬─ doctor ─────────────┐
 | `doctor` | Describes the machine and names anything that would stop a run |
 | `runner` | Owns the workspace, signals and the order of a run |
 | `fixture` | Generates the repository and the answers the workload must produce |
-| `worktree` | The workload: five operations, each timed and then checked |
+| `worktree` | The workload: five steps, each timed and then checked |
 | `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
 | `stats` | Median, minimum, maximum and median absolute deviation |
@@ -27,7 +27,7 @@ main ─ cli ─┬─ doctor ─────────────┐
 
 **Blood's process layer is used directly.** Its spawn-to-exit times matched a Python reference to within run-to-run noise, and it waits on kernel exit notifications. Its *batch* runner (`std.sys.run_batch`) sleeps for a millisecond or more between checks, so it must not be used for timing, including when concurrency is added.
 
-**Every child leads its own process group.** Blood does this for any command with a time limit. A timeout therefore kills the child's descendants too, and Ctrl-C reaches only Redline, which finishes the current operation, removes the workspace and reports an interrupted result. It checks before each operation and once more after removing the workspace, so an interrupt during the last operation counts too. The cost is that Ctrl-C waits for the operation in progress.
+**Every child leads its own process group.** Blood does this for any command with a time limit. A timeout therefore kills the child's descendants too, and Ctrl-C reaches only Redline, which finishes the current step, removes the workspace and reports an interrupted result. It checks before each step and once more after removing the workspace, so an interrupt during the last step counts too. The cost is that Ctrl-C waits for the step in progress.
 
 **Cleanup is enforced by the compiler.** The workspace (`std.test.TempDir`) and the signal watcher are linear values: code that could return without releasing them does not compile. `TempDir` also refuses to delete anything it did not create.
 

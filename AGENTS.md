@@ -26,7 +26,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 2. Check every operation's result. A failure is reported as a failure and never becomes a sample.
 3. Keep every raw sample in the JSON, and never drop outliers.
 4. An unknown fact is null, never zero or a guess.
-5. Changing the fixture, the operations, their order or what is timed needs a new `VERSION` in `src/worktree.blood`. Results from different versions are not comparable.
+5. Changing the fixture, the steps, their order or what is timed needs a new `VERSION` in `src/worktree.blood`. Results from different versions are not comparable. A step ID is never reused or given a new meaning, and no statistic is computed over a category.
 6. Say what was observed. A slow operation does not show why it was slow.
 7. Do not run benchmarks while anything else is running, tests included.
 8. Never write a benchmark number that did not come from a real run.
