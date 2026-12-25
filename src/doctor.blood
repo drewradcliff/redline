@@ -16,7 +16,7 @@ pub fn examine() -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, s
     let git = redline.platform.git(.None)
     let storage = redline.platform.storage(std.sys.temp_dir())
     let found = problems(git, storage)
-    if git is .Some(g) { git = .Some(redline.platform.Git { program: redline.report.redact(g.program, "", std.sys.Env.var("HOME") ?? ""), version: g.version.clone(), apple_launcher: g.apple_launcher }) }
+    if git is .Some(g) { git = .Some(redline.report.public_git(g)) }
     Report {
         schema: "redline.doctor/1",
         redline_version: redline.report.REDLINE_VERSION,

@@ -3,13 +3,13 @@ namespace redline.report_tests
 priv fn iteration(index: u64, warmup: bool, scale: u64) -> redline.report.Record {
     let samples: Vec<redline.worktree.Sample> = []
     for name in redline.worktree.OPERATIONS { samples.push(redline.worktree.Sample { operation: name.clone(), duration_ns: scale }) }
-    redline.report.record(redline.worktree.Iteration { outcome: .Completed, samples }, index, warmup, "/w/root", "/home/someone")
+    redline.report.record(redline.worktree.Iteration { outcome: .Completed, samples }, index, warmup)
 }
 
 priv fn failed(index: u64) -> redline.report.Record {
-    let why = redline.worktree.Failure { operation: "search", reason: "nonzero_exit", detail: "git grep: cannot open /w/root/x or /home/someone/y" }
-    let it = redline.worktree.Iteration { outcome: .Failed, samples: [redline.worktree.Sample { operation: "worktree_add", duration_ns: 1 }], failure: .Some(why) }
-    redline.report.record(it, index, false, "/w/root", "/home/someone")
+    let why = redline.worktree.Failure { operation: "search", reason: "nonzero_exit", detail: "git grep -n: code(9)" }
+    let it = redline.worktree.Iteration { outcome: .Failed, samples: [redline.worktree.Sample { operation: "worktree_add", duration_ns: 1 }], failure: .Some(why), said: "cannot open /srv/acme/x" }
+    redline.report.record(it, index, false)
 }
 
 priv fn result(status: redline.report.Status, move iterations: Vec<redline.report.Record>, load: f64, filesystem: str) -> redline.report.Result {
@@ -45,12 +45,33 @@ test "JSON reads back as the same result" {
     assert text.contains("\"load_average_after\": null")
 }
 
-test "published text holds no private paths" {
+test "a result leaves out what a failed program said" {
     let r = result(.Failed, [failed(0)], 0.1, "ext4")
     for text in [redline.report.to_json(r)?, redline.report.to_text(r)] {
-        assert !text.contains("/w/root") && !text.contains("someone")
-        assert text.contains("<workspace>/x or ~/y")
+        assert !text.contains("acme") && text.contains("git grep -n: code(9)")
     }
+}
+
+/// What a result shows for a Git at `program` that reports `version`.
+priv fn shown(program: str, version: str) -> (str, str) {
+    let g = redline.report.public_git(redline.platform.Git { program: program.clone(), version: version.clone(), apple_launcher: false })
+    (g.program.clone(), g.version.clone())
+}
+
+test "only a standard Git location is published" {
+    for known in ["/usr/bin/git", "/opt/homebrew/bin/git"] { assert shown(known, "2.50.0").0 == known }
+    for other in ["/srv/acme/git", "/home/someone/bin/git", "/usr/bin/git/../../srv/acme/git", "/usr/bin/git-acme", "git", ""] {
+        assert shown(other, "2.50.0").0 == "<custom>"
+    }
+}
+
+test "only the version itself is published" {
+    for real in ["2.54.0", "2.54.0 (Apple Git-157)", "2.49.0.rc1", "2.47.1.windows.2", "2.50.0-dirty"] { assert shown("", real).1 == real }
+    assert shown("", "2.54.0 built in /srv/acme").1 == "2.54.0"
+    assert shown("", "2.54.0/srv/acme").1 == "2.54.0"
+    assert shown("", "2.54.0\n/srv/acme").1 == "2.54.0"
+    assert shown("", "2.54.0 (Apple Git-157/srv/acme)").1 == "2.54.0 (Apple Git-157)"
+    assert shown("", "").1 == ""
 }
 
 test "a failed or interrupted result says so" {

@@ -7,11 +7,15 @@ namespace redline.exec
 /// The longest any single child may run.
 pub const DEFAULT_TIMEOUT_NS: u64 = 120_000_000_000
 
-/// A program that did not do its job. `reason` is a stable code; `detail` is for people.
+/// A program that did not do its job. `reason` is a stable code; `detail` is for people, in Redline's
+/// own words, so it can be published.
 @derive(Eq, Show)
 pub struct Failed {
     pub reason: Reason
     pub detail: str
+    /// The first line the program wrote to stderr. It can hold anything, private paths included, so
+    /// it belongs on the terminal and never in a result.
+    pub said: str = ""
 }
 
 @derive(Copy, Eq, Show)
@@ -47,6 +51,8 @@ pub struct Timed {
 /// How children run: the program, its whole environment, and its time limit.
 pub struct Tool {
     pub program: str
+    /// What messages call it: they can be published, and the program's path or file name cannot.
+    pub name: str
     pub env: Vec<str>
     pub timeout_ns: u64 = DEFAULT_TIMEOUT_NS
 }
@@ -60,7 +66,7 @@ pub fn Tool.run(tool: Tool, cwd: str, args: [str]) -> Timed needs { std.sys.Proc
     cmd.env = .Some(tool.env.clone())
     std.sys.timeout(mut cmd, tool.timeout_ns)
 
-    let what = describe(tool.program, args)
+    let what = describe(tool.name, args)
     let started = std.sys.Clock.now()
     let out = try { std.sys.Process.run_status(cmd)? } catch {
         std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. } => fail Failed {
@@ -72,14 +78,14 @@ pub fn Tool.run(tool: Tool, cwd: str, args: [str]) -> Timed needs { std.sys.Proc
     let elapsed_ns = std.sys.Clock.now() - started
 
     if !(out.status is .Code(0)) {
-        fail Failed { reason: .Exit, detail: "$what: ${out.status}: ${first_line(out.stderr)}" }
+        fail Failed { reason: .Exit, detail: "$what: ${out.status}", said: first_line(out.stderr) }
     }
     Timed { elapsed_ns, stdout: out.stdout }
 }
 
-/// The program's name and first two arguments: enough to identify a step in an error message.
-priv fn describe(program: str, args: [str]) -> str {
-    let text = std.path.file_name_in(std.path.host_flavor(), program) ?? program.clone()
+/// The tool's name and first two arguments: enough to identify a step in an error message.
+priv fn describe(name: str, args: [str]) -> str {
+    let text = name.clone()
     for i in 0..std.num.min<u64>(args.len(), 2) {
         text.push(" ")
         text.push(args[i])
@@ -91,5 +97,5 @@ priv fn first_line(text: str) -> str {
     for line in text.lines() {
         if !line.trim().is_empty() { return line.trim() }
     }
-    "no error output"
+    ""
 }

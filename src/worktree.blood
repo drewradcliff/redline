@@ -34,6 +34,8 @@ pub struct Iteration {
     pub outcome: Outcome
     pub samples: Vec<Sample>
     pub failure: Option<Failure> = .None
+    /// What the failed program wrote to stderr: see [[redline.exec.Failed]].
+    pub said: str = ""
 }
 
 /// Runs one iteration in a worktree named `slot`. `stop` is asked before each operation. Whatever
@@ -52,7 +54,7 @@ pub fn run(f: redline.fixture.Fixture, slot: str, stop: () -> bool) -> Iteration
         if failed is .Some(e) {
             let _ = discard(f, tree)
             let failure = Failure { operation: operation.clone(), reason: e.reason.code(), detail: e.detail.clone() }
-            return Iteration { outcome: .Failed, samples, failure: .Some(failure) }
+            return Iteration { outcome: .Failed, samples, failure: .Some(failure), said: e.said.clone() }
         }
     }
     Iteration { outcome: .Completed, samples }
@@ -161,7 +163,7 @@ priv fn discard(f: redline.fixture.Fixture, tree: str) -> Option<Failure> needs 
         .None
     } catch {
         std.sys.IoError { kind, .. } => .Some(Failure { operation: "cleanup", reason: "io_error", detail: "removing the worktree: $kind" }),
-        redline.exec.Failed { reason, detail } => .Some(Failure { operation: "cleanup", reason: reason.code(), detail }),
+        redline.exec.Failed { reason, detail, .. } => .Some(Failure { operation: "cleanup", reason: reason.code(), detail }),
     }
 }
 

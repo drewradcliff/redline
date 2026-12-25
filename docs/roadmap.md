@@ -19,7 +19,7 @@ Linux comes first because this project's own tests of the platform code there us
 - More fixture sizes, to separate fixed costs from per-file costs.
 - Simulated model delays, seeded and reported apart from work. Fixed delays can hide a fast machine's advantage.
 - Finding the point where throughput stops scaling, sustained runs, and the other modes.
-- Published results, and any score. A score needs data from many machines first.
+- Published results, and any score. A score needs data from many machines first. Before Redline accepts public submissions, it needs a separate format that lists every field allowed in it, and it must show people exactly what they would send.
 
 ## Open questions
 

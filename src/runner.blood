@@ -69,13 +69,14 @@ priv fn from_here(path: str) -> str needs { std.sys.Fs } fails { Unready } {
 }
 
 priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline.platform.Storage, root: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
-    let home = std.sys.Env.var("HOME") ?? ""
     let started_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let load_before = redline.platform.load_average()
 
+    // The terminal gets what a result may not hold: where Git is, and what it says when it fails.
+    std.sys.Stdio.eprintln("redline: using Git at ${git.program}")
     std.sys.Stdio.eprintln("redline: preparing a ${c.shape.files}-file repository")
     let f = try { redline.fixture.prepare(root, c.shape, git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
-        redline.exec.Failed { detail, .. } => fail Unready { message: "cannot prepare the fixture: ${redline.report.redact(detail, root, home)}" },
+        redline.exec.Failed { detail, said, .. } => fail Unready { message: "cannot prepare the fixture: $detail${if said.is_empty() { "" } else { ": $said" }}" },
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot prepare the fixture: $kind" },
     }
     if !c.commit.is_empty() && f.commit != c.commit {
@@ -88,22 +89,24 @@ priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline
     let status: redline.report.Status = .Completed
     for i in 0..c.warmup + c.iterations {
         let it = redline.worktree.run(f, "agent-0", { => interrupted(signals) })
-        records.push(redline.report.record(it, i, i < c.warmup, root, home))
+        records.push(redline.report.record(it, i, i < c.warmup))
         // The workload is deterministic, so a failure means something is broken, not unlucky.
-        if it.outcome is .Failed { status = .Failed; break }
+        if it.outcome is .Failed {
+            if !it.said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: ${it.said}") }
+            status = .Failed
+            break
+        }
         if it.outcome is .Interrupted { status = .Interrupted; break }
     }
     let warnings: Vec<str> = []
     try { f.verify_untouched()? } catch {
-        redline.exec.Failed { detail, .. } => {
+        redline.exec.Failed { detail, said, .. } => {
+            if !said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: $said") }
             if status is .Completed { status = .Failed }
-            warnings.push(redline.report.redact(detail, root, home))
+            warnings.push(detail)
         },
     }
 
-    // A resolved relative path spells the home directory without symbolic links; `HOME` may not.
-    let real_home = if home.is_empty() { "" } else { std.path.resolve(home) ?? "" }
-    git.program = redline.report.redact(redline.report.redact(git.program, root, home), "", real_home)
     redline.report.assemble(redline.report.Inputs {
         status,
         started_at,

@@ -124,7 +124,7 @@ pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> F
     std.sys.Fs.make_dir_all(std.path.join(root, "worktrees"))?
     let config = std.path.join(root, "gitconfig")
     write_plain(config, GIT_CONFIG)?
-    let git = redline.exec.Tool { program: git_program.clone(), env: git_env(root, config, search_path) }
+    let git = redline.exec.Tool { program: git_program.clone(), name: "git", env: git_env(root, config, search_path) }
 
     let bytes: u64 = 0
     let edits: Vec<str> = []

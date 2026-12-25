@@ -94,20 +94,16 @@ pub struct Inputs {
 }
 
 /// Turns a finished iteration into its published record.
-pub fn record(it: redline.worktree.Iteration, index: u64, warmup: bool, root: str, home: str) -> Record {
+pub fn record(it: redline.worktree.Iteration, index: u64, warmup: bool) -> Record {
     let total: u64 = 0
     for s in it.samples { total += s.duration_ns }
-    let failure: Option<redline.worktree.Failure> = match it.failure {
-        .Some(f) => .Some(redline.worktree.Failure { operation: f.operation.clone(), reason: f.reason.clone(), detail: redact(f.detail, root, home) }),
-        .None => .None,
-    }
     Record {
         index,
         warmup,
         status: match it.outcome { .Completed => .Completed, .Failed => .Failed, .Interrupted => .Interrupted },
         operations: it.samples.clone(),
         total_ns: if it.outcome is .Completed { .Some(total) } else { .None },
-        failure,
+        failure: it.failure.clone(),
     }
 }
 
@@ -123,7 +119,7 @@ pub fn assemble(move i: Inputs) -> Result {
         workload: Workload { name: redline.worktree.NAME, version: redline.worktree.VERSION },
         configuration: i.config.clone(),
         fixture: i.fixture.clone(),
-        environment: Environment { host: i.host.clone(), storage: i.storage.clone(), git: i.git.clone(), load_average_before: i.load_before, load_average_after: i.load_after },
+        environment: Environment { host: i.host.clone(), storage: i.storage.clone(), git: public_git(i.git), load_average_before: i.load_before, load_average_after: i.load_after },
         git_start: GitStart { summary: redline.stats.summarize(i.git_starts), samples_ns: i.git_starts.clone() },
         iterations: i.iterations.clone(),
         summary,
@@ -172,10 +168,38 @@ priv fn cautions(i: Inputs, summary: [OperationSummary]) -> Vec<str> {
     out
 }
 
-/// Removes this run's directory and the user's home directory from text that may be published.
-pub fn redact(text: str, root: str, home: str) -> str {
-    let out = if root.is_empty() { text.clone() } else { text.replace(root, "<workspace>") }
-    if home.len() > 1 { out.replace(home, "~") } else { out }
+/// Where installers put Git. Naming one of these says nothing about the person or their projects.
+priv const PUBLIC_GITS: [str; 9] = [
+    "/usr/bin/git",
+    "/bin/git",
+    "/usr/local/bin/git",
+    "/opt/homebrew/bin/git",
+    "/home/linuxbrew/.linuxbrew/bin/git",
+    "/opt/local/bin/git",
+    "/run/current-system/sw/bin/git",
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+]
+
+/// `g` as a result may show it. Only what is known to be public passes: any other location becomes
+/// `<custom>`, and the version keeps nothing but a version number and Apple's build.
+pub fn public_git(g: redline.platform.Git) -> redline.platform.Git {
+    let program = "<custom>"
+    for known in PUBLIC_GITS { if g.program == known { program = known.clone() } }
+    let words = g.version.split(" ")
+    let version = plain(words[0])
+    if words.len() >= 3 && words[1] == "(Apple" && words[2].starts_with("Git-") { version.push(" (Apple ${plain(words[2])})") }
+    redline.platform.Git { program, version, apple_launcher: g.apple_launcher }
+}
+
+/// The start of `word`, up to the first character a version number would not hold.
+priv fn plain(word: str) -> str {
+    let end: u64 = 0
+    for b in std.bytes.of_str(word) {
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '.' || b == '-' || b == '_' || b == '+') { break }
+        end += 1
+    }
+    word[0..end].clone()
 }
 
 pub fn to_json(r: Result) -> str fails { std.json.Bad } {

@@ -21,7 +21,7 @@ main ─ cli ─┬─ doctor ─────────────┐
 | `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
 | `stats` | Median, minimum, maximum and median absolute deviation |
-| `report` | The result document, warnings, redaction, JSON and terminal text |
+| `report` | The result document, warnings, what may be published, JSON and terminal text |
 
 ## Decisions
 
