@@ -34,7 +34,7 @@ main ─ cli ─┬─ doctor ─ toolchain ─┐
 
 **The workload supplies its own expected answers.** The fixture generator knows which lines the search must print and the whole patch the diff must show, so checks compare exact results instead of exit statuses.
 
-**A tool is checked by its files, not its version.** A changed compiler can still report the right version. `make tools` checks each archive, and `doctor` then hashes every installed file on each call and starts a tool only if all of them match. On an Apple M4 the whole of `doctor` took 0.2 s of CPU time.
+**A tool is checked by its files, not its version.** A changed compiler can still report the right version. `make tools` checks each archive, and `doctor` then hashes every installed file on each call and starts a tool only if all of them match. On an Apple M4 the whole of `doctor` took 0.2 s of CPU time. `make tools` checks the installed files the same way, and never replaces changed ones by itself: `make repair-tools` does.
 
 **A command that should fail must fail exactly as expected.** `exec.Tool.run_expecting` accepts one exit status and nothing else, so a type checker that wrongly passes, or crashes, is a failure. The status alone is not proof, so a workload must check the output too.
 
