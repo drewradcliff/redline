@@ -11,7 +11,7 @@ The order matters: **a realistic workload comes before concurrency.** Running 20
 
 Today's fixture has 2,000 files, 3.7 MB of source and 16 edited files, with no dependencies, compilation or tests. Agents do run those: [checking their work](https://nilenso.github.io/swe-bench-pro-cost-token-time-analysis/reference.html) was 5% to 30% of their steps in one benchmark, depending on the model. They are a small share of the *time* agents spend, but they are what fills a machine's CPUs and memory. See [the evidence](research.md#what-agents-run).
 
-- Add a workload that edits code, checks types, builds and runs tests, including a failing test that a second edit fixes. TypeScript is the first candidate.
+- Add a workload that edits code, checks types, builds and runs tests, including a failing test that a second edit fixes. TypeScript is the first candidate: see [the proposed design](design-typescript-workload.md).
 - Generate its project and dependencies, with sizes based on real repositories and agent traces. Record where each size came from.
 - Pin its tools by version and checksum. Install them in a separate setup step, so that a run still needs no network.
 - Check every result exactly, as the Git workload does.
