@@ -12,6 +12,7 @@ make tools     # once: the pinned TypeScript, Node.js and esbuild, into .toolcha
 make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
+make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
 ```
 
 ## Blood
@@ -43,4 +44,4 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 
 ## Where things are
 
-`docs/architecture.md` describes the modules. Tests sit beside the code as `src/*_tests.blood`; `scripts/e2e.sh` tests the built binary. Failure tests use a real `git` wrapper that fails, hangs or lies (`src/testing_tests.blood`), not a mock.
+`docs/architecture.md` describes the modules. Tests sit beside the code as `src/*_tests.blood`; `scripts/e2e.sh` tests the built binary. `calibration/` is a separate development tool in Python, because Blood cannot yet report a child's CPU time: run `make test-calibrate` after changing it, and never move its limits to make a project pass. Failure tests use a real `git` wrapper that fails, hangs or lies (`src/testing_tests.blood`), not a mock.

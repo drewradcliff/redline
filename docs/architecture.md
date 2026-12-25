@@ -42,6 +42,8 @@ main ─ cli ─┬─ doctor ─ toolchain ─┐
 
 **Failure stops the run.** The workload is deterministic, so a failure means something is broken; continuing would only produce more suspect samples.
 
+**Calibration is a separate program.** `make calibrate` downloads and measures two real projects for the [TypeScript fixture](calibration.md) to resemble. It is a Python script because Blood [cannot yet report](https://github.com/anomalyco/blood/issues/5068) a child's CPU time. It shares only `doctor` and the pinned tools with Redline, and nothing in `src/` refers to it.
+
 ## Adding concurrency
 
 `worktree.run(fixture, slot, stop)` changes nothing but its own worktree directory, returns its samples and holds no global state. Running several agents means calling it with different slots from Blood tasks. Three things still need work: Git locks parts of the shared repository while adding and removing worktrees, `stop` consumes a signal so only one caller may poll it, and samples will need start times.

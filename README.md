@@ -15,7 +15,7 @@ make setup    # installs the pinned Blood compiler into .toolchain, checked agai
 make build    # writes build/redline
 ```
 
-`make tools` also installs pinned versions of TypeScript, Node.js and esbuild into `.toolchain`: a 68 MB download that takes about 160 MB of disk. **Nothing uses them yet.** They are for the [TypeScript workload](docs/design-typescript-workload.md) being built.
+`make tools` also installs pinned versions of TypeScript, Node.js and esbuild into `.toolchain`: a 68 MB download that takes about 160 MB of disk. **`redline run` does not use them yet.** They are for the [TypeScript workload](docs/design-typescript-workload.md) being built, and for [measuring the real projects](docs/calibration.md) it must resemble.
 
 Linux works too, on x86-64 and ARM64. `make verify` runs there and on macOS for every pull request.
 
