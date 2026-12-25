@@ -53,3 +53,7 @@ If Redline itself is killed with `SIGKILL` or crashes, a directory named `.redli
 ## Develop
 
 `make verify` runs the type checker, linter, tests and end-to-end checks. See [AGENTS.md](AGENTS.md) for the working rules, and [architecture](docs/architecture.md), [research](docs/research.md) and [roadmap](docs/roadmap.md) for the rest.
+
+## License
+
+[MIT](LICENSE)
