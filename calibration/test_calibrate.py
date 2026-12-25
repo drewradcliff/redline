@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calibrate as c
@@ -192,6 +193,76 @@ class Topology(unittest.TestCase):
 
 
 class KnownErrors(unittest.TestCase):
+    ERRORS = ["a.ts(1,1) TS1", "a.ts(1,1) TS1"]
+    # (exit status, whether the known errors are printed) that each version must never be accepted with
+    WRONG = {False: [(-9, False), (-9, True), (-11, True), (0, True), (0, False), (1, True), (2, False), (134, True)],
+             True: [(-9, False), (-11, False), (1, False), (2, False), (2, True), (0, True), (134, False)]}
+
+    def measure(self, wrong_at=None, wrong=None):
+        """Runs the whole experiment on a small repository, with one compiler run going wrong."""
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "fake")
+            os.mkdir(home)
+            with open(os.path.join(home, "a.ts"), "w") as f:
+                f.write("broken")
+            for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x"]):
+                c.command(["git"] + args, home)
+            facts = {"exit_status": 2, "errors": self.ERRORS}
+
+            def correct(home, errors):
+                known_errors.write(os.path.join(home, "a.ts"), "fixed")
+                known_errors.write(os.path.join(home, "added.ts"), "")
+                return [os.path.join(home, "added.ts")]
+
+            def compiler(args, cwd):
+                corrected = known_errors.read(os.path.join(home, "a.ts")) == "fixed"
+                status, errors = (0, False) if corrected else (2, True)
+                if len(seen) == wrong_at:
+                    status, errors = wrong
+                seen.append((corrected, "--declaration" in args, "--extendedDiagnostics" in args))
+                text = "a.ts(1,1): error TS1: x\n" * (2 if errors else 0)
+                text += "Files: 1\nLines: 1\nSymbols: 1\nTypes: 1\nInstantiations: 1\nMemory used: 1K\nParse time: 1s\nBind time: 1s\nCheck time: 1s\n"
+                return {"wall_ns": 1, "user_cpu_ns": 1, "system_cpu_ns": 1, "peak_rss_bytes": 1, "exit_status": status}, text
+            patches = [mock.patch.object(c, "STATE", tmp), mock.patch.object(c, "run", compiler), mock.patch.object(c, "check_reference", lambda ref: home), mock.patch.object(c, "load", lambda *a: facts),
+                       mock.patch.object(c, "describe", lambda ref: (["tsc"], home, facts, {}, {})), mock.patch.object(known_errors, "ROUNDS", 1), mock.patch.dict(known_errors.CORRECT, fake=correct)]
+            for p in patches:
+                p.start()
+            try:
+                return known_errors.measure({"name": "fake", "directory": ".", "config": "tsconfig.json", "config_from": None}), seen
+            finally:
+                for p in patches:
+                    p.stop()
+                self.assertEqual((sorted(os.listdir(home)), known_errors.read(os.path.join(home, "a.ts"))), ([".git", "a.ts"], "broken"))
+
+    def test_every_run_must_exit_as_its_version_should(self):
+        result, runs = self.measure()
+        self.assertEqual([v["errors"] for v in result["versions"]], [2, 0])
+        # Warmups, timed runs and diagnostics, with and without the declaration check.
+        self.assertEqual((len(runs), len(set(runs))), (10, 6))
+        for at, (corrected, _, _) in enumerate(runs):
+            for wrong in self.WRONG[corrected]:
+                with self.subTest(run=at, kind=runs[at], wrong=wrong), self.assertRaisesRegex(c.Stop, "exited with|different errors"):
+                    self.measure(at, wrong)
+
+    def test_a_killed_compiler_is_not_a_clean_check(self):
+        killed, text = c.run(["/bin/sh", "-c", "kill -9 $$"], "/")
+        self.assertEqual((killed["exit_status"], c.parse_errors(text)), (-9, []))
+        with self.assertRaisesRegex(c.Stop, "exited with -9, not 0"):
+            c.require_answer("corrected", killed, text, 0, [])
+
+    def test_the_published_runs_all_exited_as_they_should(self):
+        results = os.path.join(c.HERE, "results")
+        checked = 0
+        for name in sorted(os.listdir(results)):
+            with open(os.path.join(results, name), encoding="utf-8") as f:
+                for project in json.load(f)["projects"]:
+                    pinned = c.load("expected", project["name"] + ".json")["exit_status"]
+                    for run in project["runs"]:
+                        self.assertEqual(run["exit_status"], 0 if run["kind"] == "corrected" else pinned, (name, run))
+                        checked += 1
+        self.assertGreaterEqual(checked, 120)
+
     def test_only_missing_keys_are_added(self):
         target = {"a": "kept", "b": {"c": 1}}
         known_errors.add_missing(target, {"a": "other", "b": {"c": 2, "d": 3}, "e": {"f": 4}})

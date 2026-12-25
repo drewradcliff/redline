@@ -92,7 +92,7 @@ A second set gave exactly the same counts and the same compiler memory. Its medi
 
 ## What the known errors cost
 
-The references are checked as they are, with 124 and 13 known errors. `make calibrate-errors` corrects the cause of every one in the installed copy, times both versions in turn, and puts the files back.
+The references are checked as they are, with 124 and 13 known errors. `make calibrate-errors` corrects the cause of every one in the installed copy, times both versions in turn, and puts the files back. Every run must exit as its version should, 0 when corrected and 2 as calibrated, and report exactly the errors it should. Otherwise the experiment stops.
 
 | | element-web, 124 errors | Corrected | Playwright, 13 errors | Corrected |
 |---|---|---|---|---|
@@ -117,7 +117,7 @@ Where they come from:
 | 6 | element-web is written for TypeScript 7.0.2, which does not report them | Yes |
 | 13 | Scripts that Playwright's build generates | Yes |
 
-**The references stay as they are,** errors included, because correcting them means maintaining changes to somebody else's code. The generated project must have no errors in its passing check. It will leave the declaration check off, so that both do the same work. Repeat this measurement whenever a reference or the compiler changes. If the difference with the check off ever exceeds 10%, which is above the variation seen here, review the reference before using it.
+**The references stay as they are,** errors included, because correcting them means maintaining changes to somebody else's code. The generated project must have no errors in its passing check. It will leave the declaration check off, so that both do the same work. **Repeat this measurement whenever a reference's commit or the TypeScript version changes.** If the difference with the check off ever exceeds 10%, which is above the variation seen here, review the reference before using it.
 
 ## Where element-web's cost comes from
 
@@ -144,7 +144,7 @@ Each run starts `tsc` directly, alone, with a fixed environment, and with its ou
 | Compiler memory | `Memory used` from `tsc --extendedDiagnostics` | Go's live heap at the end, after two forced garbage collections. **Not a peak**: no garbage, stacks or program code |
 | Peak resident memory | `wait4`, `ru_maxrss` | The most physical memory held at once, garbage included |
 
-The limits use compiler memory, as the design does. It hardly varies between runs (0.1%), while peak memory varied by up to 7%, because the peak depends on when garbage collection runs. **Peak memory is what other programs on the machine have to do without,** so it is always published too.
+The limits use compiler memory, as the design does. It hardly varies between runs (0.1%), while peak memory varied by up to 7%, because the peak depends on when garbage collection runs. **Peak memory is what other programs on the machine have to do without,** so it is always published too, as a [diagnostic](design-typescript-workload.md#peak-memory).
 
 CPU time and memory per 1,000 lines are diagnostics, without a limit. They show whether a project reaches its totals through size or through complexity.
 

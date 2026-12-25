@@ -251,6 +251,15 @@ def parse_errors(text):
     return sorted("%s %s" % m.groups() for m in map(ERROR.match, text.splitlines()) if m)
 
 
+def require_answer(what, sample, text, exit_status, errors):
+    """A run counts only if the compiler exited exactly as it should and reported exactly the errors
+    it should. One without the other proves nothing: a killed compiler reports no errors either."""
+    if sample["exit_status"] != exit_status:
+        raise Stop("%s: the compiler exited with %d, not %d" % (what, sample["exit_status"], exit_status))
+    if parse_errors(text) != errors:
+        raise Stop("%s: the compiler reported different errors" % what)
+
+
 def parse_diagnostics(text):
     found = {}
     for line in text.splitlines():
@@ -456,7 +465,8 @@ def describe(ref):
     cwd = os.path.join(home, ref["directory"])
     counted, text = run(args + ["--extendedDiagnostics"], cwd)
     diagnostics = parse_diagnostics(text)
-    _, listed = run(args + ["--explainFiles"], cwd)
+    listed_by, listed = run(args + ["--explainFiles"], cwd)
+    require_answer("%s, listing its files" % ref["name"], listed_by, listed, counted["exit_status"], parse_errors(text))
     listing = parse_listing(listed)
     content, graph = contents(listing, home, ref["directory"])
     if len(listing) != diagnostics["files"] or sum(content["lines_by_origin"].values()) != diagnostics["lines"]:
@@ -488,8 +498,7 @@ def measure_reference(ref):
     for kind, extra in (("plain", []), ("diagnostics", ["--extendedDiagnostics"])):
         for n in range(1 + RUNS):
             sample, text = run(args + extra, cwd)
-            if sample["exit_status"] != facts["exit_status"] or parse_errors(text) != facts["errors"]:
-                raise Stop("%s: a timed run gave a different answer" % ref["name"])
+            require_answer("%s, timed" % ref["name"], sample, text, facts["exit_status"], facts["errors"])
             if extra:
                 sample.update(parse_diagnostics(text))
                 if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):

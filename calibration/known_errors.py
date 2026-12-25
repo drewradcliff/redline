@@ -101,10 +101,12 @@ def measure(ref):
         c.check_reference(ref)
 
     def one(corrected, extra):
+        """Every run goes through here, warmups and diagnostics too, so none can count by mistake."""
         sample, text = c.run(args + extra, cwd)
-        found = c.parse_errors(text)
-        if found != ([] if corrected else expected["errors"]):
-            raise c.Stop("%s, %s: found %d errors" % (ref["name"], "corrected" if corrected else "as calibrated", len(found)))
+        if corrected:
+            c.require_answer("%s, corrected" % ref["name"], sample, text, 0, [])
+        else:
+            c.require_answer("%s, as calibrated" % ref["name"], sample, text, expected["exit_status"], expected["errors"])
         return sample, text
     try:
         added += CORRECT[ref["name"]](home, expected["errors"])

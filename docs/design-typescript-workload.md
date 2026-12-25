@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** The [calibration limits](#what-must-match) and the [approach for the generator](#approach-for-the-generator) were revised after calibration and await review. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -64,7 +64,7 @@ This changes the result format, so the schema becomes `redline.result/2`, with `
 | `review-diff`, `build` and `find-code` | 119 ms | 3% |
 | Edits, all three | 1 ms | 0% |
 
-**The total is mostly a measure of running tests, and this distribution is expected to change.** The prototype's code is too easy to type-check. If type checks cost what they do in the reference project (1.36 s each) and nothing else changed, an iteration would take about 6 s: 46% `test-related` and 45% type checks. Tests should also get slower once modules import each other as much as real ones do. **[Trials since then](#not-settled) confirm that:** the test step took 7.0 s.
+**The total is mostly a measure of running tests, and this distribution is expected to change.** The prototype's code is too easy to type-check. If type checks cost what they do in the reference project (1.36 s each) and nothing else changed, an iteration would take about 6 s: 46% `test-related` and 45% type checks. Tests should also get slower once modules import each other as much as real ones do. **[Trials since then](#test-files-per-run) confirm that:** the test step took 7.0 s.
 
 ### Why this mix
 
@@ -75,8 +75,12 @@ This changes the result format, so the schema becomes `redline.result/2`, with `
 ### How the mix will be validated
 
 1. **Per-step results come first.** The total is labeled as the time for this fixed script, never as a score.
-2. **Measure it at 15, 60 and 400 test files** on at least two different machines. If the ratio between two machines' totals moves by more than 10% across the three, the total must not be used to compare machines.
-3. **Compare the cost per test file** with the reference project's own tests. This has not been measured yet, and it is the largest unknown.
+2. **Measure it at 1, 5, 15, 60 and 400 test files** on at least two different machines. If the ratio between two machines' totals moves by more than 10% across them, the total must not be used to compare machines. For each number of files, record:
+   - CPU time and wall time, and how much of them is starting processes and loading modules;
+   - how many workers really run at once;
+   - the memory of all processes together, where it can be measured;
+   - whether two machines change places.
+3. **Compare the cost per test file** with the reference project's own tests. This has not been measured yet, and it is the largest unknown. It includes whether Node's test runner costs about what a production one such as Vitest does. That is an experiment for calibration: Redline does not come to depend on Vitest.
 4. **Publish the distribution again** after calibration. If one step still exceeds 60%, review the mix before version 1 is fixed.
 
 ## Tools
@@ -187,13 +191,13 @@ element-web is the median project above by source files and lines, and is used b
 1. Fetch each reference at its exact commit, into a directory that Git ignores. Nothing from them is copied into Redline.
 2. Install packages from the project's own lockfile, with a pinned package manager and **install scripts disabled**.
 3. Check types with the pinned TypeScript, using a Redline configuration file that points element-web's sibling packages at their source. Without it they would need building first.
-4. Require the exact known list of errors: 124 for element-web and 13 for Playwright. A different list means a different setup, and stops the comparison. [What they cost](calibration.md#what-the-known-errors-cost) has been measured: they make element-web look somewhat cheaper than it is, because the compiler then skips a check. The fixture leaves that check off, so that both do the same work.
+4. Require the exact known list of errors: 124 for element-web and 13 for Playwright. A different list means a different setup, and stops the comparison. [What they cost](calibration.md#what-the-known-errors-cost) has been measured: they make element-web look somewhat cheaper than it is, because the compiler then skips a check. The fixture's passing type check has no errors and leaves that check off, so that both do the same work.
 5. Collect type counts from `tsc --extendedDiagnostics`, the import graph from `tsc --explainFiles`, and CPU time and wall time as medians of five runs after one warmup.
 6. Write one report covering all three projects, with versions, commits and the machine.
 
 ### What must match
 
-The generator passes when every line below holds, against element-web on the same machine. These are the limits approved in the first review, unchanged and now sorted by purpose.
+The generator passes when every line below holds, against element-web on the same machine. These twelve limits are approved, and both parts must pass.
 
 **A. Complexity and topology**
 
@@ -207,7 +211,7 @@ The generator passes when every line below holds, against element-web on the sam
 - CPU time to check is within a factor of 1.5;
 - compiler memory is within a factor of 1.5.
 
-**Published without a limit:** CPU time and memory per 1,000 lines, peak resident memory, wall time, and lines by origin.
+**Published without a limit:** CPU time and memory per 1,000 lines, [peak resident memory](#peak-memory), wall time, and lines by origin.
 
 The same figures against Playwright are published, but do not decide the result. If the generator cannot meet a limit, the design comes back for review. The limit is not quietly relaxed.
 
@@ -245,14 +249,26 @@ Implementation PR 4, in Blood and with a fixed seed:
 4. **A development command** writes the project to a directory, and `make calibrate` measures it as a third column. It stops with an error when a limit is missed.
 5. **Everything must also run,** because the same project is tested and built. Node does not run TypeScript inside `node_modules`, so the dependency source is only ever type-checked.
 
-If tuning meets the limits only through unrealistic code, that comes back for review too.
+**The trial shows only that this is feasible.** The generator has to meet every limit itself. If tuning does that only through unrealistic code, that comes back for review too. Playwright is never tuned for.
 
-### Not settled
+### Peak memory
 
-1. **Tests will take most of the time.** In the last trial, 60 test files took 7.0 s and 62 s of CPU time, against 2.1 s before it had a realistic import graph: a typical test file now loads 1,340 modules. The type check took 1.1 s. That puts `test-related` above the 60% that [calls for a review of the mix](#how-the-mix-will-be-validated) before version 1 is fixed.
-2. **The memory of the test step is compared with nothing.** Part B covers the type check only. In a trial with the same graph, the largest test process reached 203 MiB, and nine run at once here. element-web's own tests need Vitest and a simulated browser, so they are not a like-for-like reference.
-   *Suggestion:* record this step's total memory in milestone 4, and make no claim about capacity before then.
-3. **Should peak memory have a limit too?** Compiler memory is what remains after garbage collection. The peak is what other programs have to do without. It would be an additional limit, for example the same factor of 1.5. It is only published for now.
+**Compiler memory, the live heap, is the requirement. Peak resident memory is a diagnostic for now.** A peak more than a factor of 1.5 from element-web's is flagged for investigation, and does not fail calibration. An unknown peak stays null.
+
+Before it can become a requirement:
+
+1. **Know what each system counts.** Compare `ru_maxrss` with a second source on each platform: the peak memory footprint on macOS, which includes compressed memory, and the peak of a control group on Linux. Use programs that allocate a known amount.
+2. **Remove the parent's share on Linux,** where a child's peak [starts from its parent's](research.md#limitations). Starting the compiler from a very small process would do that. Today a peak too low to trust is null.
+3. **Know how much it varies.** Between two calibration sets the median hardly moved, but single runs differed by up to 7%, because the peak depends on when garbage is collected.
+4. **Know what memory pressure does.** The collector and macOS's memory compression behave differently on a full machine, which is exactly when capacity is decided.
+
+**The memory of all test processes together is not known,** and matters more for capacity than the compiler's. It must be measured, not estimated: one worker's peak multiplied by the number of workers is wrong, because they do not peak together and they share memory. Until it is measured, Redline makes no claim about capacity.
+
+### Test files per run
+
+**The 60-file step is available for investigation, and is not yet part of the standard workload.** In the trial it took 7.0 s and 62 s of CPU time, against 1.1 s for a type check, because a typical test file loaded 1,340 modules. That is above the 60% share that calls for a review.
+
+[Validation of the mix](#how-the-mix-will-be-validated) decides the number of files, before version 1 is fixed. Until then no result with this step is final.
 
 ## Repeatability
 
