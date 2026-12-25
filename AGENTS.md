@@ -35,7 +35,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 
 - Write only inside the workspace created by `runner.run`.
 - Start programs only through `redline.exec`, which sets a time limit and a fixed environment. Never let Git inherit the caller's environment: a stray `GIT_DIR` would point it at a real repository.
-- Pass any text that may hold a path through `redline.report.redact` before it reaches a result.
+- Results are published, so put in only what is known to be public. Never add a path or text another program printed: `redline.report.public_git` and `redline.exec.Failed.said` show how. Do not rely on removing known private strings.
 - No network access, elevated privileges or uploads.
 
 ## Where things are

@@ -49,7 +49,7 @@ These figures describe one run. Two runs should be compared only with the same w
 | Background load | Load average recorded before and after; noted above a quarter of the logical CPUs |
 | Power | Power source and mode recorded where readable; battery and low-power modes noted |
 | File system | Type and free space of the working directory recorded; in-memory file systems noted |
-| Git | Version and path recorded |
+| Git | Version recorded, and the path when it is a standard install location; otherwise `<custom>` |
 | Heat | **Not measured.** Look for drift across the iterations |
 | Spotlight, antivirus, containers and virtual machines | **Not detected** |
 

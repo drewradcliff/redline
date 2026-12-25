@@ -57,7 +57,7 @@ relative() {
   try() { "$bin" run -n 1 --warmup 0 --json "$@" >"$tmp/relative/out" 2>"$tmp/relative/err" || { echo "FAIL relative: $*: $(tail -n 1 "$tmp/relative/err")"; return 1; }; }
   try --workdir work --git ./fakegit || return 1
   cd work && try --workdir . --git ../fakegit && try --workdir ../work --git git || return 1
-  grep -q '"program": "/.*/git"' ../out || { echo "FAIL relative: --git git does not record which Git ran"; return 1; }
+  ! grep -q '"program": "git"' ../out || { echo "FAIL relative: --git git does not record which Git ran"; return 1; }
   cd ../real_home && try --workdir ../work --git ./fakegit || return 1
   if grep -q real_home ../out; then echo "FAIL relative: the home directory is in the result"; return 1; fi
   "$bin" run --git fakegit >../out 2>../err; rc=$?
@@ -81,6 +81,25 @@ last_sigint() {
   grep -q '^  "status": "interrupted"' out || { echo "FAIL last_sigint: the result does not say so"; return 1; }
   expect last_sigint 130 $rc
 }
+# A custom Git's location, version and error text can hold anything. None of it may be published,
+# but the person at the terminal still needs it.
+private() {
+  begin private
+  mkdir acme && printf '#!/bin/sh\ncase "$1" in\n--version) echo "git version 2.54.0 built in /srv/acme"; exit ;;\n"$(cat "$(dirname "$0")/broken")") echo "cannot read /srv/acme" >&2; exit 9 ;;\nesac\nexec git "$@"\n' >acme/acme-git && chmod +x acme/acme-git || return 1
+  for broken in none diff; do
+    for json in --json ""; do
+      echo $broken >acme/broken
+      "$bin" run -n 1 --warmup 0 $json --workdir work --git acme/acme-git >out 2>err; rc=$?
+      [ $broken = none ] && want=0 || want=1
+      [ $rc = $want ] || { echo "FAIL private: status $rc, want $want"; return 1; }
+      if grep -q acme out; then echo "FAIL private: $(grep -m 1 acme out)"; return 1; fi
+      grep -q '<custom>' out && grep -q '2\.54\.0' out || { echo "FAIL private: the result does not describe Git"; return 1; }
+      grep -q "$tmp/private/acme/acme-git" err || { echo "FAIL private: the terminal does not name the Git used"; return 1; }
+    done
+  done
+  grep -q 'cannot read /srv/acme' err || { echo "FAIL private: the terminal does not show Git's error"; return 1; }
+  expect private 1 $rc
+}
 
 usage >"$tmp/1" 2>&1 & a=$!
 json >"$tmp/2" 2>&1 & b=$!
@@ -90,7 +109,8 @@ interrupt sigint INT >"$tmp/5" 2>&1 & e=$!
 interrupt sigterm TERM >"$tmp/6" 2>&1 & f=$!
 relative >"$tmp/7" 2>&1 & g=$!
 last_sigint >"$tmp/8" 2>&1 & h=$!
+private >"$tmp/9" 2>&1 & i=$!
 failed=0
-for p in $a $b $c $d $e $f $g $h; do wait "$p" || failed=1; done
-cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8"
+for p in $a $b $c $d $e $f $g $h $i; do wait "$p" || failed=1; done
+cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8" "$tmp/9"
 exit $failed

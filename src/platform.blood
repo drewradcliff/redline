@@ -236,7 +236,7 @@ priv fn words_of(line: str) -> Vec<str> {
 
 /// A tool's stdout, or `""` when it fails: every caller treats missing output as an unknown fact.
 priv fn output(program: str, args: [str]) -> str needs { std.sys.Process, std.sys.Clock } {
-    let tool = redline.exec.Tool { program: program.clone(), env: ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"], timeout_ns: 10_000_000_000 }
+    let tool = redline.exec.Tool { program: program.clone(), name: program.clone(), env: ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"], timeout_ns: 10_000_000_000 }
     let done: Option<redline.exec.Timed> = (try { tool.run("", args)? }).ok()
     if done is .Some(t) { t.stdout.clone() } else { "" }
 }

@@ -45,7 +45,7 @@ Redline generates a 2,000-file Git repository in a temporary directory. Each ite
 
 - Redline works only in a new temporary directory and removes it afterwards, including after Ctrl-C.
 - Git runs with its own configuration and environment, so it cannot reach your repositories.
-- Results leave out hostnames, usernames and private paths.
+- Results leave out hostnames, usernames and private paths. A Git outside the standard install locations is recorded as `<custom>`, and what a failed command printed is shown only on the terminal.
 - It needs no elevated privileges, and every program it starts has a time limit.
 
 If Redline itself is killed with `SIGKILL` or crashes, a directory named `.redline.blood-tmp-*` can stay in the temporary directory. It is safe to delete.
