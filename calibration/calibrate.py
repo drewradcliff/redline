@@ -21,6 +21,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -77,8 +78,30 @@ def command(args, cwd, log=None):
     return done.stdout
 
 
+def tree_sha256(directory):
+    """One hash for every path and byte below, as `redline.toolchain.digest` computes it. None when
+    something there is neither a file nor a directory, or cannot be read."""
+    lines = []
+
+    def refuse(error):
+        raise error
+    try:
+        for at, directories, names in os.walk(directory, onerror=refuse):
+            for name in directories + names:
+                path = os.path.join(at, name)
+                mode = os.lstat(path).st_mode
+                if stat.S_ISREG(mode):
+                    lines.append((os.path.relpath(path, directory).encode(), sha256_file(path)))
+                elif not stat.S_ISDIR(mode):
+                    return None
+    except OSError:
+        return None
+    return hashlib.sha256(b"".join(digest.encode() + b"  " + name + b"\n" for name, digest in sorted(lines))).hexdigest()
+
+
 def package_manager(name, pins):
-    """The command that starts the pinned package manager, downloaded if needed."""
+    """The command that starts the pinned package manager, downloaded if needed. Its files are
+    checked every time, before anything in them runs."""
     pin = pins[name].get("any") or pins[name].get("%s %s" % (platform.system(), platform.machine()))
     if not pin:
         raise Stop("no pinned %s for %s %s" % (name, platform.system(), platform.machine()))
@@ -93,7 +116,11 @@ def package_manager(name, pins):
             os.mkdir(tree)
             command(["tar", "-xzf", archive, "-C", tree, "--strip-components=1"], tmp)
             os.rename(tree, home)
-    return [os.path.join(home, "pnpm")] if name == "pnpm" else [os.path.join(NODE, "bin", "node"), os.path.join(home, "bin", "npm-cli.js")]
+    program = os.path.join(home, "pnpm" if name == "pnpm" else os.path.join("bin", "npm-cli.js"))
+    if os.path.islink(home) or tree_sha256(home) != pin["installed_sha256"] or (name == "pnpm" and not os.access(program, os.X_OK)):
+        raise Stop("%s is not the pinned files, or cannot be executed. It was not started. Delete .toolchain/calibration/%s to install it again."
+                   % (name, os.path.basename(home)))
+    return [program] if name == "pnpm" else [os.path.join(NODE, "bin", "node"), program]
 
 
 INSTALL = {
@@ -291,10 +318,15 @@ def line_count(data):
 
 
 def locate(listed, home, directory):
-    """A listed path as one that is the same on every machine, and where it is on this one."""
-    path = os.path.normpath(os.path.join(home, directory, listed))
-    for base, prefix in ((home, ""), (os.path.join(TYPESCRIPT, "lib"), "typescript:")):
-        if path.startswith(base + os.sep):
+    """A listed path as one that is the same on every machine, and where it is on this one.
+
+    The compiler lists paths from its physical directory, so both places a file may be in are
+    resolved first. The file must be in one of them by name, and still be once links are followed."""
+    roots = ((os.path.realpath(home), ""), (os.path.realpath(os.path.join(TYPESCRIPT, "lib")), "typescript:"))
+    path = os.path.normpath(os.path.join(roots[0][0], directory, listed))
+    real = os.path.realpath(path)
+    for base, prefix in roots:
+        if path.startswith(base + os.sep) and real.startswith(base + os.sep):
             return prefix + os.path.relpath(path, base), path
     raise Stop("the compiler read a file from outside the reference: %s" % listed)
 
@@ -438,8 +470,9 @@ def differences(facts, expected):
     out = []
     for key in sorted(set(facts) | set(expected)):
         if key == "errors":
-            new, gone = set(facts[key]) - set(expected.get(key, [])), set(expected.get(key, [])) - set(facts[key])
-            out += ["unexpected error: " + e for e in sorted(new)] + ["missing error: " + e for e in sorted(gone)]
+            # Counted, not only listed: the compiler can report the same code twice in one place.
+            found, want = collections.Counter(facts.get(key, [])), collections.Counter(expected.get(key, []))
+            out += ["unexpected error: " + e for e in sorted((found - want).elements())] + ["missing error: " + e for e in sorted((want - found).elements())]
         elif facts.get(key) != expected.get(key):
             out.append("%s: found %s, expected %s" % (key, facts.get(key), expected.get(key)))
     return out
@@ -464,7 +497,15 @@ def measure_reference(ref):
             runs.append(dict(kind=kind, warmup=n == 0, **sample))
     plain = [r for r in runs if r["kind"] == "plain" and not r["warmup"]]
     counted = [r for r in runs if r["kind"] == "diagnostics" and not r["warmup"]]
-    cpu = [r["user_cpu_ns"] + r["system_cpu_ns"] for r in plain]
+    cost = {
+        "cpu_ns": statistics([r["user_cpu_ns"] + r["system_cpu_ns"] for r in plain]),
+        "wall_ns": statistics([r["wall_ns"] for r in plain]),
+        "peak_rss_bytes": statistics([r["peak_rss_bytes"] for r in plain]),
+        "live_heap_bytes": statistics([r["live_heap_bytes"] for r in counted]),
+        "check_ns": statistics([r["check_ns"] for r in counted]),
+    }
+    # Diagnostics only: the limits are on the totals, which are what a machine must supply.
+    cost["median_per_1000_lines"] = {k: cost[k] and 1000 * cost[k]["median"] / facts["lines"] for k in ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")}
     return {
         "name": ref["name"], "role": ref["role"], "repository": ref["repository"], "version": ref["version"], "commit": ref["commit"],
         "lockfile_sha256": ref["lockfile_sha256"], "known_errors": len(facts["errors"]),
@@ -473,12 +514,7 @@ def measure_reference(ref):
                            instantiations_per_1000_lines=1000 * facts["instantiations"] / facts["lines"],
                            files_by_origin=content["files_by_origin"], lines_by_origin=content["lines_by_origin"]),
         "topology": graph,
-        "cost": {
-            "cpu_ns": statistics(cpu), "wall_ns": statistics([r["wall_ns"] for r in plain]),
-            "peak_rss_bytes": statistics([r["peak_rss_bytes"] for r in plain]),
-            "live_heap_bytes": statistics([r["live_heap_bytes"] for r in counted]),
-            "check_ns": statistics([r["check_ns"] for r in counted]),
-        },
+        "cost": cost,
         "load_average_before": load_before, "load_average_after": os.getloadavg()[0], "runs": runs,
     }
 
@@ -493,28 +529,31 @@ def within_points(points):
     return lambda got, want: abs(got - want) <= points
 
 
+# (part, measure, where it is in a project's result, the limit in words, the limit)
+# A: computational complexity and dependency topology. B: total resources, which decide how many
+# agents fit on a machine. A project must meet both: neither stands in for the other.
 LIMITS = [
-    ("Types per 1,000 lines", ("complexity", "types_per_1000_lines"), "factor of 1.5", within_factor),
-    ("Instantiations per 1,000 lines", ("complexity", "instantiations_per_1000_lines"), "factor of 1.5", within_factor),
-    ("CPU time to check", ("cost", "cpu_ns", "median"), "factor of 1.5", within_factor),
-    ("Compiler memory", ("cost", "live_heap_bytes", "median"), "factor of 1.5", within_factor),
+    ("A", "Types per 1,000 lines", ("complexity", "types_per_1000_lines"), "factor of 1.5", within_factor),
+    ("A", "Instantiations per 1,000 lines", ("complexity", "instantiations_per_1000_lines"), "factor of 1.5", within_factor),
 ] + [
-    (label % name, ("topology", key, at), "factor of 1.5, or 2 files", lambda got, want: within_factor(got, want) or abs(got - want) <= 2)
+    ("A", label % name, ("topology", key, at), "factor of 1.5, or 2 files", lambda got, want: within_factor(got, want) or abs(got - want) <= 2)
     for key, label in (("imports_per_source_file", "Imports, %s"), ("importers_per_source_file", "Importers, %s"))
     for at, name in (("median", "median"), ("p90", "90th percentile"), ("p99", "99th percentile"))
 ] + [
-    ("Files in cycles", ("topology", "files_in_cycles_percent"), "10 points", within_points(10)),
-    ("Files affected, median", ("topology", "affected_median_percent"), "15 points", within_points(15)),
+    ("A", "Files in cycles", ("topology", "files_in_cycles_percent"), "10 points", within_points(10)),
+    ("A", "Files affected, median", ("topology", "affected_median_percent"), "15 points", within_points(15)),
+    ("B", "CPU time to check", ("cost", "cpu_ns", "median"), "factor of 1.5", within_factor),
+    ("B", "Compiler memory", ("cost", "live_heap_bytes", "median"), "factor of 1.5", within_factor),
 ]
 
 
 def compare(project, primary):
     out = []
-    for label, path, limit, passes in LIMITS:
+    for part, label, path, limit, passes in LIMITS:
         got, want = project, primary
         for key in path:
             got, want = got[key], want[key]
-        out.append({"measure": label, "value": got, "primary": want, "limit": limit, "within": passes(got, want)})
+        out.append({"part": part, "measure": label, "value": got, "primary": want, "limit": limit, "within": passes(got, want)})
     return out
 
 
@@ -582,13 +621,16 @@ def to_markdown(result):
     table([
         ("Files checked", of(whole, "complexity", "files")),
         ("Lines checked, libraries included", of(whole, "complexity", "lines")),
-        ("Lines of the project's own source and tests", lambda p: whole(p["complexity"]["lines_by_origin"].get("own_source", 0) + p["complexity"]["lines_by_origin"].get("own_tests", 0))),
         ("Types", of(whole, "complexity", "types")),
         ("Types per 1,000 lines", of(whole, "complexity", "types_per_1000_lines")),
         ("Type instantiations", of(whole, "complexity", "instantiations")),
         ("Type instantiations per 1,000 lines", of(whole, "complexity", "instantiations_per_1000_lines")),
         ("Known errors", of(whole, "known_errors")),
     ])
+    origins = (("Application source", "own_source"), ("Tests", "own_tests"), ("Own declarations and JSON", "own_declarations_and_json"), ("Dependency declarations", "dependency_declarations"),
+               ("Dependency source", "dependency_source"), ("TypeScript's standard library", "typescript_libraries"))
+    table([
+        (label, lambda p, key=key: "%s (%s)" % (whole(p["complexity"]["lines_by_origin"].get(key, 0)), whole(p["complexity"]["files_by_origin"].get(key, 0)))) for label, key in origins])
     table([
         ("Source / test files", lambda p: "%s / %s" % (whole(p["topology"]["source_files"]), whole(p["topology"]["test_files"]))),
         ("Imports per source file, median / 90th / 99th", of(three, "topology", "imports_per_source_file")),
@@ -604,11 +646,13 @@ def to_markdown(result):
         ("CPUs kept busy", lambda p: "%.1f" % (p["cost"]["cpu_ns"]["median"] / p["cost"]["wall_ns"]["median"])),
         ("Compiler memory (live heap)", of(memory, "cost", "live_heap_bytes")),
         ("Peak resident memory", of(memory, "cost", "peak_rss_bytes")),
+        ("CPU time per 1,000 lines (diagnostic)", of(lambda v: "%.2f ms" % (v / 1e6), "cost", "median_per_1000_lines", "cpu_ns")),
+        ("Compiler memory per 1,000 lines (diagnostic)", of(lambda v: "%.2f MiB" % (v / 2**20), "cost", "median_per_1000_lines", "live_heap_bytes")),
     ])
     for name, rows in result["against_primary"].items():
-        out += ["%s against %s, for information only:" % (name, projects[0]["name"]), "", "| | %s | %s | Limit | Within |" % (name, projects[0]["name"]), "|---|---|---|---|---|"]
+        out += ["%s against %s, for information only:" % (name, projects[0]["name"]), "", "| Part | | %s | %s | Limit | Within |" % (name, projects[0]["name"]), "|---|---|---|---|---|---|"]
         show = lambda r, v: "%.2f s" % (v / 1e9) if "CPU" in r["measure"] else mib(v) if "memory" in r["measure"] else percent(v) if "points" in r["limit"] else whole(v)
-        out += ["| %s | %s | %s | %s | %s |" % (r["measure"], show(r, r["value"]), show(r, r["primary"]), r["limit"], "yes" if r["within"] else "**no**") for r in rows]
+        out += ["| %s | %s | %s | %s | %s | %s |" % (r["part"], r["measure"], show(r, r["value"]), show(r, r["primary"]), r["limit"], "yes" if r["within"] else "**no**") for r in rows]
         out.append("")
     return "\n".join(out)
 

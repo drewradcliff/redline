@@ -76,14 +76,83 @@ class Reading(unittest.TestCase):
                 "src/a.json": "own_declarations_and_json", "node_modules/p/a.ts": "dependency_source", "node_modules/p/a.d.mts": "dependency_declarations", "typescript:lib.d.ts": "typescript_libraries"}
         self.assertEqual({p: c.group(p) for p in want}, want)
 
-    def test_a_file_outside_the_reference_is_refused(self):
-        with self.assertRaisesRegex(c.Stop, "outside"):
-            c.locate("../../other/a.ts", "/r/project", "app")
+    def test_only_files_inside_the_reference_are_accepted_whatever_links_lead_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for d in ("real/project/app/node_modules", "real/project-2", "real/store"):
+                os.makedirs(os.path.join(tmp, d))
+            for f in ("project/app/a.ts", "project/b.ts", "project-2/a.ts", "store/a.ts"):
+                open(os.path.join(tmp, "real", f), "w").close()
+            os.symlink("real", os.path.join(tmp, "linked"))
+            os.symlink("../../../store", os.path.join(tmp, "real/project/app/node_modules/out"))
+            os.symlink("../..", os.path.join(tmp, "real/project/app/node_modules/in"))
+            physical = os.path.join(os.path.realpath(tmp), "real", "project")
+            for home in (os.path.join(tmp, "real/project"), os.path.join(tmp, "linked/project")):
+                self.assertEqual(c.locate("a.ts", home, "app"), ("app/a.ts", os.path.join(physical, "app/a.ts")))
+                self.assertEqual(c.locate(os.path.join(physical, "b.ts"), home, "app")[0], "b.ts")
+                self.assertEqual(c.locate("node_modules/in/b.ts", home, "app")[0], "app/node_modules/in/b.ts")
+                for outside in ("../../project-2/a.ts", "../../store/a.ts", "node_modules/out/a.ts", "/etc/hosts", "../.."):
+                    with self.assertRaisesRegex(c.Stop, "outside", msg=outside):
+                        c.locate(outside, home, "app")
+
+    def test_repeated_errors_are_counted(self):
+        once, twice = {"errors": ["a TS1", "b TS2"]}, {"errors": ["a TS1", "a TS1", "b TS2"]}
+        self.assertEqual(c.differences(twice, twice), [])
+        self.assertEqual(c.differences(twice, once), ["unexpected error: a TS1"])
+        self.assertEqual(c.differences(once, twice), ["missing error: a TS1"])
+        self.assertEqual(c.differences({"errors": ["a TS1"] * 4}, once), ["unexpected error: a TS1"] * 3 + ["missing error: b TS2"])
+        self.assertEqual(c.parse_errors("a.ts(1,1): error TS1: x\na.ts(1,1): error TS1: y\n"), ["a.ts(1,1) TS1"] * 2)
 
     def test_a_changed_reference_is_noticed(self):
         facts = {"types": 1, "errors": ["a TS1"]}
         self.assertEqual(c.differences(facts, facts), [])
         self.assertEqual(c.differences(facts, {"types": 2, "errors": ["b TS1"]}), ["unexpected error: a TS1", "missing error: b TS1", "types: found 1, expected 2"])
+
+
+class PackageManagers(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        state, c.STATE = c.STATE, self.tmp.name
+        self.addCleanup(setattr, c, "STATE", state)
+        self.home = os.path.join(c.STATE, "pnpm-1")
+        os.makedirs(os.path.join(self.home, "lib"))
+        for name in ("pnpm", "lib/a.js"):
+            with open(os.path.join(self.home, name), "w") as f:
+                f.write(name)
+        os.chmod(os.path.join(self.home, "pnpm"), 0o755)
+        # The same digest that src/toolchain.blood documents, computed with the system's tools.
+        script = "find . -type f | sed 's#^\\./##' | LC_ALL=C sort | xargs %s | %s" % ((("shasum -a 256"),) * 2 if sys.platform == "darwin" else ("sha256sum",) * 2)
+        want = c.command(["/bin/sh", "-c", script], self.home).split()[0]
+        self.pins = {"pnpm": {"version": "1", "any": {"url": "https://invalid.invalid/", "sha256": "0", "installed_sha256": want}}}
+
+    def refused(self):
+        with self.assertRaisesRegex(c.Stop, "It was not started"):
+            c.package_manager("pnpm", self.pins)
+
+    def test_an_intact_one_is_used_again(self):
+        self.assertEqual(c.package_manager("pnpm", self.pins), [os.path.join(self.home, "pnpm")])
+
+    def test_a_changed_file_is_refused(self):
+        with open(os.path.join(self.home, "lib/a.js"), "a") as f:
+            f.write(" ")
+        self.refused()
+
+    def test_an_added_file_a_link_and_a_lost_permission_are_refused(self):
+        extra = os.path.join(self.home, "extra")
+        open(extra, "w").close()
+        self.refused()
+        os.remove(extra)
+        os.symlink("lib", extra)
+        self.refused()
+        os.remove(extra)
+        c.package_manager("pnpm", self.pins)
+        os.chmod(os.path.join(self.home, "pnpm"), 0o644)
+        self.refused()
+
+    def test_a_linked_directory_is_refused(self):
+        os.rename(self.home, self.home + "-real")
+        os.symlink(self.home + "-real", self.home)
+        self.refused()
 
 
 class Topology(unittest.TestCase):
@@ -128,6 +197,8 @@ class Limits(unittest.TestCase):
                    "topology": {"imports_per_source_file": {"median": 2, "p90": 10, "p99": 30}, "importers_per_source_file": {"median": 2, "p90": 10, "p99": 30},
                                 "files_in_cycles_percent": 30, "affected_median_percent": 60}}
 
+        self.assertEqual([r["part"] for r in c.compare(project, project)], ["A"] * 10 + ["B"] * 2)
+
         def failing(section, key, value, at=None):
             changed = json.loads(json.dumps(project))
             if at:
@@ -148,26 +219,41 @@ class Limits(unittest.TestCase):
 class WithTheRealCompiler(unittest.TestCase):
     def test_a_small_project(self):
         with tempfile.TemporaryDirectory() as tmp:
-            home = os.path.realpath(tmp)
-            files = {"tsconfig.json": '{"compilerOptions": {"noEmit": true, "strict": true, "module": "preserve"}, "include": ["src"]}',
-                     "src/a.ts": "import { b } from './b';\nimport type { D } from './d';\nexport const a: D = b;\n",
-                     "src/b.ts": "import './c';\nexport const b: string = 1;\n", "src/c.ts": "export const c = () => import('./b');\n",
-                     "src/d.ts": "export type D = string;\n", "src/a.test.ts": "export * from './a';\n"}
-            os.mkdir(os.path.join(home, "src"))
-            for name, text in files.items():
-                with open(os.path.join(home, name), "w") as f:
-                    f.write(text)
-            tsc = [os.path.join(c.TYPESCRIPT, "lib", "tsc"), "-p", ".", "--pretty", "false"]
-            sample, text = c.run(tsc + ["--extendedDiagnostics"], home)
-            self.assertEqual((sample["exit_status"], c.parse_errors(text)), (2, ["src/b.ts(2,14) TS2322"]))
-            counts, listing = c.parse_diagnostics(text), c.parse_listing(c.run(tsc + ["--explainFiles"], home)[1])
-            content, graph = c.contents(listing, home, ".")
-            self.assertEqual((len(listing), sum(content["lines_by_origin"].values())), (counts["files"], counts["lines"]))
-            self.assertEqual((graph["files"], graph["imports_total"], graph["largest_cycle_files"], graph["longest_chain"]), (5, 5, 2, 3))
-            before = content["inputs_sha256"]
-            with open(os.path.join(home, "src/d.ts"), "a") as f:
-                f.write("\n")
-            self.assertNotEqual(c.contents(listing, home, ".")[0]["inputs_sha256"], before)
+            self.check(os.path.realpath(tmp))
+
+    def test_through_links_to_the_project_and_to_the_compiler(self):
+        typescript = c.TYPESCRIPT
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "far/away/project"))
+            os.symlink("far/away/project", os.path.join(tmp, "project"))
+            os.symlink(os.path.realpath(typescript), os.path.join(tmp, "typescript"))
+            c.TYPESCRIPT = os.path.join(tmp, "typescript")
+            try:
+                self.check(os.path.join(tmp, "project"))
+            finally:
+                c.TYPESCRIPT = typescript
+
+    def check(self, home):
+        # One project, whose graph and errors are known.
+        files = {"tsconfig.json": '{"compilerOptions": {"noEmit": true, "strict": true, "module": "preserve"}, "include": ["src"]}',
+                 "src/a.ts": "import { b } from './b';\nimport type { D } from './d';\nexport const a: D = b;\n",
+                 "src/b.ts": "import './c';\nexport const b: string = 1;\n", "src/c.ts": "export const c = () => import('./b');\n",
+                 "src/d.ts": "export type D = string;\n", "src/a.test.ts": "export * from './a';\n"}
+        os.mkdir(os.path.join(home, "src"))
+        for name, text in files.items():
+            with open(os.path.join(home, name), "w") as f:
+                f.write(text)
+        tsc = [os.path.join(c.TYPESCRIPT, "lib", "tsc"), "-p", ".", "--pretty", "false"]
+        sample, text = c.run(tsc + ["--extendedDiagnostics"], home)
+        self.assertEqual((sample["exit_status"], c.parse_errors(text)), (2, ["src/b.ts(2,14) TS2322"]))
+        counts, listing = c.parse_diagnostics(text), c.parse_listing(c.run(tsc + ["--explainFiles"], home)[1])
+        content, graph = c.contents(listing, home, ".")
+        self.assertEqual((len(listing), sum(content["lines_by_origin"].values())), (counts["files"], counts["lines"]))
+        self.assertEqual((graph["files"], graph["imports_total"], graph["largest_cycle_files"], graph["longest_chain"]), (5, 5, 2, 3))
+        before = content["inputs_sha256"]
+        with open(os.path.join(home, "src/d.ts"), "a") as f:
+            f.write("\n")
+        self.assertNotEqual(c.contents(listing, home, ".")[0]["inputs_sha256"], before)
 
 
 if __name__ == "__main__":
