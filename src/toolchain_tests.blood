@@ -97,4 +97,6 @@ test "doctor says what to do about every tool, not only the last" {
     assert both.contains("run `make repair-tools` to replace typescript, esbuild.") && !both.contains("run `make tools`")
     let mixed = redline.doctor.tools_text([tool("typescript", .Modified), tool("node", .Modified), tool("esbuild", .Missing)])
     assert mixed.contains("to replace typescript, node.") && mixed.contains("run `make tools`")
+    let stuck = redline.doctor.tools_text([tool("typescript", .Unusable), tool("node", .Modified), tool("esbuild", .Unusable)])
+    assert stuck.contains("in case typescript, esbuild lost permission to run") && stuck.contains("to replace node.")
 }

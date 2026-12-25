@@ -43,9 +43,13 @@ jobs:
         run: |
           build/redline doctor
           test "$(build/redline doctor --json | grep -c '"state": "ready"')" = 3
-      - name: Refuse a changed tool, then repair it
+      - name: Refuse a changed tool and one that lost permission to run, then repair both
         run: |
           echo changed >> .toolchain/esbuild-0.28.2/README.md
           if make tools; then echo "a changed tool was accepted" >&2; exit 1; fi
+          make repair-tools
+          chmod a-x .toolchain/typescript-7.1.2/lib/tsc
+          build/redline doctor --json | grep '"state": "unusable"'
+          if make tools; then echo "a tool that cannot run was accepted" >&2; exit 1; fi
           make repair-tools
           test "$(build/redline doctor --json | grep -c '"state": "ready"')" = 3
