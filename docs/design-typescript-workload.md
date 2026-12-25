@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: revised proposal, awaiting review. Nothing here is built.** Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -149,7 +149,9 @@ Counts cover `.ts`, `.tsx`, `.mts` and `.cts` files in the whole repository, wit
 
 ## Calibration
 
-Matching file and line counts is not enough. The prototype roughly did, and was still far too simple. CPU times are medians of five:
+Matching file and line counts is not enough. The prototype roughly did, and was still far too simple. CPU times are medians of five.
+
+**These prototype figures are superseded by [the reproducible ones](calibration.md#results)**, which correct element-web's graph. Calibration also raised [questions about the limits](calibration.md#questions-for-the-design) that need a decision before the generator is built.
 
 | | Generated (*prototype*) | element-web | Playwright |
 |---|---|---|---|

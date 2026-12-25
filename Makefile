@@ -1,7 +1,7 @@
 # Uses the compiler scripts/bootstrap.sh installs in .toolchain; override with `make BLOOD=...`.
 BLOOD ?= .toolchain/blood-0.0.22/blood
 
-.PHONY: setup tools build check test e2e verify calibrate test-calibrate clean
+.PHONY: setup tools build check test e2e verify clean
 
 setup:
 	./scripts/bootstrap.sh
@@ -29,6 +29,7 @@ verify: check test e2e
 # Measures the reference projects that the TypeScript fixture must resemble. Never part of a
 # benchmark. Downloads them the first time; see docs/calibration.md. CALIBRATE=--allow-busy
 # measures without waiting for a quiet machine.
+.PHONY: calibrate test-calibrate
 calibrate: build
 	python3 -I calibration/calibrate.py fetch
 	python3 -I calibration/calibrate.py measure $(CALIBRATE)

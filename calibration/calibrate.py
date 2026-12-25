@@ -449,7 +449,8 @@ def measure_reference(ref):
     args, cwd, facts, content, graph = describe(ref)
     wrong = differences(facts, load("expected", ref["name"] + ".json"))
     if wrong:
-        raise Stop("%s is not the project that was calibrated, so nothing was timed:\n  %s" % (ref["name"], "\n  ".join(wrong[:40])))
+        raise Stop("%s is not the project that was calibrated, so nothing was timed:\n  %s\nIf its files were changed, delete .toolchain/calibration/%s* to install it again."
+                   % (ref["name"], "\n  ".join(wrong[:40]), ref["name"]))
     load_before, runs = os.getloadavg()[0], []
     for kind, extra in (("plain", []), ("diagnostics", ["--extendedDiagnostics"])):
         for n in range(1 + RUNS):
