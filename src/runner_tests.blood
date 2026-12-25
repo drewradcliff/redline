@@ -13,13 +13,13 @@ test "a run keeps raw samples, summarizes only measured iterations and cleans up
         assert r.status is .Completed
         assert r.iterations.len() == 3 && r.iterations[0].warmup && !r.iterations[1].warmup
         assert r.git_start.samples_ns.len() == 20
-        assert r.summary.len() == redline.worktree.OPERATIONS.len() + 1
+        assert r.summary.len() == redline.worktree.STEPS.len() + 1
         for row in r.summary { assert row.statistics.samples == 2 }
         assert std.sys.Fs.list(dir.path())?.len() == 0
     }
 }
 
-test "a failing operation fails the run, stops it and cleans up" {
+test "a failing step fails the run, stops it and cleans up" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -60,7 +60,7 @@ priv layer PressedLast(move workdir: str): std.sys.Signals needs { std.sys.Signa
     ..
 }
 
-test "an interrupt after the last operation still ends the run as interrupted" {
+test "an interrupt after the last step still ends the run as interrupted" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Signals.Test } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -70,7 +70,7 @@ test "an interrupt after the last operation still ends the run as interrupted" {
             assert r.status is .Interrupted
             // Every iteration finished first, so its timings are kept.
             assert r.iterations.len() == 3 && r.iterations[2].status is .Completed
-            assert r.summary.len() == redline.worktree.OPERATIONS.len() + 1
+            assert r.summary.len() == redline.worktree.STEPS.len() + 1
         }
     }
 }

@@ -3,7 +3,7 @@
 namespace redline.report
 
 /// Raise the number when a field changes meaning or goes away.
-pub const SCHEMA: str = "redline.result/1"
+pub const SCHEMA: str = "redline.result/2"
 pub const REDLINE_VERSION: str = "0.1.0"
 
 @derive(Copy, Eq, Show, std.Json)
@@ -24,7 +24,7 @@ pub struct Result {
     pub git_start: GitStart
     pub iterations: Vec<Record>
     /// Measured iterations that completed; no warmups, no failures.
-    pub summary: Vec<OperationSummary>
+    pub summary: Vec<StepSummary>
     pub warnings: Vec<str>
 }
 
@@ -66,16 +66,22 @@ pub struct Record {
     pub index: u64
     pub warmup: bool
     pub status: Status
-    pub operations: Vec<redline.worktree.Sample>
-    /// The sum of the operations, present only when all of them completed.
+    pub steps: Vec<redline.worktree.Sample>
+    /// The sum of the steps, present only when all of them completed.
     pub total_ns: Option<u64>
     pub failure: Option<redline.worktree.Failure>
 }
 
 @derive(Eq, Show, std.Json)
-pub struct OperationSummary { pub operation: str, pub statistics: redline.stats.Summary }
+pub struct StepSummary {
+    /// A step's ID, or [[TOTAL]].
+    pub step: str
+    /// `.None` for the total.
+    pub category: Option<redline.worktree.Category>
+    pub statistics: redline.stats.Summary
+}
 
-/// The name of the summary row for a whole iteration.
+/// The summary row for a whole iteration. No step may have this ID.
 pub const TOTAL: str = "total"
 
 pub struct Inputs {
@@ -101,14 +107,14 @@ pub fn record(it: redline.worktree.Iteration, index: u64, warmup: bool) -> Recor
         index,
         warmup,
         status: match it.outcome { .Completed => .Completed, .Failed => .Failed, .Interrupted => .Interrupted },
-        operations: it.samples.clone(),
+        steps: it.samples.clone(),
         total_ns: if it.outcome is .Completed { .Some(total) } else { .None },
         failure: it.failure.clone(),
     }
 }
 
 pub fn assemble(move i: Inputs) -> Result {
-    let summary = summarize(i.iterations)
+    let summary = summarize(redline.worktree.STEPS, i.iterations)
     let warnings = i.warnings.clone()
     for w in cautions(i, summary) { warnings.push(w.clone()) }
     Result {
@@ -127,28 +133,29 @@ pub fn assemble(move i: Inputs) -> Result {
     }
 }
 
-/// One row per operation, then the total, over measured iterations that completed.
-pub fn summarize(iterations: [Record]) -> Vec<OperationSummary> {
-    let out: Vec<OperationSummary> = []
-    for name in redline.worktree.OPERATIONS {
+/// One row for each of `steps`, then the total, over measured iterations that completed. Samples are
+/// matched by step ID, never by category, which several steps can share.
+pub fn summarize(steps: [redline.worktree.Step], iterations: [Record]) -> Vec<StepSummary> {
+    let out: Vec<StepSummary> = []
+    for step in steps {
         let samples: Vec<u64> = []
         for r in iterations {
             if counted(r) {
-                for s in r.operations { if s.operation == name { samples.push(s.duration_ns) } }
+                for s in r.steps { if s.step == step.id { samples.push(s.duration_ns) } }
             }
         }
-        if redline.stats.summarize(samples) is .Some(statistics) { out.push(OperationSummary { operation: name.clone(), statistics }) }
+        if redline.stats.summarize(samples) is .Some(statistics) { out.push(StepSummary { step: step.id.clone(), category: .Some(step.category), statistics }) }
     }
     let totals: Vec<u64> = []
     for r in iterations { if counted(r) && r.total_ns is .Some(t) { totals.push(t) } }
-    if redline.stats.summarize(totals) is .Some(statistics) { out.push(OperationSummary { operation: TOTAL, statistics }) }
+    if redline.stats.summarize(totals) is .Some(statistics) { out.push(StepSummary { step: TOTAL, category: .None, statistics }) }
     out
 }
 
 priv fn counted(r: Record) -> bool { !r.warmup && r.status is .Completed }
 
 /// Conditions that make this result a weaker basis for comparison.
-priv fn cautions(i: Inputs, summary: [OperationSummary]) -> Vec<str> {
+priv fn cautions(i: Inputs, summary: [StepSummary]) -> Vec<str> {
     let out: Vec<str> = []
     if i.load_before is .Some(load) && i.host.logical_cpus is .Some(cpus) && load > cpus.to_f64() / 4.0 {
         out.push("the machine was busy before the run: load average above a quarter of its logical CPUs")
@@ -161,7 +168,7 @@ priv fn cautions(i: Inputs, summary: [OperationSummary]) -> Vec<str> {
     if i.git.apple_launcher { out.push("Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git") }
     if i.config.iterations < 10 { out.push("fewer than 10 measured iterations") }
     for row in summary {
-        if row.operation == TOTAL && row.statistics.mad_ns * 10 > row.statistics.median_ns {
+        if row.step == TOTAL && row.statistics.mad_ns * 10 > row.statistics.median_ns {
             out.push("iterations varied widely: median deviation above 10% of the median")
         }
     }
@@ -220,14 +227,14 @@ pub fn to_text(r: Result) -> str {
     if r.git_start.summary is .Some(s) { out.push(row("Git start", "${ms(s.median_ns)} ms median for git --version, included in each Git operation")) }
 
     if r.summary.len() > 0 {
-        out.push("\n  ${left("Operation (ms)", 18)}${right("median", 10)}${right("min", 10)}${right("max", 10)}${right("mad", 10)}\n")
+        out.push("\n  ${left("Step (ms)", 18)}${right("median", 10)}${right("min", 10)}${right("max", 10)}${right("mad", 10)}\n")
         for o in r.summary {
             let s = o.statistics
-            out.push("  ${left(o.operation, 18)}${right(ms(s.median_ns), 10)}${right(ms(s.min_ns), 10)}${right(ms(s.max_ns), 10)}${right(ms(s.mad_ns), 10)}\n")
+            out.push("  ${left(o.step, 18)}${right(ms(s.median_ns), 10)}${right(ms(s.min_ns), 10)}${right(ms(s.max_ns), 10)}${right(ms(s.mad_ns), 10)}\n")
         }
     }
     for i in r.iterations {
-        if i.failure is .Some(f) { out.push("\n  Iteration ${i.index} failed in ${f.operation} (${f.reason}): ${f.detail}\n") }
+        if i.failure is .Some(f) { out.push("\n  Iteration ${i.index} failed in ${f.step} (${f.reason}): ${f.detail}\n") }
     }
     if r.warnings.len() > 0 { out.push("\n") }
     for w in r.warnings { out.push("  note: $w\n") }

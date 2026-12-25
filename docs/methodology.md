@@ -1,14 +1,14 @@
 # Methodology
 
-This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/1`.
+This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/2`.
 
 ## Fixture
 
 `src/fixture.blood` generates 2,000 TypeScript-like files (3.7 MB) in 100 directories. Contents, author and dates are fixed, so every machine must produce commit `013dc582ef35fbdbbf00906768953370f5c2e332`. Redline refuses to run on any other. The repository is packed, as a clone would be. None of this is timed.
 
-## Operations
+## Steps
 
-| Operation | Timed | Then checked, untimed |
+| Step | Timed | Then checked, untimed |
 |---|---|---|
 | `worktree_add` | `git worktree add --detach` | The worktree exists |
 | `search` | `git grep -n --fixed-strings` for one identifier | Output equals the 50 expected lines |
@@ -16,11 +16,15 @@ This describes `git-worktree-lifecycle` version 1 and result schema `redline.res
 | `diff` | `git diff` | The whole patch equals the expected one, computed without Git: every path, line and blob ID. Git may shorten the IDs |
 | `worktree_remove` | `git worktree remove --force` | The directory is gone |
 
-`total` is the sum of the five. It leaves out checks and Redline's own work between operations. After the last iteration, Redline confirms that the main repository is unchanged.
+`total` is the sum of the five. It leaves out checks and Redline's own work between steps. After the last iteration, Redline confirms that the main repository is unchanged.
 
 Each Git time runs from just before the process is created until it has exited, on a monotonic clock that stops during sleep on macOS (`CLOCK_UPTIME_RAW`; `CLOCK_MONOTONIC` on Linux). It therefore includes starting Git. `git_start` reports that floor separately as the time of `git --version`, and it is never subtracted.
 
-`edit` writes in place without `fsync`. No operation measures durable storage.
+`edit` writes in place without `fsync`. No step measures durable storage.
+
+Each step has a permanent ID, unique within its workload, and a category saying what kind of work it is. Timings are kept and summarized by ID. **Never add up or average a category**: a later workload will have steps that share one, such as a type check that fails and one that passes. In this workload each category is used once, so the two names match.
+
+Schema 2 changed only names: `operations` became `steps`, `operation` became `step`, and `category` is new. What version 1 of this workload does and times did not change, so its results in either schema are comparable.
 
 ## Controls
 

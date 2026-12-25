@@ -5,23 +5,48 @@
 namespace redline.worktree
 
 pub const NAME: str = "git-worktree-lifecycle"
-/// Raise this whenever the fixture, the operations or what is timed changes. Results with different
+/// Raise this whenever the fixture, the steps or what is timed changes. Results with different
 /// versions are not comparable.
 pub const VERSION: u64 = 1
 
-pub const OPERATIONS: [str; 5] = ["worktree_add", "search", "edit", "diff", "worktree_remove"]
+/// What kind of work a step does. It only helps people read a result: several steps can share a
+/// category, so no statistic may be computed over one.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Category { WorktreeAdd, Search, Edit, Diff, WorktreeRemove }
 
-/// One timed operation that completed and passed its check.
+/// One step of a workload. `id` is unique within the workload and permanent: a step that changes
+/// what it does gets a new ID, and an old ID is never used again.
+@derive(Eq, Show)
+pub struct Step {
+    pub id: str
+    pub category: Category
+}
+
+/// The steps of one iteration, in order.
+pub const STEPS: [Step; 5] = [
+    Step { id: "worktree_add", category: .WorktreeAdd },
+    Step { id: "search", category: .Search },
+    Step { id: "edit", category: .Edit },
+    Step { id: "diff", category: .Diff },
+    Step { id: "worktree_remove", category: .WorktreeRemove },
+]
+
+/// One timed step that completed and passed its check.
 @derive(Eq, Show, std.Json)
 pub struct Sample {
-    pub operation: str
+    pub step: str
+    pub category: Category
     pub duration_ns: u64
 }
 
-/// The operation that ended an iteration, and why.
+/// What ended an iteration, and why.
 @derive(Eq, Show, std.Json)
 pub struct Failure {
-    pub operation: str
+    /// A step's ID, or `cleanup` for the untimed removal of what an unfinished iteration left.
+    pub step: str
+    /// `.None` for `cleanup`, which is not a step.
+    pub category: Option<Category>
     pub reason: str
     pub detail: str
 }
@@ -29,7 +54,7 @@ pub struct Failure {
 @derive(Copy, Eq, Show)
 pub enum Outcome { Completed, Failed, Interrupted }
 
-/// One pass through the operations. `samples` holds only operations that passed.
+/// One pass through the steps. `samples` holds only steps that passed.
 pub struct Iteration {
     pub outcome: Outcome
     pub samples: Vec<Sample>
@@ -38,34 +63,34 @@ pub struct Iteration {
     pub said: str = ""
 }
 
-/// Runs one iteration in a worktree named `slot`. `stop` is asked before each operation. Whatever
+/// Runs one iteration in a worktree named `slot`. `stop` is asked before each step. Whatever
 /// happens, the worktree is gone afterwards or the iteration reports why it is not.
 pub fn run(f: redline.fixture.Fixture, slot: str, stop: () -> bool) -> Iteration needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let tree = std.path.join(std.path.join(f.root, "worktrees"), slot)
     let samples: Vec<Sample> = []
-    for operation in OPERATIONS {
+    for step in STEPS {
         if stop() {
             return Iteration { outcome: .Interrupted, samples, failure: discard(f, tree) }
         }
         let failed: Option<redline.exec.Failed> = try {
-            samples.push(Sample { operation: operation.clone(), duration_ns: perform(f, tree, operation)? })
+            samples.push(Sample { step: step.id.clone(), category: step.category, duration_ns: perform(f, tree, step.id)? })
             .None
         } catch { e => .Some(e) }
         if failed is .Some(e) {
             let _ = discard(f, tree)
-            let failure = Failure { operation: operation.clone(), reason: e.reason.code(), detail: e.detail.clone() }
+            let failure = Failure { step: step.id.clone(), category: .Some(step.category), reason: e.reason.code(), detail: e.detail.clone() }
             return Iteration { outcome: .Failed, samples, failure: .Some(failure), said: e.said.clone() }
         }
     }
     Iteration { outcome: .Completed, samples }
 }
 
-/// Performs and times one operation, then checks its result outside the timed region.
-priv fn perform(f: redline.fixture.Fixture, tree: str, operation: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
-    if operation == "worktree_add" { return add(f, tree)? }
-    if operation == "search" { return search(f, tree)? }
-    if operation == "edit" { return edit(f, tree)? }
-    if operation == "diff" { return diff(f, tree)? }
+/// Performs and times the step `id`, then checks its result outside the timed region.
+priv fn perform(f: redline.fixture.Fixture, tree: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    if id == "worktree_add" { return add(f, tree)? }
+    if id == "search" { return search(f, tree)? }
+    if id == "edit" { return edit(f, tree)? }
+    if id == "diff" { return diff(f, tree)? }
     remove(f, tree)?
 }
 
@@ -162,8 +187,8 @@ priv fn discard(f: redline.fixture.Fixture, tree: str) -> Option<Failure> needs 
         let _ = f.git.run(f.repo, ["worktree", "prune", "--expire=now"])?
         .None
     } catch {
-        std.sys.IoError { kind, .. } => .Some(Failure { operation: "cleanup", reason: "io_error", detail: "removing the worktree: $kind" }),
-        redline.exec.Failed { reason, detail, .. } => .Some(Failure { operation: "cleanup", reason: reason.code(), detail }),
+        std.sys.IoError { kind, .. } => .Some(Failure { step: "cleanup", category: .None, reason: "io_error", detail: "removing the worktree: $kind" }),
+        redline.exec.Failed { reason, detail, .. } => .Some(Failure { step: "cleanup", category: .None, reason: reason.code(), detail }),
     }
 }
 

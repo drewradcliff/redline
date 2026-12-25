@@ -2,13 +2,13 @@ namespace redline.report_tests
 
 priv fn iteration(index: u64, warmup: bool, scale: u64) -> redline.report.Record {
     let samples: Vec<redline.worktree.Sample> = []
-    for name in redline.worktree.OPERATIONS { samples.push(redline.worktree.Sample { operation: name.clone(), duration_ns: scale }) }
+    for step in redline.worktree.STEPS { samples.push(redline.worktree.Sample { step: step.id.clone(), category: step.category, duration_ns: scale }) }
     redline.report.record(redline.worktree.Iteration { outcome: .Completed, samples }, index, warmup)
 }
 
 priv fn failed(index: u64) -> redline.report.Record {
-    let why = redline.worktree.Failure { operation: "search", reason: "nonzero_exit", detail: "git grep -n: code(9)" }
-    let it = redline.worktree.Iteration { outcome: .Failed, samples: [redline.worktree.Sample { operation: "worktree_add", duration_ns: 1 }], failure: .Some(why), said: "cannot open /srv/acme/x" }
+    let why = redline.worktree.Failure { step: "search", category: .Some(.Search), reason: "nonzero_exit", detail: "git grep -n: code(9)" }
+    let it = redline.worktree.Iteration { outcome: .Failed, samples: [redline.worktree.Sample { step: "worktree_add", category: .WorktreeAdd, duration_ns: 1 }], failure: .Some(why), said: "cannot open /srv/acme/x" }
     redline.report.record(it, index, false)
 }
 
@@ -34,14 +34,30 @@ test "warmups and failures never reach the summary" {
     assert r.summary.len() == 6
     for row in r.summary { assert row.statistics.samples == 2 }
     assert r.summary[0].statistics.median_ns == 2_000_000 && r.summary[0].statistics.min_ns == 1_000_000
-    assert r.summary[5].operation == "total" && r.summary[5].statistics.max_ns == 15_000_000
+    assert r.summary[5].step == "total" && r.summary[5].category is .None && r.summary[5].statistics.max_ns == 15_000_000
+}
+
+test "steps that share a category are summarized apart" {
+    let steps = [redline.worktree.Step { id: "find-old", category: .Search }, redline.worktree.Step { id: "find-new", category: .Search }]
+    let samples: Vec<redline.worktree.Sample> = [redline.worktree.Sample { step: "find-old", category: .Search, duration_ns: 10 }, redline.worktree.Sample { step: "find-new", category: .Search, duration_ns: 70 }]
+    let rows = redline.report.summarize(steps, [redline.report.record(redline.worktree.Iteration { outcome: .Completed, samples }, 0, false)])
+    assert rows.len() == 3
+    assert rows[0].step == "find-old" && rows[0].statistics.samples == 1 && rows[0].statistics.median_ns == 10
+    assert rows[1].step == "find-new" && rows[1].statistics.samples == 1 && rows[1].statistics.median_ns == 70
+    assert rows[0].category == rows[1].category && rows[2].statistics.median_ns == 80
+}
+
+test "JSON names each step and its category" {
+    let text = redline.report.to_json(result(.Failed, [iteration(0, false, 7), failed(1)], 0.5, "ext4"))?
+    for part in ["\"step\": \"worktree_add\"", "\"category\": \"worktree_add\"", "\"step\": \"total\"", "\"category\": null", "\"steps\": ["] { assert text.contains(part) }
+    assert !text.contains("operation")
 }
 
 test "JSON reads back as the same result" {
     let r = result(.Completed, [iteration(0, true, 5), iteration(1, false, 7)], 0.5, "ext4")
     let text = redline.report.to_json(r)?
     assert std.json.decode<redline.report.Result>(text)? == r
-    assert text.contains("\"schema\": \"redline.result/1\"") && text.contains("\"status\": \"completed\"")
+    assert text.contains("\"schema\": \"redline.result/2\"") && text.contains("\"status\": \"completed\"")
     assert text.contains("\"load_average_after\": null")
 }
 
