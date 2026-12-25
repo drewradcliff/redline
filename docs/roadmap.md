@@ -6,12 +6,12 @@ Research, the pinned toolchain, `doctor`, `run`, one sequential Git workload, JS
 
 ## Next: phase 2, Linux and concurrency
 
-1. **Finish Linux support.** A user reported that x86-64 works, built with Clang 19. Run `make verify` there, try ARM64, fix what breaks and add CI for tests. CI machines are too noisy for timings.
+1. **Finish Linux support.** `make verify` passes on ARM64 in a container, and a user reported that x86-64 works. Run `make verify` on x86-64 and on a machine that is not virtual, and add CI for tests. CI machines are too noisy for timings.
 2. **Run several agents at once** with `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead.
 3. **Compare results** with `redline compare`: refuse different workload versions and report uncertainty.
-4. **Record more about the machine:** child CPU time and peak memory, thermal state, and whether it is a container or virtual machine.
+4. **Record more about the machine:** child CPU time and peak memory ([Blood does not report them yet](https://github.com/anomalyco/blood/issues/5068), and Linux's peak memory [needs care](research.md#limitations)), thermal state, and whether it is a container or virtual machine.
 
-Linux comes first because this project's own tests of the platform code there use only sample text, and concurrency would build on it.
+Linux comes first because concurrency would build on it.
 
 ## Later
 
