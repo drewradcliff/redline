@@ -5,7 +5,8 @@
 #
 # usage: tools.sh [--repair]
 # A tool that is already there is checked too. Without --repair, one that is not exactly the pinned
-# files is left alone and reported. With it, that tool is downloaded again and replaced.
+# files, or cannot be executed, is left alone and reported. With it, that tool is downloaded again
+# and replaced.
 set -eu
 
 repair=no
@@ -47,15 +48,22 @@ trap 'rm -rf "$tmp"' EXIT
 
 if command -v sha256sum >/dev/null 2>&1; then sha256=sha256sum; else sha256='shasum -a 256'; fi
 
-# intact NAME: whether the installed files are the ones src/toolchain.blood records. The digest is
-# the one `redline.toolchain.digest` documents.
-intact() {
-  want=$(awk -v tool="${1%-*}" -v field="$field:" '
+# recorded NAME FIELD: that field of the tool in src/toolchain.blood.
+recorded() {
+  awk -v tool="${1%-*}" -v field="$2:" '
     $1 == "name:" { here = ($2 == "\"" tool "\",") }
-    here && $1 == field { gsub(/[",]/, "", $2); print $2 }' "$root/src/toolchain.blood")
+    here && $1 == field { gsub(/[",]/, "", $2); print $2 }' "$root/src/toolchain.blood"
+}
+
+# intact NAME: whether the installed files are the ones src/toolchain.blood records, and the program
+# may be executed. The digest is the one `redline.toolchain.digest` documents: it covers contents
+# but not permissions.
+intact() {
+  want=$(recorded "$1" "$field") program=$(recorded "$1" program)
   [ ${#want} = 64 ] || { echo "tools: no recorded digest for $1" >&2; return 1; }
   cd "$root/.toolchain/$1" 2>/dev/null || return 1
   [ -z "$(find . ! -type f ! -type d)" ] || return 1
+  [ -n "$program" ] && [ -x "$program" ] || return 1
   got=$(find . -type f | sed 's#^\./##' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 $sha256 | $sha256 | cut -d' ' -f1)
   [ "$got" = "$want" ]
 }
@@ -65,7 +73,7 @@ install() {
   name=$1 sum=$2 url=$3; shift 3
   if [ -e "$root/.toolchain/$name" ] || [ -L "$root/.toolchain/$name" ]; then
     if (intact "$name"); then echo "$name already installed in .toolchain"; return; fi
-    [ $repair = yes ] || { echo "tools: .toolchain/$name is not the pinned files: run \`make repair-tools\` to replace it" >&2; return 1; }
+    [ $repair = yes ] || { echo "tools: .toolchain/$name is not the pinned files, or cannot be executed: run \`make repair-tools\` to replace it" >&2; return 1; }
   fi
   echo "downloading $name"
   curl -fsSL --proto '=https' --retry 3 "$url" -o "$tmp/$name.tgz" || return 1

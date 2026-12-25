@@ -60,6 +60,7 @@ pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
     let label = "Tools"
     let missing = false
     let modified = ""
+    let unusable = ""
     for t in tools {
         let state = match t.state {
             .Ready => "ready",
@@ -75,9 +76,14 @@ pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
             if !modified.is_empty() { modified.push(", ") }
             modified.push(t.name)
         }
+        if t.state is .Unusable {
+            if !unusable.is_empty() { unusable.push(", ") }
+            unusable.push(t.name)
+        }
     }
-    if missing || !modified.is_empty() { out.push("\n") }
+    if missing || !modified.is_empty() || !unusable.is_empty() { out.push("\n") }
     if missing { out.push("  note: run `make tools`, then `redline doctor` from the repository's root. No workload needs these tools yet.\n") }
     if !modified.is_empty() { out.push("  note: run `make repair-tools` to replace $modified. Do not use the files there now.\n") }
+    if !unusable.is_empty() { out.push("  note: run `make repair-tools` in case $unusable lost permission to run. If that changes nothing, this system cannot run it.\n") }
     out
 }
