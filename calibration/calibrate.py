@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -168,9 +169,12 @@ def check_reference(ref):
 
 # --- Running the compiler --------------------------------------------------------------------------
 
-def peak_bytes(maxrss, system):
-    """`ru_maxrss` is in bytes on macOS and in KiB on Linux."""
-    return maxrss if system == "Darwin" else maxrss * 1024
+def peak_bytes(maxrss, own_maxrss, system):
+    """`ru_maxrss` is in bytes on macOS and in KiB on Linux. On Linux a child's starts from the
+    peak of the process that started it, so one no higher than this script's own says nothing."""
+    if system == "Darwin":
+        return maxrss
+    return maxrss * 1024 if maxrss > own_maxrss else None
 
 
 def run(args, cwd, timeout_s=TIMEOUT_S):
@@ -204,7 +208,7 @@ def run(args, cwd, timeout_s=TIMEOUT_S):
         "wall_ns": wall,
         "user_cpu_ns": round(usage.ru_utime * 1e9),
         "system_cpu_ns": round(usage.ru_stime * 1e9),
-        "peak_rss_bytes": peak_bytes(usage.ru_maxrss, platform.system()),
+        "peak_rss_bytes": peak_bytes(usage.ru_maxrss, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, platform.system()),
         "exit_status": child.returncode,
     }, text
 
@@ -402,7 +406,10 @@ def contents(listing, home, directory):
 # --- Measuring -------------------------------------------------------------------------------------
 
 def statistics(values):
-    """As Redline summarizes samples: the median of an even count is the mean of the middle two."""
+    """As Redline summarizes samples: the median of an even count is the mean of the middle two.
+    None when any value is unknown."""
+    if None in values:
+        return None
     def median(v):
         v = sorted(v)
         return (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2
@@ -520,6 +527,7 @@ def measure(allow_busy):
         if time.monotonic() > deadline:
             raise Stop("the load average stayed above %.1f for 10 minutes: stop other work, or pass --allow-busy" % quiet)
         time.sleep(5)
+    load_at_start = os.getloadavg()[0]
     if allow_busy:
         warnings.append("Measured without waiting for the machine to be quiet: do not use these times.")
     if host["power_source"] == "battery" or host["power_mode"] == "low_power":
@@ -528,7 +536,7 @@ def measure(allow_busy):
     result = {
         "schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),
-        "runs_per_kind": RUNS, "warnings": warnings, "projects": projects,
+        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "warnings": warnings, "projects": projects,
         "against_primary": {p["name"]: compare(p, projects[0]) for p in projects[1:]},
     }
     os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
@@ -567,7 +575,7 @@ def to_markdown(result):
         return value
     whole, mib = "{:,.0f}".format, lambda v: "{:,.0f} MiB".format(v / 2**20)
     seconds = lambda s: "%.2f s (%.2f–%.2f)" % (s["median"] / 1e9, s["min"] / 1e9, s["max"] / 1e9)
-    memory = lambda s: "%s (%s–%s)" % (mib(s["median"]), whole(s["min"] / 2**20), whole(s["max"] / 2**20))
+    memory = lambda s: "not known" if s is None else "%s (%s–%s)" % (mib(s["median"]), whole(s["min"] / 2**20), whole(s["max"] / 2**20))
     three = lambda s: "%d / %d / %d" % (s["median"], s["p90"], s["p99"])
     percent = lambda v: "%.0f%%" % v
     table([

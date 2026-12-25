@@ -25,8 +25,10 @@ class Measuring(unittest.TestCase):
         self.assertGreater(sample["peak_rss_bytes"], 200 << 20)
         self.assertLess(sample["peak_rss_bytes"], 300 << 20)
 
-    def test_maxrss_units_differ_by_system(self):
-        self.assertEqual((c.peak_bytes(2048, "Darwin"), c.peak_bytes(2048, "Linux")), (2048, 2048 * 1024))
+    def test_maxrss_differs_by_system(self):
+        self.assertEqual((c.peak_bytes(2048, 9999, "Darwin"), c.peak_bytes(2048, 2047, "Linux")), (2048, 2048 * 1024))
+        self.assertIsNone(c.peak_bytes(2048, 2048, "Linux"))
+        self.assertIsNone(c.statistics([1, None]))
 
     def test_a_program_that_hangs_is_killed_with_its_children(self):
         with tempfile.TemporaryDirectory() as tmp:
