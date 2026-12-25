@@ -17,8 +17,9 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 | Arguments | Works | `@derive(cli.Command)` provides subcommands, help, version and errors |
 | Tests | Works | Property tests, replaceable services and cached results |
 | CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset` and `/proc` |
-| Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either |
+| Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either. Requested in [#5068](https://github.com/anomalyco/blood/issues/5068) |
 | Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for the next milestone |
+| Building on Linux | Works | ARM64: all checks passed in an Ubuntu 24.04 container. x86-64: reported by a user |
 | Building for Linux on a Mac | Partial | Both architectures compiled, but linking failed because Apple's linker cannot produce Linux programs |
 | CI | Read | Prebuilt compilers exist for macOS ARM64, Linux x86-64 and Linux ARM64 |
 
@@ -31,6 +32,7 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 - **`std.sys.cwd` needs C-level access** that only `main` has. Redline resolves `.` with `std.sys.Fs.resolve` instead.
 - **`defer` does not run after a trap**, such as an out-of-range index, so a Redline bug of that kind would leave the workspace behind.
 - **`TempDir` is part of Blood's test library.** Redline relies on it in production because it checks more before deleting than a local version would.
+- **Peak memory from `wait4` is misleading on Linux.** It includes memory inherited from the process that started the child. A tiny `grep` that peaked at about 1.5 MiB was reported as 1.6 MiB from a small parent and 415 MiB from one holding 381 MiB. A C program showed the same, so Linux causes it, not Blood. macOS reported 912 KiB for a tiny child either way. Redline must not compare this figure between systems.
 
 No limitation needed a native helper.
 

@@ -15,7 +15,7 @@ make setup    # installs the pinned Blood compiler into .toolchain, checked agai
 make build    # writes build/redline
 ```
 
-Linux x86-64 works too: a user reported building and running Redline there with Blood 0.0.22 and Clang 19. Linux ARM64 is intended to work, but nobody has reported running it yet.
+Linux works too. On ARM64, `make verify` passes in an Ubuntu 24.04 container with Clang 18 and Git 2.43. On x86-64, a user reported building and running Redline with Clang 19.
 
 ## Use
 
