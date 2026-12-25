@@ -18,10 +18,10 @@ main ─ cli ─┬─ doctor ─ toolchain ─┐
 | `runner` | Owns the workspace, signals and the order of a run |
 | `fixture` | Generates the repository and the answers the workload must produce |
 | `worktree` | The workload: five operations, each timed and then checked |
-| `exec` | Starts one program with a fixed environment and time limit, times it, and checks its exit status |
-| `toolchain` | The pinned TypeScript, Node.js and esbuild: which files they must be, and whether they are |
+| `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
 | `stats` | Median, minimum, maximum and median absolute deviation |
+| `toolchain` | The pinned TypeScript, Node.js and esbuild: which files they must be, and whether they are |
 | `report` | The result document, warnings, what may be published, JSON and terminal text |
 
 ## Decisions
