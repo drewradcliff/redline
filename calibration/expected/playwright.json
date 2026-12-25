@@ -1,0 +1,25 @@
+{
+  "files": 1542,
+  "lines": 593263,
+  "symbols": 842343,
+  "types": 591129,
+  "instantiations": 1044563,
+  "exit_status": 2,
+  "inputs_sha256": "b3fe4dc334044b1e78bda20deb039128b86c6495ed9b1cfd77029440db8ec90e",
+  "graph_sha256": "962b78fb924c4a30b84751bd467324c194d46e816f4c7c8ee9891a9ba64f7b19",
+  "errors": [
+    "packages/playwright-core/src/server/bidi/bidiBrowser.ts(26,42) TS2307",
+    "packages/playwright-core/src/server/browserContext.ts(35,35) TS2307",
+    "packages/playwright-core/src/server/clock.ts(17,33) TS2307",
+    "packages/playwright-core/src/server/coverageRecorder.ts(18,36) TS2307",
+    "packages/playwright-core/src/server/credentials.ts(19,36) TS2307",
+    "packages/playwright-core/src/server/dispatchers/webSocketRouteDispatcher.ts(22,41) TS2307",
+    "packages/playwright-core/src/server/dom.ts(25,42) TS2307",
+    "packages/playwright-core/src/server/javascript.ts(21,41) TS2307",
+    "packages/playwright-core/src/server/page.ts(40,46) TS2307",
+    "packages/playwright-core/src/server/recorder.ts(30,36) TS2307",
+    "packages/playwright-core/src/server/webkit/webview/wvPage.ts(32,40) TS2307",
+    "packages/playwright-core/src/server/webkit/webview/wvPage.ts(33,41) TS2307",
+    "packages/playwright-core/src/server/webmcp.ts(17,34) TS2307"
+  ]
+}

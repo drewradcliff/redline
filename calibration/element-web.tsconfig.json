@@ -1,0 +1,19 @@
+{
+    // Redline's configuration for type-checking element-web, copied into its apps/web directory.
+    // The last three paths are the only change: they point sibling packages at their source, which
+    // would otherwise have to be built first. TypeScript replaces `paths` as a whole when a
+    // configuration extends another, so the first five repeat element-web's own.
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "paths": {
+            "matrix-js-sdk": ["./node_modules/matrix-js-sdk/src/matrix.ts"],
+            "matrix-js-sdk/lib/*": ["./node_modules/matrix-js-sdk/src/*"],
+            "test-utils-rtl": ["./src/test/test-utils/vitest-matrix-react"],
+            "test-utils": ["./src/test/test-utils"],
+            "test-utils/*": ["./src/test/test-utils/*"],
+            "@element-hq/web-shared-components": ["../../packages/shared-components/src/index.ts"],
+            "@element-hq/element-web-shared-utils": ["../../packages/shared-utils/src/index.ts"],
+            "@element-hq/element-web-module-api": ["../../packages/module-api/src/index.ts"]
+        }
+    }
+}

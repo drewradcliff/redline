@@ -1,0 +1,54 @@
+{
+  "package_managers": {
+    "npm": {
+      "version": "11.21.3",
+      "any": {
+        "url": "https://registry.npmjs.org/npm/-/npm-11.21.3.tgz",
+        "sha256": "ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514"
+      }
+    },
+    "pnpm": {
+      "version": "12.25.1",
+      "Darwin arm64": {
+        "url": "https://registry.npmjs.org/@pnpm/exe.darwin-arm64/-/exe.darwin-arm64-12.25.1.tgz",
+        "sha256": "e243c95f6bdd161469e904d84f80a20233c34f7e9f68a91293d2ad54b1be3d30"
+      },
+      "Linux x86_64": {
+        "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.25.1.tgz",
+        "sha256": "d87a4f26827e8fb8e7f3f32ce67817980b0881ae716ccc94820e65ed7c46669b"
+      },
+      "Linux aarch64": {
+        "url": "https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.25.1.tgz",
+        "sha256": "5af93b74d5cfbb4c8ce24de398f3bff6b24471322a547a9c2ad8380108c6e914"
+      }
+    }
+  },
+  "references": [
+    {
+      "name": "element-web",
+      "role": "primary",
+      "repository": "https://github.com/element-hq/element-web",
+      "version": "v1.12.38",
+      "commit": "61a61fea4fe40a2286908069f552eba017a25519",
+      "package_manager": "pnpm",
+      "lockfile": "pnpm-lock.yaml",
+      "lockfile_sha256": "359912d4968f843efab9adb32e3a9e93386d569163431e461b0382b9971cd3bf",
+      "directory": "apps/web",
+      "config": "tsconfig.redline.json",
+      "config_from": "element-web.tsconfig.json"
+    },
+    {
+      "name": "playwright",
+      "role": "second opinion",
+      "repository": "https://github.com/microsoft/playwright",
+      "version": "v1.66.1",
+      "commit": "4222ebe7f99e30789ee65f29b14ac9f29f7ff9bd",
+      "package_manager": "npm",
+      "lockfile": "package-lock.json",
+      "lockfile_sha256": "968f10c922622e0e254a29a460f386938826d5ef89775239e4939ce2eb0d3f8d",
+      "directory": ".",
+      "config": "tsconfig.json",
+      "config_from": null
+    }
+  ]
+}

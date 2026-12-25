@@ -1,0 +1,639 @@
+#!/usr/bin/env python3
+"""Measures the reference projects that Redline's TypeScript fixture must resemble.
+
+usage: calibrate.py fetch                   download and install the references (network)
+       calibrate.py measure [--allow-busy]  check and measure them (no network), write results/
+       calibrate.py accept                  record what they contain now as what is expected
+       calibrate.py show FILE               print a result as Markdown
+
+This is a development tool. `redline` never runs it, and it is not a benchmark. It is in Python
+because Blood 0.0.22 cannot report a child's CPU time or memory; it uses only the standard library.
+docs/calibration.md explains every figure.
+"""
+import collections
+import concurrent.futures
+import datetime
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TOOLCHAIN = os.path.join(ROOT, ".toolchain")
+STATE = os.path.join(TOOLCHAIN, "calibration")
+TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
+NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
+SCHEMA = "redline.calibration/1"
+RUNS = 5
+TIMEOUT_S = 300
+QUIET_WAIT_S = 600
+
+
+class Stop(Exception):
+    """A problem that makes any figure untrustworthy."""
+
+
+def load(*parts):
+    with open(os.path.join(HERE, *parts), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+# --- Fetching: the only part that uses the network -------------------------------------------------
+
+def quiet_env(**extra):
+    """Nothing from the caller: no registry tokens, Git settings or package manager settings."""
+    cache = os.path.join(STATE, "cache")
+    return dict({
+        "PATH": os.path.join(NODE, "bin") + ":/usr/bin:/bin",
+        "HOME": os.path.join(cache, "home"), "LC_ALL": "C", "CI": "1",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_cache": os.path.join(cache, "npm"),
+    }, **extra)
+
+
+def command(args, cwd, log=None):
+    done = subprocess.run(args, cwd=cwd, env=quiet_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT if log else subprocess.PIPE, universal_newlines=True)
+    if log:
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(done.stdout)
+    if done.returncode != 0:
+        raise Stop("%s failed:\n%s" % (os.path.basename(args[0]), (done.stdout + (done.stderr or ""))[-2000:]))
+    return done.stdout
+
+
+def package_manager(name, pins):
+    """The command that starts the pinned package manager, downloaded if needed."""
+    pin = pins[name].get("any") or pins[name].get("%s %s" % (platform.system(), platform.machine()))
+    if not pin:
+        raise Stop("no pinned %s for %s %s" % (name, platform.system(), platform.machine()))
+    home = os.path.join(STATE, "%s-%s" % (name, pins[name]["version"]))
+    if not os.path.isdir(home):
+        with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+            archive, tree = os.path.join(tmp, "a.tgz"), os.path.join(tmp, "tree")
+            command(["curl", "-fsSL", "--proto", "=https", "--retry", "3", pin["url"], "-o", archive], tmp)
+            got = sha256_file(archive)
+            if got != pin["sha256"]:
+                raise Stop("%s: checksum mismatch: got %s, want %s" % (name, got, pin["sha256"]))
+            os.mkdir(tree)
+            command(["tar", "-xzf", archive, "-C", tree, "--strip-components=1"], tmp)
+            os.rename(tree, home)
+    return [os.path.join(home, "pnpm")] if name == "pnpm" else [os.path.join(NODE, "bin", "node"), os.path.join(home, "bin", "npm-cli.js")]
+
+
+INSTALL = {
+    # Exactly the lockfile, and no code from any package: no install scripts, no pnpm hook file.
+    "npm": ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--no-update-notifier"],
+    "pnpm": ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile", "--store-dir", os.path.join(STATE, "cache", "pnpm")],
+}
+
+
+def fetch_reference(ref, pins):
+    home, stamp = os.path.join(STATE, ref["name"]), os.path.join(STATE, ref["name"] + ".installed.json")
+    want = {"reference": ref, "package_manager": pins[ref["package_manager"]]["version"], "install": INSTALL[ref["package_manager"]][:-1]}
+    try:
+        with open(stamp, encoding="utf-8") as f:
+            if json.load(f) == want:
+                return "%s already installed" % ref["name"]
+    except (OSError, ValueError):
+        pass
+    # No stamp, or another one: an unfinished or outdated copy that this script made.
+    shutil.rmtree(home, ignore_errors=True)
+    os.mkdir(home)
+    command(["git", "init", "-q"], home)
+    command(["git", "fetch", "-q", "--depth", "1", ref["repository"], ref["commit"]], home)
+    command(["git", "checkout", "-q", "--detach", ref["commit"]], home)
+    manager = package_manager(ref["package_manager"], pins)
+    command(manager + INSTALL[ref["package_manager"]], home, log=os.path.join(STATE, ref["name"] + ".install.log"))
+    with open(stamp, "w", encoding="utf-8") as f:
+        json.dump(want, f)
+    return "%s %s installed" % (ref["name"], ref["version"])
+
+
+def fetch():
+    require_tools()
+    pins = load("references.json")
+    os.makedirs(os.path.join(STATE, "cache", "home"), exist_ok=True)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        for line in pool.map(lambda r: fetch_reference(r, pins["package_managers"]), pins["references"]):
+            print(line)
+    shutil.rmtree(os.path.join(STATE, "cache"))
+
+
+# --- Checking that everything is what it should be -------------------------------------------------
+
+def require_tools():
+    """Redline's own check that the pinned tools are untouched. Also describes this machine."""
+    binary = os.path.join(ROOT, "build", "redline")
+    try:
+        report = json.loads(subprocess.run([binary, "doctor", "--json"], cwd=ROOT, stdout=subprocess.PIPE).stdout)
+    except (OSError, ValueError):
+        raise Stop("cannot run build/redline doctor: use `make calibrate`")
+    state = {t["name"]: t["state"] for t in report["tools"]}
+    for name in ("typescript", "node"):
+        if state.get(name) != "ready":
+            raise Stop("%s is %s: see `redline doctor`" % (name, state.get(name)))
+    return report
+
+
+def check_reference(ref):
+    """The reference's own files are those of the pinned commit, its lockfile included."""
+    home = os.path.join(STATE, ref["name"])
+    if not os.path.exists(os.path.join(STATE, ref["name"] + ".installed.json")):
+        raise Stop("%s is not installed: use `make calibrate`" % ref["name"])
+    if command(["git", "rev-parse", "HEAD"], home).strip() != ref["commit"]:
+        raise Stop("%s is not at the pinned commit" % ref["name"])
+    if command(["git", "status", "--porcelain", "--untracked-files=no"], home).strip():
+        raise Stop("%s has changed files: delete .toolchain/calibration/%s*" % (ref["name"], ref["name"]))
+    if sha256_file(os.path.join(home, ref["lockfile"])) != ref["lockfile_sha256"]:
+        raise Stop("%s: the lockfile is not the pinned one" % ref["name"])
+    if ref["config_from"]:
+        shutil.copyfile(os.path.join(HERE, ref["config_from"]), os.path.join(home, ref["directory"], ref["config"]))
+    return home
+
+
+# --- Running the compiler --------------------------------------------------------------------------
+
+def peak_bytes(maxrss, system):
+    """`ru_maxrss` is in bytes on macOS and in KiB on Linux."""
+    return maxrss if system == "Darwin" else maxrss * 1024
+
+
+def run(args, cwd, timeout_s=TIMEOUT_S):
+    """Runs one program alone and returns what the kernel charged to it, with its output."""
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
+    with tempfile.TemporaryFile() as out:
+        start = time.monotonic_ns()
+        child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        late = threading.Event()
+
+        def stop():
+            late.set()
+            os.killpg(child.pid, signal.SIGKILL)
+        timer = threading.Timer(timeout_s, stop)
+        timer.start()
+        try:
+            _, status, usage = os.wait4(child.pid, 0)
+        except BaseException:
+            os.killpg(child.pid, signal.SIGKILL)
+            os.waitpid(child.pid, 0)
+            raise
+        finally:
+            timer.cancel()
+        wall = time.monotonic_ns() - start
+        child.returncode = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
+        if late.is_set():
+            raise Stop("%s took over %d s" % (os.path.basename(args[0]), timeout_s))
+        out.seek(0)
+        text = out.read().decode("utf-8")
+    return {
+        "wall_ns": wall,
+        "user_cpu_ns": round(usage.ru_utime * 1e9),
+        "system_cpu_ns": round(usage.ru_stime * 1e9),
+        "peak_rss_bytes": peak_bytes(usage.ru_maxrss, platform.system()),
+        "exit_status": child.returncode,
+    }, text
+
+
+ERROR = re.compile(r"^(.+\(\d+,\d+\)): error (TS\d+): ")
+IMPORT = re.compile(r"^\s+Imported via .+ from file '([^']+)'")
+COUNTS = {"Files": "files", "Lines": "lines", "Symbols": "symbols", "Types": "types", "Instantiations": "instantiations", "Memory used": "live_heap_bytes"}
+TIMES = {"Parse time": "parse_ns", "Bind time": "bind_ns", "Check time": "check_ns"}
+
+
+def parse_errors(text):
+    """Every error as `file(line,column) code`, sorted. The messages are left out."""
+    return sorted("%s %s" % m.groups() for m in map(ERROR.match, text.splitlines()) if m)
+
+
+def parse_diagnostics(text):
+    found = {}
+    for line in text.splitlines():
+        name, _, value = line.partition(":")
+        value = value.strip()
+        if name in COUNTS and re.fullmatch(r"\d+K?", value):
+            found[COUNTS[name]] = int(value[:-1]) * 1024 if value.endswith("K") else int(value)
+        elif name in TIMES and re.fullmatch(r"[\d.]+s", value):
+            found[TIMES[name]] = round(float(value[:-1]) * 1e9)
+    missing = (set(COUNTS.values()) | set(TIMES.values())) - set(found)
+    if missing:
+        raise Stop("the compiler did not report: %s" % ", ".join(sorted(missing)))
+    return found
+
+
+def parse_listing(text):
+    """`--explainFiles`: each file in the program, with the files that import it. A second installed
+    copy of the same package version is listed too, but the compiler reads the first in its place."""
+    files, at = collections.OrderedDict(), None
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            at = None if ERROR.match(line) else line
+            if at:
+                files[at] = []
+        elif at:
+            m = IMPORT.match(line)
+            if m:
+                files[at].append(m.group(1))
+            elif line.strip().startswith("File redirects to file "):
+                del files[at]
+                at = None
+    return files
+
+
+# --- What the project consists of ------------------------------------------------------------------
+
+DECLARATION = re.compile(r"\.d\.([cm]?ts|[^/]+\.ts)$")
+SOURCE = re.compile(r"\.[cm]?tsx?$")
+TEST_NAME = re.compile(r"\.(test|spec)\.[cm]?tsx?$")
+TEST_DIRECTORIES = {"test", "tests", "__tests__", "e2e"}
+
+
+def is_own(path):
+    """Source code of the project itself: not a dependency and not a declaration file."""
+    return "node_modules" not in path.split("/") and bool(SOURCE.search(path)) and not DECLARATION.search(path)
+
+
+def is_test(path):
+    return bool(TEST_NAME.search(path)) or bool(TEST_DIRECTORIES & set(path.split("/")[:-1]))
+
+
+def group(path):
+    if path.startswith("typescript:"):
+        return "typescript_libraries"
+    if "node_modules" in path.split("/"):
+        return "dependency_declarations" if DECLARATION.search(path) else "dependency_source"
+    if not is_own(path):
+        return "own_declarations_and_json"
+    return "own_tests" if is_test(path) else "own_source"
+
+
+def line_count(data):
+    """Lines as the compiler counts them: one more than the number of line terminators."""
+    return 1 + len(re.findall("\r\n|[\n\r\u2028\u2029]", data.decode("utf-8")))
+
+
+def locate(listed, home, directory):
+    """A listed path as one that is the same on every machine, and where it is on this one."""
+    path = os.path.normpath(os.path.join(home, directory, listed))
+    for base, prefix in ((home, ""), (os.path.join(TYPESCRIPT, "lib"), "typescript:")):
+        if path.startswith(base + os.sep):
+            return prefix + os.path.relpath(path, base), path
+    raise Stop("the compiler read a file from outside the reference: %s" % listed)
+
+
+def percentile(values, p):
+    """The value at rank p% of the way through the sorted values, rounded down: always a real value."""
+    return sorted(values)[p * (len(values) - 1) // 100]
+
+
+def spread(values):
+    return {"median": percentile(values, 50), "p90": percentile(values, 90), "p99": percentile(values, 99), "max": max(values),
+            "distribution": sorted(collections.Counter(values).items())}
+
+
+def components(imports):
+    """Tarjan's strongly connected components. Each comes after every component it imports."""
+    index, low, stack, active, out = {}, {}, [], set(), []
+    for root in sorted(imports):
+        if root in index:
+            continue
+        work = [(root, iter(sorted(imports[root])))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        active.add(root)
+        while work:
+            at, rest = work[-1]
+            for to in rest:
+                if to not in index:
+                    index[to] = low[to] = len(index)
+                    stack.append(to)
+                    active.add(to)
+                    work.append((to, iter(sorted(imports[to]))))
+                    break
+                if to in active:
+                    low[at] = min(low[at], index[to])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[at])
+                if low[at] == index[at]:
+                    members = []
+                    while not members or members[-1] != at:
+                        members.append(stack.pop())
+                        active.discard(members[-1])
+                    out.append(members)
+    return out
+
+
+def topology(imports):
+    """The shape of {file: files it imports}. Per-file figures are for source files, not tests."""
+    importers = {f: set() for f in imports}
+    for f, targets in imports.items():
+        for t in targets:
+            importers[t].add(f)
+    groups = components(imports)
+    of = {f: i for i, members in enumerate(groups) for f in members}
+    depth, dependents = [0] * len(groups), [0] * len(groups)
+    for i, members in enumerate(groups):
+        depth[i] = 1 + max([depth[of[t]] for f in members for t in imports[f] if of[t] != i], default=0)
+    # One bit per file: everything that depends on a component, itself included.
+    bit = {f: 1 << n for n, f in enumerate(sorted(imports))}
+    for i in reversed(range(len(groups))):
+        for f in groups[i]:
+            dependents[i] |= bit[f]
+            for g in importers[f]:
+                if of[g] != i:
+                    dependents[i] |= dependents[of[g]]
+    affected = {f: bin(dependents[of[f]]).count("1") - 1 for f in imports}
+    source = [f for f in imports if not is_test(f)]
+    edges = sorted("%s > %s" % (f, t) for f in imports for t in imports[f])
+    total = len(imports)
+    return {
+        "files": total, "source_files": len(source), "test_files": total - len(source), "imports_total": len(edges),
+        "graph_sha256": hashlib.sha256("\n".join(sorted(imports) + edges).encode()).hexdigest(),
+        "imports_per_source_file": spread([len(imports[f]) for f in source]),
+        "importers_per_source_file": spread([len(importers[f]) for f in source]),
+        "affected_by_changing_a_source_file": spread([affected[f] for f in source]),
+        "affected_median_percent": 100 * percentile([affected[f] for f in source], 50) / total,
+        "files_in_cycles_percent": 100 * sum(len(g) for g in groups if len(g) > 1) / total,
+        "largest_cycle_files": max(len(g) for g in groups),
+        "longest_chain": max(depth),
+    }
+
+
+def contents(listing, home, directory):
+    """What the compiler read, identified by path and content, and the project's import graph."""
+    digest, lines, counts, imports = [], collections.Counter(), collections.Counter(), {}
+    named = {listed: locate(listed, home, directory) for listed in listing}
+    for name, path in named.values():
+        with open(path, "rb") as f:
+            data = f.read()
+        digest.append("%s  %s" % (hashlib.sha256(data).hexdigest(), name))
+        lines[group(name)] += line_count(data)
+        counts[group(name)] += 1
+        if is_own(name):
+            imports[name] = set()
+    for listed, importers in listing.items():
+        target = named[listed][0]
+        for importer in importers:
+            source = locate(importer, home, directory)[0]
+            if target in imports and source in imports and source != target:
+                imports[source].add(target)
+    return {
+        "inputs_sha256": hashlib.sha256("\n".join(sorted(digest)).encode()).hexdigest(),
+        "files_by_origin": dict(sorted(counts.items())), "lines_by_origin": dict(sorted(lines.items())),
+    }, topology(imports)
+
+
+# --- Measuring -------------------------------------------------------------------------------------
+
+def statistics(values):
+    """As Redline summarizes samples: the median of an even count is the mean of the middle two."""
+    def median(v):
+        v = sorted(v)
+        return (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2
+    middle = median(values)
+    return {"count": len(values), "median": middle, "min": min(values), "max": max(values), "mad": median([abs(v - middle) for v in values])}
+
+
+def describe(ref):
+    """Everything about a reference that must be the same on every machine."""
+    home = check_reference(ref)
+    args = [os.path.join(TYPESCRIPT, "lib", "tsc"), "-p", ref["config"], "--pretty", "false"]
+    cwd = os.path.join(home, ref["directory"])
+    counted, text = run(args + ["--extendedDiagnostics"], cwd)
+    diagnostics = parse_diagnostics(text)
+    _, listed = run(args + ["--explainFiles"], cwd)
+    listing = parse_listing(listed)
+    content, graph = contents(listing, home, ref["directory"])
+    if len(listing) != diagnostics["files"] or sum(content["lines_by_origin"].values()) != diagnostics["lines"]:
+        raise Stop("%s: the file listing does not add up to what the compiler counted" % ref["name"])
+    facts = dict({k: diagnostics[k] for k in ("files", "lines", "symbols", "types", "instantiations")},
+                 exit_status=counted["exit_status"], inputs_sha256=content["inputs_sha256"], graph_sha256=graph["graph_sha256"], errors=parse_errors(text))
+    return args, cwd, facts, content, graph
+
+
+def differences(facts, expected):
+    out = []
+    for key in sorted(set(facts) | set(expected)):
+        if key == "errors":
+            new, gone = set(facts[key]) - set(expected.get(key, [])), set(expected.get(key, [])) - set(facts[key])
+            out += ["unexpected error: " + e for e in sorted(new)] + ["missing error: " + e for e in sorted(gone)]
+        elif facts.get(key) != expected.get(key):
+            out.append("%s: found %s, expected %s" % (key, facts.get(key), expected.get(key)))
+    return out
+
+
+def measure_reference(ref):
+    args, cwd, facts, content, graph = describe(ref)
+    wrong = differences(facts, load("expected", ref["name"] + ".json"))
+    if wrong:
+        raise Stop("%s is not the project that was calibrated, so nothing was timed:\n  %s" % (ref["name"], "\n  ".join(wrong[:40])))
+    load_before, runs = os.getloadavg()[0], []
+    for kind, extra in (("plain", []), ("diagnostics", ["--extendedDiagnostics"])):
+        for n in range(1 + RUNS):
+            sample, text = run(args + extra, cwd)
+            if sample["exit_status"] != facts["exit_status"] or parse_errors(text) != facts["errors"]:
+                raise Stop("%s: a timed run gave a different answer" % ref["name"])
+            if extra:
+                sample.update(parse_diagnostics(text))
+                if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):
+                    raise Stop("%s: a timed run counted differently" % ref["name"])
+            runs.append(dict(kind=kind, warmup=n == 0, **sample))
+    plain = [r for r in runs if r["kind"] == "plain" and not r["warmup"]]
+    counted = [r for r in runs if r["kind"] == "diagnostics" and not r["warmup"]]
+    cpu = [r["user_cpu_ns"] + r["system_cpu_ns"] for r in plain]
+    return {
+        "name": ref["name"], "role": ref["role"], "repository": ref["repository"], "version": ref["version"], "commit": ref["commit"],
+        "lockfile_sha256": ref["lockfile_sha256"], "known_errors": len(facts["errors"]),
+        "complexity": dict({k: facts[k] for k in ("files", "lines", "symbols", "types", "instantiations", "inputs_sha256")},
+                           types_per_1000_lines=1000 * facts["types"] / facts["lines"],
+                           instantiations_per_1000_lines=1000 * facts["instantiations"] / facts["lines"],
+                           files_by_origin=content["files_by_origin"], lines_by_origin=content["lines_by_origin"]),
+        "topology": graph,
+        "cost": {
+            "cpu_ns": statistics(cpu), "wall_ns": statistics([r["wall_ns"] for r in plain]),
+            "peak_rss_bytes": statistics([r["peak_rss_bytes"] for r in plain]),
+            "live_heap_bytes": statistics([r["live_heap_bytes"] for r in counted]),
+            "check_ns": statistics([r["check_ns"] for r in counted]),
+        },
+        "load_average_before": load_before, "load_average_after": os.getloadavg()[0], "runs": runs,
+    }
+
+
+# --- The limits from docs/design-typescript-workload.md --------------------------------------------
+
+def within_factor(got, want):
+    return want / 1.5 <= got <= want * 1.5
+
+
+def within_points(points):
+    return lambda got, want: abs(got - want) <= points
+
+
+LIMITS = [
+    ("Types per 1,000 lines", ("complexity", "types_per_1000_lines"), "factor of 1.5", within_factor),
+    ("Instantiations per 1,000 lines", ("complexity", "instantiations_per_1000_lines"), "factor of 1.5", within_factor),
+    ("CPU time to check", ("cost", "cpu_ns", "median"), "factor of 1.5", within_factor),
+    ("Compiler memory", ("cost", "live_heap_bytes", "median"), "factor of 1.5", within_factor),
+] + [
+    (label % name, ("topology", key, at), "factor of 1.5, or 2 files", lambda got, want: within_factor(got, want) or abs(got - want) <= 2)
+    for key, label in (("imports_per_source_file", "Imports, %s"), ("importers_per_source_file", "Importers, %s"))
+    for at, name in (("median", "median"), ("p90", "90th percentile"), ("p99", "99th percentile"))
+] + [
+    ("Files in cycles", ("topology", "files_in_cycles_percent"), "10 points", within_points(10)),
+    ("Files affected, median", ("topology", "affected_median_percent"), "15 points", within_points(15)),
+]
+
+
+def compare(project, primary):
+    out = []
+    for label, path, limit, passes in LIMITS:
+        got, want = project, primary
+        for key in path:
+            got, want = got[key], want[key]
+        out.append({"measure": label, "value": got, "primary": want, "limit": limit, "within": passes(got, want)})
+    return out
+
+
+# --- Reporting -------------------------------------------------------------------------------------
+
+def measure(allow_busy):
+    host = require_tools()["host"]
+    quiet = host["logical_cpus"] / 4
+    warnings, deadline = [], time.monotonic() + QUIET_WAIT_S
+    while os.getloadavg()[0] >= quiet and not allow_busy:
+        if time.monotonic() > deadline:
+            raise Stop("the load average stayed above %.1f for 10 minutes: stop other work, or pass --allow-busy" % quiet)
+        time.sleep(5)
+    if allow_busy:
+        warnings.append("Measured without waiting for the machine to be quiet: do not use these times.")
+    if host["power_source"] == "battery" or host["power_mode"] == "low_power":
+        warnings.append("Measured on battery or in low power mode.")
+    projects = [measure_reference(ref) for ref in load("references.json")["references"]]
+    result = {
+        "schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+        "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),
+        "runs_per_kind": RUNS, "warnings": warnings, "projects": projects,
+        "against_primary": {p["name"]: compare(p, projects[0]) for p in projects[1:]},
+    }
+    os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
+    path = os.path.join(ROOT, "results", "calibration.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(to_json(result))
+    print(to_markdown(result))
+    print("Wrote results/calibration.json, with every raw run.")
+
+
+def to_json(value):
+    """Indented JSON, with each run and each distribution on a line of its own."""
+    text = json.dumps(value, indent=2)
+    short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
+    text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
+    return re.sub(r'\{\s*"kind":[^{}]*\}', short, text) + "\n"
+
+
+def to_markdown(result):
+    projects = result["projects"]
+    out = ["Measured %s on %s, %s %s, TypeScript %s." % (result["date"], result["host"]["cpu_model"], result["host"]["os"], result["host"]["os_version"], result["typescript"]), ""]
+    out += ["**%s**" % w for w in result["warnings"]] + [""] * bool(result["warnings"])
+
+    def table(rows):
+        out.append("| | %s |" % " | ".join(p["name"] for p in projects))
+        out.append("|---|%s" % ("---|" * len(projects)))
+        for label, value in rows:
+            out.append("| %s | %s |" % (label, " | ".join(value(p) for p in projects)))
+        out.append("")
+
+    def of(form, *path):
+        def value(p):
+            for key in path:
+                p = p[key]
+            return form(p)
+        return value
+    whole, mib = "{:,.0f}".format, lambda v: "{:,.0f} MiB".format(v / 2**20)
+    seconds = lambda s: "%.2f s (%.2f–%.2f)" % (s["median"] / 1e9, s["min"] / 1e9, s["max"] / 1e9)
+    memory = lambda s: "%s (%s–%s)" % (mib(s["median"]), whole(s["min"] / 2**20), whole(s["max"] / 2**20))
+    three = lambda s: "%d / %d / %d" % (s["median"], s["p90"], s["p99"])
+    percent = lambda v: "%.0f%%" % v
+    table([
+        ("Files checked", of(whole, "complexity", "files")),
+        ("Lines checked, libraries included", of(whole, "complexity", "lines")),
+        ("Lines of the project's own source and tests", lambda p: whole(p["complexity"]["lines_by_origin"].get("own_source", 0) + p["complexity"]["lines_by_origin"].get("own_tests", 0))),
+        ("Types", of(whole, "complexity", "types")),
+        ("Types per 1,000 lines", of(whole, "complexity", "types_per_1000_lines")),
+        ("Type instantiations", of(whole, "complexity", "instantiations")),
+        ("Type instantiations per 1,000 lines", of(whole, "complexity", "instantiations_per_1000_lines")),
+        ("Known errors", of(whole, "known_errors")),
+    ])
+    table([
+        ("Source / test files", lambda p: "%s / %s" % (whole(p["topology"]["source_files"]), whole(p["topology"]["test_files"]))),
+        ("Imports per source file, median / 90th / 99th", of(three, "topology", "imports_per_source_file")),
+        ("Files importing a source file, median / 90th / 99th", of(three, "topology", "importers_per_source_file")),
+        ("Files in import cycles", of(percent, "topology", "files_in_cycles_percent")),
+        ("Largest cycle, files", of(whole, "topology", "largest_cycle_files")),
+        ("Longest dependency chain", of(whole, "topology", "longest_chain")),
+        ("Files affected by changing one, median", lambda p: "%s of %s (%s)" % (whole(p["topology"]["affected_by_changing_a_source_file"]["median"]), whole(p["topology"]["files"]), percent(p["topology"]["affected_median_percent"]))),
+    ])
+    table([
+        ("CPU time", of(seconds, "cost", "cpu_ns")),
+        ("Wall time", of(seconds, "cost", "wall_ns")),
+        ("CPUs kept busy", lambda p: "%.1f" % (p["cost"]["cpu_ns"]["median"] / p["cost"]["wall_ns"]["median"])),
+        ("Compiler memory (live heap)", of(memory, "cost", "live_heap_bytes")),
+        ("Peak resident memory", of(memory, "cost", "peak_rss_bytes")),
+    ])
+    for name, rows in result["against_primary"].items():
+        out += ["%s against %s, for information only:" % (name, projects[0]["name"]), "", "| | %s | %s | Limit | Within |" % (name, projects[0]["name"]), "|---|---|---|---|---|"]
+        show = lambda r, v: "%.2f s" % (v / 1e9) if "CPU" in r["measure"] else mib(v) if "memory" in r["measure"] else percent(v) if "points" in r["limit"] else whole(v)
+        out += ["| %s | %s | %s | %s | %s |" % (r["measure"], show(r, r["value"]), show(r, r["primary"]), r["limit"], "yes" if r["within"] else "**no**") for r in rows]
+        out.append("")
+    return "\n".join(out)
+
+
+def accept():
+    require_tools()
+    for ref in load("references.json")["references"]:
+        facts = describe(ref)[2]
+        with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(facts, indent=2) + "\n")
+        print("%s: %d files, %d types, %d errors" % (ref["name"], facts["files"], facts["types"], len(facts["errors"])))
+
+
+def main(args):
+    if args == ["fetch"]:
+        fetch()
+    elif args in (["measure"], ["measure", "--allow-busy"]):
+        measure(len(args) == 2)
+    elif args == ["accept"]:
+        accept()
+    elif len(args) == 2 and args[0] == "show":
+        with open(args[1], encoding="utf-8") as f:
+            print(to_markdown(json.load(f)))
+    else:
+        sys.stderr.write(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Stop as e:
+        sys.stderr.write("calibrate: %s\n" % e)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)
