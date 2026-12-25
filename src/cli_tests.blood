@@ -10,13 +10,13 @@ priv fn refused(words: Vec<str>) -> bool {
 }
 
 test "defaults" {
-    assert read(["run"]) == .Ok(redline.cli.Args.Run { iterations: 20, warmup: 3, workdir: .None, git: .None, json: false })
+    assert read(["run"]) == .Ok(redline.cli.Args.Run { workload: "git", iterations: 20, warmup: 3, workdir: .None, git: .None, json: false })
     assert read(["doctor"]) == .Ok(redline.cli.Args.Doctor { json: false })
 }
 
 test "every option" {
-    let got = read(["run", "-n", "5", "--warmup=0", "--workdir", "/mnt/x", "--git", "/opt/git", "--json"])
-    assert got == .Ok(redline.cli.Args.Run { iterations: 5, warmup: 0, workdir: .Some("/mnt/x"), git: .Some("/opt/git"), json: true })
+    let got = read(["run", "--workload", "typescript", "-n", "5", "--warmup=0", "--workdir", "/mnt/x", "--git", "/opt/git", "--json"])
+    assert got == .Ok(redline.cli.Args.Run { workload: "typescript", iterations: 5, warmup: 0, workdir: .Some("/mnt/x"), git: .Some("/opt/git"), json: true })
     assert read(["doctor", "--json"]) == .Ok(redline.cli.Args.Doctor { json: true })
 }
 
@@ -31,6 +31,7 @@ test "bad command lines are refused" {
     assert refused([]) && refused(["race"]) && refused(["run", "--agents", "8"])
     assert refused(["run", "-n", "0"]) && refused(["run", "-n", "1001"]) && refused(["run", "-n", "-1"])
     assert refused(["run", "-n", "many"]) && refused(["run", "--warmup", "101"]) && refused(["run", "extra"])
+    assert refused(["run", "--workload", "python"]) && refused(["run", "--workload", ""]) && refused(["run", "--workload", "Git"])
 }
 
 test "an unready machine exits 2 and prints nothing to stdout" {

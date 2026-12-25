@@ -241,7 +241,11 @@ pub struct Project {
 /// commit, and `node_modules` next to it, where TypeScript and Node.js find it from `repo` and from
 /// every worktree.
 pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> Project needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed, std.sys.IoError } {
-    let all = files(shape)
+    write(root, files(shape), git_program, search_path)?
+}
+
+/// Like [[prepare]], for files that have been made already.
+pub fn write(root: str, move all: Files, git_program: str, search_path: str) -> Project needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed, std.sys.IoError } {
     let git = redline.fixture.open_git(root, git_program, search_path)?
     let repo = std.path.join(root, "repo")
     let packages = std.path.join(root, "node_modules")
@@ -258,6 +262,14 @@ pub fn prepare(root: str, shape: Shape, git_program: str, search_path: str) -> P
     for f in all.repo { bytes += f.text.len() }
     for f in all.packages { bytes += f.text.len() }
     Project { repo, git, commit, packages_sha256, files: all.repo.len() + all.packages.len(), bytes }
+}
+
+/// Fails unless the repository and the packages are still exactly as [[write]] left them.
+pub fn Project.verify_untouched(p: Project) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let packages = std.path.join(std.path.parent(p.repo) ?? "", "node_modules")
+    if !redline.fixture.is_untouched(p.git, p.repo, p.commit)? || redline.toolchain.digest(packages) != .Some(p.packages_sha256.clone()) {
+        fail redline.exec.Failed { reason: .Incorrect, detail: "the project or its packages changed during the run" }
+    }
 }
 
 priv fn write_all(home: str, files: Vec<redline.project.packages.File>) needs { std.sys.Fs } fails { std.sys.IoError } {

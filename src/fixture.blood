@@ -174,11 +174,16 @@ pub fn commit_all(git: redline.exec.Tool, repo: str) -> str needs { std.sys.Proc
 
 /// Fails unless the repository is still exactly as `prepare` left it.
 pub fn Fixture.verify_untouched(f: Fixture) needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
-    let head = f.git.run(f.repo, ["rev-parse", "HEAD"])?.stdout.trim()
-    let status = f.git.run(f.repo, ["status", "--porcelain"])?.stdout
-    if head != f.commit || !status.is_empty() {
+    if !is_untouched(f.git, f.repo, f.commit)? {
         fail redline.exec.Failed { reason: .Incorrect, detail: "the fixture repository changed during the run" }
     }
+}
+
+/// Whether `repo` is still at `commit`, with no file changed or added.
+pub fn is_untouched(git: redline.exec.Tool, repo: str, commit: str) -> bool needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let head = git.run(repo, ["rev-parse", "HEAD"])?.stdout.trim()
+    let status = git.run(repo, ["status", "--porcelain"])?.stdout
+    head == commit && status.is_empty()
 }
 
 /// Git's whole environment. The caller's own is not inherited: a stray `GIT_DIR` would point these

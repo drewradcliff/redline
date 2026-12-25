@@ -1,0 +1,283 @@
+/// These use real Git and a compiler that misbehaves in one way at a time. `scripts/typescript.sh`
+/// runs the same workload with the pinned compiler.
+namespace redline.typescript_tests
+
+/// A small prepared project in `dir`, with a compiler that first runs `body`.
+priv fn setup(dir: str, body: str) -> redline.typescript.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed, std.sys.IoError } {
+    let files = redline.project.files(redline.testing.SMALL_PROJECT)
+    let .Some(task) = redline.typescript.task(files.repo) else { fail redline.exec.Failed { reason: .Incorrect, detail: "no task" } }
+    task.diagnostics = redline.testing.ERRORS
+    let project = redline.project.write(dir, move files, "git", redline.testing.SEARCH_PATH)?
+    let program = std.path.join(dir, "tsc")
+    redline.testing.fake_compiler(program, body)?
+    redline.typescript.Setup { root: dir.clone(), project, task, compiler: redline.typescript.tool(dir, "tsc", program) }
+}
+
+/// No worktree directory, no leftover registration, and a repository that did not change.
+priv fn is_clean(s: redline.typescript.Setup) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, redline.exec.Failed } {
+    let listed = s.project.git.run(s.project.repo, ["worktree", "list", "--porcelain"])?.stdout
+    let count: u64 = 0
+    for line in listed.lines() { if line.starts_with("worktree ") { count += 1 } }
+    s.project.verify_untouched()?
+    count == 1 && std.sys.Fs.list(std.path.join(s.root, "worktrees"))?.len() == 0
+}
+
+/// Runs one iteration that must fail in `step` for `reason`, leave nothing behind, and keep only the
+/// samples of the steps before it.
+priv fn fails_in(s: redline.typescript.Setup, step: str, reason: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, redline.exec.Failed } {
+    let it = redline.typescript.run(s, "a", { => false })
+    let .Some(why) = it.failure else { return false }
+    let before: u64 = 0
+    for known in redline.typescript.STEPS { if known.id == step { break }; before += 1 }
+    it.outcome is .Failed && why.step == step && why.reason == reason && it.samples.len() == before && is_clean(s)?
+}
+
+test "the steps have the designed IDs and categories, in order" {
+    let seen: Vec<str> = [step.id.clone() for step in redline.typescript.STEPS]
+    assert seen == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "remove-worktree"]
+    let kinds: Vec<str> = [std.json.format_pretty(std.json.encode(step.category))? for step in redline.typescript.STEPS]
+    assert kinds == ["\"worktree_add\"", "\"search\"", "\"edit\"", "\"typecheck\"", "\"edit\"", "\"typecheck\"", "\"worktree_remove\""]
+    for id in seen { assert id != redline.report.TOTAL && id != "cleanup" }
+}
+
+test "the task for the standard project is the approved one" {
+    let files = redline.project.files(redline.project.STANDARD)
+    let .Some(task) = redline.typescript.task(files.repo) else { assert false; return }
+    assert redline.fixture.blob_id(task.broken) == "062973f9014cd3530cf1fd3aed01361a7da07e88"
+    assert redline.fixture.blob_id(task.fixed) == "5a0db14965ae27a394adb1f74cb6569c4c55adad"
+    assert task.search_output.lines().len() == 33 && task.diagnostics.lines().len() == 18
+    // Every expected error is at a call that the search found.
+    for line in task.diagnostics.lines() {
+        let place = line.split("): error TS2554: Expected 3 arguments, but got ")
+        assert place.len() == 2
+        let at = place[0].split("(")
+        assert task.search_output.contains("${at[0]}:${at[1].split(",")[0]}:")
+    }
+}
+
+test "there is no task for files without exactly the code it changes" {
+    let files = redline.project.files(redline.testing.SMALL_PROJECT).repo
+    assert redline.typescript.task(files) is .Some(_)
+    for i in 0..files.len() {
+        if files[i].path == redline.typescript.PATH { files[i].text = files[i].text.replace("depth = 1", "depth = 2") }
+    }
+    assert redline.typescript.task(files) is .None
+    assert redline.typescript.task([]) is .None
+}
+
+test "an iteration runs every step in order, in a new worktree each time" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        for _ in 0..2u64 {
+            let it = redline.typescript.run(s, "a", { => false })
+            assert it.outcome is .Completed && it.failure is .None
+            assert it.samples.len() == 7
+            for i in 0..it.samples.len() {
+                assert it.samples[i].step == redline.typescript.STEPS[i].id && it.samples[i].category == redline.typescript.STEPS[i].category
+                assert it.samples[i].duration_ns > 0
+            }
+            assert is_clean(s)?
+        }
+    }
+}
+
+test "a broken type check must fail with exactly the expected errors" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let cases: Vec<(str, str)> = [
+            ("exit 0", "unexpected_exit"),
+            ("errors; exit 0", "unexpected_exit"),
+            ("errors; exit 1", "unexpected_exit"),
+            ("errors; exit 134", "unexpected_exit"),
+            ("errors; kill -9 $$$$", "unexpected_exit"),
+            ("errors; kill -11 $$$$", "unexpected_exit"),
+            ("exit 2", "incorrect_result"),
+            ("errors | head -n 1; exit 2", "incorrect_result"),
+            ("errors | tail -n 1; exit 2", "incorrect_result"),
+            ("errors; echo 'src/c.ts(5,6): error TS3: three'; exit 2", "incorrect_result"),
+            ("errors; errors; exit 2", "incorrect_result"),
+            ("errors | sort -r; exit 2", "incorrect_result"),
+            ("errors | sed 's/(1,2)/(1,3)/'; exit 2", "incorrect_result"),
+            ("errors | sed 's/TS2/TS4/'; exit 2", "incorrect_result"),
+            ("errors; echo 'out of memory' >&2; exit 2", "incorrect_result"),
+            ("errors >&2; exit 2", "incorrect_result"),
+        ]
+        for (body, reason) in cases {
+            redline.testing.fake_compiler(s.compiler.program, "if [ $$stage = broken ]; then $body; fi")?
+            assert fails_in(s, "typecheck-broken", reason)?
+        }
+    }
+}
+
+test "a fixed type check must succeed and print nothing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let cases: Vec<(str, str)> = [
+            ("exit 1", "nonzero_exit"),
+            ("exit 2", "nonzero_exit"),
+            ("errors; exit 2", "nonzero_exit"),
+            ("kill -9 $$$$", "nonzero_exit"),
+            ("errors; exit 0", "incorrect_result"),
+            ("echo; exit 0", "incorrect_result"),
+            ("echo warning >&2; exit 0", "incorrect_result"),
+        ]
+        for (body, reason) in cases {
+            redline.testing.fake_compiler(s.compiler.program, "if [ $$stage = fixed ]; then $body; fi")?
+            assert fails_in(s, "typecheck-fixed", reason)?
+        }
+    }
+}
+
+test "what a wrong compiler printed is for the terminal, not the result" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cases: Vec<(str, str)> = [
+            ("errors; echo /srv/acme; exit 2", "unexpected or out of order: /srv/acme"),
+            ("errors | head -n 1; exit 2", "missing: src/b.ts(3,4): error TS2: two"),
+            ("errors; echo /srv/acme >&2; exit 2", "/srv/acme"),
+        ]
+        let s = setup(dir.path(), "")?
+        for (body, said) in cases {
+            redline.testing.fake_compiler(s.compiler.program, body)?
+            let it = redline.typescript.run(s, "a", { => false })
+            let .Some(why) = it.failure else { assert false; return }
+            assert it.said == said && why.detail == "the type check did not print exactly the expected diagnostics"
+        }
+    }
+}
+
+test "a compiler that hangs is killed, with everything it started" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        s.compiler.timeout_ns = 1_000_000_000
+        for (stage, step) in [("broken", "typecheck-broken"), ("fixed", "typecheck-fixed")] {
+            redline.testing.fake_compiler(s.compiler.program, "if [ $$stage = $stage ]; then errors; sleep 60 & echo $$! >'${dir.path()}/child'; wait; fi")?
+            assert fails_in(s, step, "timed_out")?
+            // The system may take a moment to forget a process that was killed.
+            let gone = "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $$(cat child) 2>&- || exit 0; sleep 0.5; done; exit 1"
+            let _ = redline.exec.Tool { program: "/bin/sh", name: "sh", env: ["PATH=/usr/bin:/bin"] }.run(dir.path(), ["-c", gone])?
+        }
+    }
+}
+
+test "a compiler that cannot be started fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        s.compiler.program = "/nonexistent/tsc"
+        assert fails_in(s, "typecheck-broken", "spawn_failed")?
+    }
+}
+
+test "a search or worktree command that lies fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let real = s.project.git.clone()
+        let cases: Vec<(str, str, str, str)> = [
+            ("grep", "exit 0", "find-code", "incorrect_result"),
+            ("grep", "git \"$$@\" | sed s/export/import/; exit 0", "find-code", "incorrect_result"),
+            ("grep", "git \"$$@\"; echo extra; exit 0", "find-code", "incorrect_result"),
+            ("grep", "git \"$$@\"; exit 1", "find-code", "nonzero_exit"),
+            ("worktree", "if [ $$2 = add ]; then exit 0; fi", "create-worktree", "incorrect_result"),
+            ("worktree", "if [ $$2 = remove ]; then exit 0; fi", "remove-worktree", "incorrect_result"),
+        ]
+        for (command, body, step, reason) in cases {
+            s.project.git = real.clone()
+            s.project.git.program = redline.testing.fake_git(dir.path(), command, body)?
+            let it = redline.typescript.run(s, "a", { => false })
+            s.project.git = real.clone()
+            let .Some(why) = it.failure else { assert false; return }
+            assert it.outcome is .Failed && why.step == step && why.reason == reason
+            assert is_clean(s)?
+        }
+    }
+}
+
+test "any file changed besides the edited one fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        for body in ["echo >>package.json", "echo >new.ts", "rm tsconfig.json"] {
+            redline.testing.fake_compiler(s.compiler.program, "if [ $$stage = broken ]; then $body; fi")?
+            assert fails_in(s, "fix-type", "incorrect_result")?
+        }
+        redline.testing.fake_compiler(s.compiler.program, "echo // >>${redline.typescript.PATH}")?
+        assert fails_in(s, "fix-type", "incorrect_result")?
+    }
+}
+
+test "an interrupt before any step removes the worktree" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        for done in 0..7u64 {
+            let asked: u64 = 0
+            let it = redline.typescript.run(s, "a", { => asked += 1; asked > done })
+            assert it.outcome is .Interrupted && it.failure is .None && it.samples.len() == done
+            assert is_clean(s)?
+        }
+    }
+}
+
+test "an interrupted iteration says when its worktree could not be removed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        s.project.git.program = redline.testing.fake_git(dir.path(), "worktree", "if [ $$2 = prune ]; then exit 3; fi")?
+        let asked: u64 = 0
+        let it = redline.typescript.run(s, "a", { => asked += 1; asked > 4 })
+        let .Some(why) = it.failure else { assert false; return }
+        assert it.outcome is .Interrupted && why.step == "cleanup" && why.category is .None && why.reason == "nonzero_exit"
+    }
+}
+
+test "the compiler's environment holds nothing of the caller's" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        redline.testing.fake_compiler(s.compiler.program, "env >'${dir.path()}/env'")?
+        assert redline.typescript.run(s, "a", { => false }).outcome is .Completed
+        for line in std.sys.Fs.read_text(std.path.join(dir.path(), "env"))?.lines() {
+            // The shell that runs the fake compiler sets the last four itself.
+            assert ["PATH", "HOME", "TMPDIR", "LC_ALL", "TZ", "PWD", "OLDPWD", "SHLVL", "_"].any { name => line.starts_with("$name=") }
+        }
+    }
+}
+
+test "a count of CPUs is a positive number or unknown" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let program = std.path.join(dir.path(), "node")
+        let cases: Vec<(str, Option<u64>)> = [("echo 10", .Some(10)), ("echo 0", .None), ("echo -1", .None), ("echo many", .None), ("exit 0", .None), ("echo 10; exit 1", .None)]
+        for (body, want) in cases {
+            redline.testing.write_program(program, "$body\n")?
+            assert redline.typescript.available_parallelism(redline.typescript.tool(dir.path(), "node", program)) == want
+        }
+        assert redline.typescript.available_parallelism(redline.typescript.tool(dir.path(), "node", "/nonexistent/node")) is .None
+    }
+}
+
+test "a documented limit is never presented as an observation" {
+    let p = redline.typescript.parallelism(redline.platform.Host { os: "linux", logical_cpus: .Some(8) }, .None)
+    assert p.profile == "default" && p.logical_cpus == .Some(8)
+    assert p.performance_cpus is .None && p.efficiency_cpus is .None && p.available_parallelism is .None
+    assert p.tools.len() == 1 && p.tools[0].requested is .None && p.tools[0].observed is .None
+    assert p.tools[0].documented_limit == .Some(4) && p.tools[0].limit_basis == "derived"
+}

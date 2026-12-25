@@ -75,8 +75,20 @@ pub struct Tool {
 /// Every pinned tool, as found in `directory`.
 pub fn examine(directory: str) -> Vec<Tool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
     let out: Vec<Tool> = []
-    for pin in PINS { out.push(Tool { name: pin.name.clone(), version: pin.version.clone(), state: state(directory, pin, expected(pin)) }) }
+    for pin in PINS { out.push(check(directory, pin)) }
     out
+}
+
+/// The state of one tool in `directory`.
+pub fn check(directory: str, pin: Pin) -> Tool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    Tool { name: pin.name.clone(), version: pin.version.clone(), state: state(directory, pin, expected(pin)) }
+}
+
+/// Where the program of the tool `name` in `pins` is. Empty, which cannot be started, for a name
+/// that is not there.
+pub fn program(directory: str, pins: [Pin], name: str) -> str {
+    for pin in pins { if pin.name == name { return std.path.join(directory, "${pin.name}-${pin.version}/${pin.program}") } }
+    ""
 }
 
 /// The digest `pin` must have on this platform.

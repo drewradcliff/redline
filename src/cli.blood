@@ -10,8 +10,10 @@ pub enum Args {
         @cli.Command(help: "Print JSON")
         json: bool,
     },
-    @cli.Command(help: "Run the Git worktree lifecycle benchmark in a temporary repository")
+    @cli.Command(help: "Run a benchmark in a temporary repository")
     Run {
+        @cli.Command(default: "git", value_name: "NAME", help: "What to run: git, or typescript, which is experimental and unfinished")
+        workload: str,
         @cli.Command(short: "n", default: "20", value_name: "N", help: "Measured iterations, 1 to 1000")
         iterations: u64,
         @cli.Command(default: "3", value_name: "N", help: "Unmeasured iterations to run first, 0 to 100")
@@ -35,7 +37,8 @@ pub const INTERRUPTED: u8 = 130
 
 pub fn parse(words: Vec<str>) -> Args fails { cli.Usage } {
     let args = cli.parse<Args>(words)?
-    if args is .Run { iterations, warmup, .. } {
+    if args is .Run { workload, iterations, warmup, .. } {
+        if workload != "git" && workload != "typescript" { fail cli.refuse("--workload must be git or typescript") }
         if iterations < 1 || iterations > 1000 { fail cli.refuse("--iterations must be from 1 to 1000") }
         if warmup > 100 { fail cli.refuse("--warmup must be from 0 to 100") }
     }
@@ -50,7 +53,18 @@ pub fn execute(args: Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Cl
             std.sys.Stdio.write_out(text)?
             if report.ready { OK } else { UNREADY }
         },
-        .Run { iterations, warmup, workdir, git, json } => {
+        .Run { workload, iterations, warmup, workdir, git, json } => {
+            if workload == "typescript" {
+                let config = redline.runner.TypeScript { iterations, warmup, workdir: workdir.clone() ?? "", git: git.clone() ?? "" }
+                let result = try { redline.runner.run_typescript(config)? } catch {
+                    redline.runner.Unready { message } => {
+                        std.sys.Stdio.eprintln("redline: $message")
+                        return UNREADY
+                    },
+                }
+                std.sys.Stdio.write_out(if json { redline.typescript_report.to_json(result)? } else { redline.typescript_report.to_text(result) })?
+                return exit_status(result.status)
+            }
             let config = redline.runner.Config { iterations, warmup, workdir: workdir.clone() ?? "", git: git.clone() ?? "" }
             let result = try { redline.runner.run(config)? } catch {
                 redline.runner.Unready { message } => {
@@ -59,7 +73,11 @@ pub fn execute(args: Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Cl
                 },
             }
             std.sys.Stdio.write_out(if json { redline.report.to_json(result)? } else { redline.report.to_text(result) })?
-            match result.status { .Completed => OK, .Failed => FAILED, .Interrupted => INTERRUPTED }
+            exit_status(result.status)
         },
     }
+}
+
+priv fn exit_status(status: redline.report.Status) -> u8 {
+    match status { .Completed => OK, .Failed => FAILED, .Interrupted => INTERRUPTED }
 }

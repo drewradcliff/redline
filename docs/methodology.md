@@ -1,6 +1,6 @@
 # Methodology
 
-This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/2`.
+This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/2`. The TypeScript workload is experimental, and [its design](design-typescript-workload.md) describes it.
 
 ## Fixture
 

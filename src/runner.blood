@@ -15,6 +15,23 @@ pub struct Config {
     pub commit: str = redline.fixture.STANDARD_COMMIT
 }
 
+/// A run of the experimental TypeScript workload. The fields it shares with [[Config]] mean the same.
+pub struct TypeScript {
+    pub iterations: u64 = 20
+    pub warmup: u64 = 3
+    pub workdir: str = ""
+    pub git: str = ""
+    /// Where the pinned tools are, and which files they must have.
+    pub toolchain: str = redline.toolchain.DIRECTORY
+    pub pins: [redline.toolchain.Pin; 3] = redline.toolchain.PINS
+    pub shape: redline.project.Shape = redline.project.STANDARD
+    /// The IDs the project must have; empty to accept any.
+    pub commit: str = redline.project.COMMIT
+    pub packages_sha256: str = redline.project.PACKAGES_SHA256
+    /// Exactly what the broken type check must print.
+    pub diagnostics: str = redline.typescript.DIAGNOSTICS
+}
+
 /// Why no benchmark could be run at all. Nothing was measured.
 pub struct Unready { pub message: str }
 
@@ -23,40 +40,89 @@ priv const SPAWN_SAMPLES: u64 = 20
 /// Free space a run needs, several times what the fixture and one worktree occupy.
 pub const MIN_FREE_BYTES: u64 = 500_000_000
 
-/// Runs the benchmark. The temporary workspace is removed on every return path.
+/// What every run needs before it can start.
+struct Ready {
+    git: redline.platform.Git
+    storage: redline.platform.Storage
+    /// Where the workspace goes, as an absolute path.
+    base: str
+}
+
+/// Runs the Git benchmark. The temporary workspace is removed on every return path.
 pub fn run(c: Config) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+    let ready = prepare(c.git, c.workdir)?
+    let (result, late) = in_workspace<redline.report.Result>(ready.base, { (root: str, signals: std.sys.SignalWatcher) -> Result<redline.report.Result, Unready> => try { .Ok(measure(c, ready, root, signals)?) } catch { e => .Err(e) } })?
+    if result.status is .Completed && late { result.status = .Interrupted }
+    result
+}
+
+/// Runs the experimental TypeScript workload, with the same guarantees as [[run]].
+pub fn run_typescript(c: TypeScript) -> redline.typescript_report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+    let directory = from_here(c.toolchain)?
+    let tools: Vec<redline.toolchain.Tool> = []
+    for name in ["typescript", "node"] { tools.push(pinned(directory, c.pins, name)?) }
+    let ready = prepare(c.git, c.workdir)?
+    let (result, late) = in_workspace<redline.typescript_report.Result>(ready.base, { (root: str, signals: std.sys.SignalWatcher) -> Result<redline.typescript_report.Result, Unready> => try { .Ok(measure_typescript(c, ready, directory, tools, root, signals)?) } catch { e => .Err(e) } })?
+    if result.status is .Completed && late { result.status = .Interrupted }
+    result
+}
+
+priv fn prepare(chosen_git: str, workdir: str) -> Ready needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { Unready } {
     // A child starts in the workspace, where a relative path would mean something else.
-    let named = !c.git.is_empty() && !c.git.contains("/")
-    let chosen: Option<str> = if c.git.is_empty() { .None } else if named { .Some(c.git.clone()) } else { .Some(from_here(c.git)?) }
+    let named = !chosen_git.is_empty() && !chosen_git.contains("/")
+    let chosen: Option<str> = if chosen_git.is_empty() { .None } else if named { .Some(chosen_git.clone()) } else { .Some(from_here(chosen_git)?) }
     let .Some(git) = redline.platform.git(chosen) else {
-        fail Unready { message: if named { "no working Git named ${c.git} on PATH; for a file in this directory, pass --git ./${c.git}" } else { "no working Git found; install Git or pass --git" } }
+        fail Unready { message: if named { "no working Git named $chosen_git on PATH; for a file in this directory, pass --git ./$chosen_git" } else { "no working Git found; install Git or pass --git" } }
     }
     if !redline.platform.git_supported(git.version) {
         fail Unready { message: "Git ${git.version} is too old; Redline needs ${redline.platform.MIN_GIT.0}.${redline.platform.MIN_GIT.1} or newer" }
     }
-    let base = if c.workdir.is_empty() { std.sys.temp_dir() } else { from_here(c.workdir)? }
+    let base = if workdir.is_empty() { std.sys.temp_dir() } else { from_here(workdir)? }
     let storage = redline.platform.storage(base)
     if storage.free_bytes is .Some(free) && free < MIN_FREE_BYTES {
         fail Unready { message: "only ${free / 1_000_000} MB free in the working directory; Redline needs ${MIN_FREE_BYTES / 1_000_000} MB" }
     }
+    Ready { git, storage, base }
+}
 
+/// The pinned tool `name`, once its files are known to be the expected ones and it runs.
+priv fn pinned(directory: str, pins: [redline.toolchain.Pin], name: str) -> redline.toolchain.Tool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { Unready } {
+    for pin in pins {
+        if pin.name == name {
+            let tool = redline.toolchain.check(directory, pin)
+            let why = match tool.state {
+                .Ready => return tool,
+                .Missing => "is not installed here: run `make tools`, then start redline from the repository's root",
+                .Modified => "does not have the pinned files: run `make repair-tools`",
+                .Unusable => "does not run here: see `redline doctor`",
+                .Unsupported => "has no pinned build for this platform",
+            }
+            fail Unready { message: "the TypeScript workload needs ${pin.name} ${pin.version}, which $why" }
+        }
+    }
+    fail Unready { message: "the TypeScript workload needs $name, which is not pinned" }
+}
+
+/// Calls `measure` with a new directory under `base`, which is gone again on return. Also answers
+/// whether an interrupt came after `measure` last looked, such as while the directory was removed.
+priv fn in_workspace<R>(base: str, measure: (str, std.sys.SignalWatcher) -> Result<R, Unready>) -> (R, bool) needs { std.sys.Fs, std.sys.Signals, std.sys.Stdio } fails { Unready } {
     let signals = try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch {
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot watch for interrupts: $kind" },
     }
     defer close_signals(move signals)
-    let result = in_workspace(c, move git, move storage, base, signals)?
-    // Nothing else looks for an interrupt after the last operation starts, so look once all is done.
-    if result.status is .Completed && interrupted(signals) { result.status = .Interrupted }
-    result
+    let result = with_directory<R>(base, { (root: str) -> Result<R, Unready> => measure(root, signals) })?
+    (result, interrupted(signals))
 }
 
-/// Measures in a new directory under `base`, which is gone again on return.
-priv fn in_workspace(c: Config, move git: redline.platform.Git, move storage: redline.platform.Storage, base: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+priv fn with_directory<R>(base: str, measure: (str) -> Result<R, Unready>) -> R needs { std.sys.Fs, std.sys.Stdio } fails { Unready } {
     let dir = try { std.r#test.TempDir.new_in(base, "redline")? } catch {
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot create a workspace in the working directory: $kind" },
     }
     defer remove_workspace(move dir)
-    measure(c, move git, move storage, dir.path(), signals)?
+    match measure(dir.path()) {
+        .Ok(result) => result,
+        .Err(e) => fail e,
+    }
 }
 
 /// `path` as an absolute path, relative ones starting from the directory Redline was started in.
@@ -68,36 +134,23 @@ priv fn from_here(path: str) -> str needs { std.sys.Fs } fails { Unready } {
     redline.platform.absolute(cwd, path)
 }
 
-priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline.platform.Storage, root: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+priv fn measure(c: Config, ready: Ready, root: str, signals: std.sys.SignalWatcher) -> redline.report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
     let started_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let load_before = redline.platform.load_average()
 
     // The terminal gets what a result may not hold: where Git is, and what it says when it fails.
-    std.sys.Stdio.eprintln("redline: using Git at ${git.program}")
+    std.sys.Stdio.eprintln("redline: using Git at ${ready.git.program}")
     std.sys.Stdio.eprintln("redline: preparing a ${c.shape.files}-file repository")
-    let f = try { redline.fixture.prepare(root, c.shape, git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
+    let f = try { redline.fixture.prepare(root, c.shape, ready.git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
         redline.exec.Failed { detail, said, .. } => fail Unready { message: "cannot prepare the fixture: $detail${if said.is_empty() { "" } else { ": $said" }}" },
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot prepare the fixture: $kind" },
     }
     if !c.commit.is_empty() && f.commit != c.commit {
         fail Unready { message: "the fixture is commit ${f.commit}, not the expected ${c.commit}; results would not be comparable" }
     }
-    let git_starts = spawn_samples(f)
+    let git_starts = spawn_samples(f.git)
 
-    std.sys.Stdio.eprintln("redline: running ${c.warmup} warmup and ${c.iterations} measured iterations")
-    let records: Vec<redline.report.Record> = []
-    let status: redline.report.Status = .Completed
-    for i in 0..c.warmup + c.iterations {
-        let it = redline.worktree.run(f, "agent-0", { => interrupted(signals) })
-        records.push(redline.report.record(it, i, i < c.warmup))
-        // The workload is deterministic, so a failure means something is broken, not unlucky.
-        if it.outcome is .Failed {
-            if !it.said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: ${it.said}") }
-            status = .Failed
-            break
-        }
-        if it.outcome is .Interrupted { status = .Interrupted; break }
-    }
+    let (records, status) = repeat(c.warmup, c.iterations, "Git", { => redline.worktree.run(f, "agent-0", { => interrupted(signals) }) })
     let warnings: Vec<str> = []
     try { f.verify_untouched()? } catch {
         redline.exec.Failed { detail, said, .. } => {
@@ -110,17 +163,11 @@ priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline
     redline.report.assemble(redline.report.Inputs {
         status,
         started_at,
-        config: redline.report.Configuration {
-            iterations: c.iterations,
-            warmup_iterations: c.warmup,
-            concurrency: 1,
-            cache_state: "warm_uncontrolled",
-            command_timeout_ms: f.git.timeout_ns / 1_000_000,
-        },
+        config: configuration(c.iterations, c.warmup, f.git.timeout_ns),
         fixture: redline.report.FixtureInfo { commit: f.commit.clone(), shape: c.shape, source_bytes: f.bytes, search_matches: f.search_matches, edited_files: f.edits.len() },
         host: redline.platform.host(),
-        storage,
-        git,
+        storage: ready.storage.clone(),
+        git: ready.git.clone(),
         load_before,
         load_after: redline.platform.load_average(),
         git_starts,
@@ -129,12 +176,104 @@ priv fn measure(c: Config, move git: redline.platform.Git, move storage: redline
     })
 }
 
+/// The same for the TypeScript workload. The project is made once, and every iteration uses it.
+priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: Vec<redline.toolchain.Tool>, root: str, signals: std.sys.SignalWatcher) -> redline.typescript_report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
+    let started_at = std.time.format_rfc3339(std.sys.Clock.wall())
+    let load_before = redline.platform.load_average()
+
+    std.sys.Stdio.eprintln("redline: ${redline.typescript_report.EXPERIMENTAL}")
+    std.sys.Stdio.eprintln("redline: using Git at ${ready.git.program}")
+    std.sys.Stdio.eprintln("redline: preparing a TypeScript project of ${c.shape.sources} modules")
+    let setup_started = std.sys.Clock.now()
+    let files = redline.project.files(c.shape)
+    let .Some(task) = redline.typescript.task(files.repo) else {
+        fail Unready { message: "the project does not have the code that the workload edits" }
+    }
+    task.diagnostics = c.diagnostics.clone()
+    let project = try { redline.project.write(root, move files, ready.git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
+        redline.exec.Failed { detail, said, .. } => fail Unready { message: "cannot prepare the project: $detail${if said.is_empty() { "" } else { ": $said" }}" },
+        std.sys.IoError { kind, .. } => fail Unready { message: "cannot prepare the project: $kind" },
+    }
+    if !c.commit.is_empty() && project.commit != c.commit {
+        fail Unready { message: "the project is commit ${project.commit}, not the expected ${c.commit}; results would not be comparable" }
+    }
+    if !c.packages_sha256.is_empty() && project.packages_sha256 != c.packages_sha256 {
+        fail Unready { message: "the project's packages are ${project.packages_sha256}, not the expected ${c.packages_sha256}; results would not be comparable" }
+    }
+    let fixture_ns = std.sys.Clock.now() - setup_started
+    let fixture = redline.typescript_report.fixture(project, c.shape, task)
+
+    let git_starts = spawn_samples(project.git)
+    let node = redline.typescript.tool(root, "node", redline.toolchain.program(directory, c.pins, "node"))
+    let available_parallelism = redline.typescript.available_parallelism(node)
+    let compiler = redline.typescript.tool(root, "tsc", redline.toolchain.program(directory, c.pins, "typescript"))
+    let timeout_ns = compiler.timeout_ns
+    let setup = redline.typescript.Setup { root: root.clone(), project, task, compiler }
+    let (records, status) = repeat(c.warmup, c.iterations, "the failed step", { => redline.typescript.run(setup, "agent-0", { => interrupted(signals) }) })
+    let warnings: Vec<str> = []
+    try { setup.project.verify_untouched()? } catch {
+        redline.exec.Failed { detail, said, .. } => {
+            if !said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: $said") }
+            if status is .Completed { status = .Failed }
+            warnings.push(detail)
+        },
+    }
+
+    redline.typescript_report.assemble(redline.typescript_report.Inputs {
+        status,
+        started_at,
+        config: configuration(c.iterations, c.warmup, timeout_ns),
+        fixture,
+        setup: redline.typescript_report.Setup { fixture_ns },
+        available_parallelism,
+        host: redline.platform.host(),
+        storage: ready.storage.clone(),
+        git: ready.git.clone(),
+        tools: tools.clone(),
+        load_before,
+        load_after: redline.platform.load_average(),
+        git_starts,
+        iterations: records,
+        warnings,
+    })
+}
+
+/// Calls `once` for every warmup and measured iteration, until one does not complete. `who` is what
+/// the terminal calls the program that failed.
+priv fn repeat(warmup: u64, iterations: u64, who: str, once: () -> redline.worktree.Iteration) -> (Vec<redline.report.Record>, redline.report.Status) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("redline: running $warmup warmup and $iterations measured iterations")
+    let records: Vec<redline.report.Record> = []
+    let status: redline.report.Status = .Completed
+    for i in 0..warmup + iterations {
+        let it = once()
+        records.push(redline.report.record(it, i, i < warmup))
+        // The workload is deterministic, so a failure means something is broken, not unlucky.
+        if it.outcome is .Failed {
+            if !it.said.is_empty() { std.sys.Stdio.eprintln("redline: $who said: ${it.said}") }
+            status = .Failed
+            break
+        }
+        if it.outcome is .Interrupted { status = .Interrupted; break }
+    }
+    (records, status)
+}
+
+priv fn configuration(iterations: u64, warmup: u64, timeout_ns: u64) -> redline.report.Configuration {
+    redline.report.Configuration {
+        iterations,
+        warmup_iterations: warmup,
+        concurrency: 1,
+        cache_state: "warm_uncontrolled",
+        command_timeout_ms: timeout_ns / 1_000_000,
+    }
+}
+
 /// The time `git --version` takes: the floor under every Git operation, process creation included.
 /// The first start is discarded because it can include one-time checks.
-priv fn spawn_samples(f: redline.fixture.Fixture) -> Vec<u64> needs { std.sys.Process, std.sys.Clock } {
+priv fn spawn_samples(git: redline.exec.Tool) -> Vec<u64> needs { std.sys.Process, std.sys.Clock } {
     let out: Vec<u64> = []
     for i in 0..SPAWN_SAMPLES + 1 {
-        let elapsed: u64 = try { f.git.run("", ["--version"])?.elapsed_ns } catch { redline.exec.Failed { .. } => return [] }
+        let elapsed: u64 = try { git.run("", ["--version"])?.elapsed_ns } catch { redline.exec.Failed { .. } => return [] }
         if i > 0 { out.push(elapsed) }
     }
     out

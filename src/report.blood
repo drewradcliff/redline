@@ -116,7 +116,7 @@ pub fn record(it: redline.worktree.Iteration, index: u64, warmup: bool) -> Recor
 pub fn assemble(move i: Inputs) -> Result {
     let summary = summarize(redline.worktree.STEPS, i.iterations)
     let warnings = i.warnings.clone()
-    for w in cautions(i, summary) { warnings.push(w.clone()) }
+    for w in cautions(i.host, i.storage, i.git, i.load_before, i.config, summary) { warnings.push(w.clone()) }
     Result {
         schema: SCHEMA,
         redline_version: REDLINE_VERSION,
@@ -126,11 +126,15 @@ pub fn assemble(move i: Inputs) -> Result {
         configuration: i.config.clone(),
         fixture: i.fixture.clone(),
         environment: Environment { host: i.host.clone(), storage: i.storage.clone(), git: public_git(i.git), load_average_before: i.load_before, load_average_after: i.load_after },
-        git_start: GitStart { summary: redline.stats.summarize(i.git_starts), samples_ns: i.git_starts.clone() },
+        git_start: git_start(i.git_starts),
         iterations: i.iterations.clone(),
         summary,
         warnings,
     }
+}
+
+pub fn git_start(samples: Vec<u64>) -> GitStart {
+    GitStart { summary: redline.stats.summarize(samples), samples_ns: samples.clone() }
 }
 
 /// One row for each of `steps`, then the total, over measured iterations that completed. Samples are
@@ -155,18 +159,18 @@ pub fn summarize(steps: [redline.worktree.Step], iterations: [Record]) -> Vec<St
 priv fn counted(r: Record) -> bool { !r.warmup && r.status is .Completed }
 
 /// Conditions that make this result a weaker basis for comparison.
-priv fn cautions(i: Inputs, summary: [StepSummary]) -> Vec<str> {
+pub fn cautions(host: redline.platform.Host, storage: redline.platform.Storage, git: redline.platform.Git, load_before: Option<f64>, config: Configuration, summary: [StepSummary]) -> Vec<str> {
     let out: Vec<str> = []
-    if i.load_before is .Some(load) && i.host.logical_cpus is .Some(cpus) && load > cpus.to_f64() / 4.0 {
+    if load_before is .Some(load) && host.logical_cpus is .Some(cpus) && load > cpus.to_f64() / 4.0 {
         out.push("the machine was busy before the run: load average above a quarter of its logical CPUs")
     }
-    if i.host.power_source == .Some("battery") { out.push("running on battery power") }
-    if i.host.power_mode == .Some("low_power") || i.host.power_mode == .Some("powersave") { out.push("a reduced-power mode is active") }
-    if i.storage.filesystem == .Some("tmpfs") || i.storage.filesystem == .Some("ramfs") {
+    if host.power_source == .Some("battery") { out.push("running on battery power") }
+    if host.power_mode == .Some("low_power") || host.power_mode == .Some("powersave") { out.push("a reduced-power mode is active") }
+    if storage.filesystem == .Some("tmpfs") || storage.filesystem == .Some("ramfs") {
         out.push("the working directory is in memory, not on a disk; use --workdir to measure a disk")
     }
-    if i.git.apple_launcher { out.push("Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git") }
-    if i.config.iterations < 10 { out.push("fewer than 10 measured iterations") }
+    if git.apple_launcher { out.push("Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git") }
+    if config.iterations < 10 { out.push("fewer than 10 measured iterations") }
     for row in summary {
         if row.step == TOTAL && row.statistics.mad_ns * 10 > row.statistics.median_ns {
             out.push("iterations varied widely: median deviation above 10% of the median")
@@ -221,25 +225,31 @@ pub fn to_text(r: Result) -> str {
     out.push(git_text(r.environment.git))
     out.push(storage_text(r.environment.storage))
     out.push(row("Fixture", "${r.fixture.shape.files} files, ${r.fixture.source_bytes / 1000} kB, commit ${r.fixture.commit[0..std.num.min<u64>(12, r.fixture.commit.len())]}"))
-    let measured: u64 = 0
-    for i in r.iterations { if counted(i) { measured += 1 } }
-    out.push(row("Iterations", "$measured of ${r.configuration.iterations} measured, after ${r.configuration.warmup_iterations} warmup; one at a time, warm caches"))
-    if r.git_start.summary is .Some(s) { out.push(row("Git start", "${ms(s.median_ns)} ms median for git --version, included in each Git operation")) }
+    out.push(outcome_text(r.status, r.configuration, r.git_start, r.iterations, r.summary, r.warnings))
+    out
+}
 
-    if r.summary.len() > 0 {
+/// What happened, in the words both workloads use.
+pub fn outcome_text(status: Status, config: Configuration, start: GitStart, iterations: [Record], summary: [StepSummary], warnings: [str]) -> str {
+    let measured: u64 = 0
+    for i in iterations { if counted(i) { measured += 1 } }
+    let out = row("Iterations", "$measured of ${config.iterations} measured, after ${config.warmup_iterations} warmup; one at a time, warm caches")
+    if start.summary is .Some(s) { out.push(row("Git start", "${ms(s.median_ns)} ms median for git --version, included in each Git operation")) }
+
+    if summary.len() > 0 {
         out.push("\n  ${left("Step (ms)", 18)}${right("median", 10)}${right("min", 10)}${right("max", 10)}${right("mad", 10)}\n")
-        for o in r.summary {
+        for o in summary {
             let s = o.statistics
             out.push("  ${left(o.step, 18)}${right(ms(s.median_ns), 10)}${right(ms(s.min_ns), 10)}${right(ms(s.max_ns), 10)}${right(ms(s.mad_ns), 10)}\n")
         }
     }
-    for i in r.iterations {
+    for i in iterations {
         if i.failure is .Some(f) { out.push("\n  Iteration ${i.index} failed in ${f.step} (${f.reason}): ${f.detail}\n") }
     }
-    if r.warnings.len() > 0 { out.push("\n") }
-    for w in r.warnings { out.push("  note: $w\n") }
-    if r.status is .Interrupted { out.push("\n  Interrupted: this result may be incomplete.\n") }
-    if r.status is .Failed { out.push("\n  FAILED: do not use these timings.\n") }
+    if warnings.len() > 0 { out.push("\n") }
+    for w in warnings { out.push("  note: $w\n") }
+    if status is .Interrupted { out.push("\n  Interrupted: this result may be incomplete.\n") }
+    if status is .Failed { out.push("\n  FAILED: do not use these timings.\n") }
     out.push("\n")
     out
 }

@@ -2,7 +2,7 @@
 
 An open-source benchmark for how well a machine runs the development work coding agents do.
 
-**Status: early.** Redline has one workload, runs one simulated agent at a time and is developed on macOS on Apple silicon. It does not yet compile code or run tests, or say how many agents a machine can handle.
+**Status: early.** Redline has one finished workload, runs one simulated agent at a time and is developed on macOS on Apple silicon. A second workload, which edits and type-checks TypeScript, is experimental. Redline does not yet run tests or builds, or say how many agents a machine can handle.
 
 Redline needs no API key, account or network access to run, and it never uploads anything.
 
@@ -15,7 +15,7 @@ make setup    # installs the pinned Blood compiler into .toolchain, checked agai
 make build    # writes build/redline
 ```
 
-`make tools` also installs pinned versions of TypeScript, Node.js and esbuild into `.toolchain`: a 68 MB download that takes about 160 MB of disk. **`redline run` does not use them yet.** They are for the [TypeScript workload](docs/design-typescript-workload.md) being built, and for [measuring the real projects](docs/calibration.md) it must resemble.
+`make tools` also installs pinned versions of TypeScript, Node.js and esbuild into `.toolchain`: a 68 MB download that takes about 160 MB of disk. **Only the experimental [TypeScript workload](docs/design-typescript-workload.md) needs them,** and [measuring the real projects](docs/calibration.md) it must resemble.
 
 Linux works too, on x86-64 and ARM64. `make verify` runs there and on macOS for every pull request.
 
@@ -29,6 +29,7 @@ build/redline run --json > result.json
 
 | `run` option | Meaning |
 |---|---|
+| `--workload NAME` | `git` (the default), or `typescript`, which is **experimental and unfinished: do not compare or publish its timings**. It needs `make tools`, and must be started from the repository's root |
 | `-n`, `--iterations N` | Measured iterations, 1 to 1000 (default 20) |
 | `--warmup N` | Unmeasured iterations first, 0 to 100 (default 3) |
 | `--workdir DIR` | Where the temporary workspace goes. This chooses the disk and file system being measured |
@@ -46,7 +47,7 @@ Redline generates a 2,000-file Git repository in a temporary directory. Each ite
 ## Safety
 
 - Redline works only in a new temporary directory and removes it afterwards, including after Ctrl-C.
-- Git runs with its own configuration and environment, so it cannot reach your repositories.
+- Git and the pinned tools run with their own configuration and environment, so they cannot reach your repositories.
 - Results leave out hostnames, usernames and private paths. A Git outside the standard install locations is recorded as `<custom>`, and what a failed command printed is shown only on the terminal.
 - It needs no elevated privileges, and every program it starts has a time limit.
 

@@ -3,6 +3,9 @@
 # the caller's Git environment, and that nothing is left behind. The checks are independent and
 # run at the same time, each in its own temporary directory.
 set -u
+# This script's own Git commands must not follow its caller's variables. Git sets GIT_DIR for hooks,
+# and `git init` then uses that repository instead of making the one a test needs.
+for name in $(env | sed -n 's/^\(GIT_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 bin=${1:-build/redline}
 case "$bin" in /*) ;; *) bin="$(pwd)/$bin" ;; esac
 [ -x "$bin" ] || { echo "e2e: $bin is not built" >&2; exit 1; }
@@ -35,9 +38,10 @@ json() {
 # A caller's GIT_DIR must not steer the benchmark into the caller's repository.
 isolation() {
   begin isolation
-  git init -q victim && echo keep >victim/file || return 1
+  git init -q victim && [ -d victim/.git ] && echo keep >victim/file || { echo "FAIL isolation: no repository to protect"; return 1; }
   before=$(find victim -type f -exec cksum {} + | sort)
-  GIT_DIR="$tmp/isolation/victim/.git" GIT_WORK_TREE="$tmp/isolation/victim" \
+  GIT_DIR="$tmp/isolation/victim/.git" GIT_WORK_TREE="$tmp/isolation/victim" GIT_COMMON_DIR="$tmp/isolation/victim/.git" \
+    GIT_INDEX_FILE="$tmp/isolation/victim/.git/index" GIT_OBJECT_DIRECTORY="$tmp/isolation/victim/.git/objects" \
     "$bin" run -n 1 --warmup 0 --workdir "$tmp/isolation/work" >out 2>err; rc=$?
   [ "$before" = "$(find victim -type f -exec cksum {} + | sort)" ] || { echo "FAIL isolation: the caller's repository changed"; return 1; }
   expect isolation 0 $rc
@@ -114,6 +118,15 @@ tools() {
   expect tools 0 $rc
 }
 
+# The TypeScript workload needs the pinned tools, and never uses others or downloads them.
+typescript() {
+  begin typescript
+  "$bin" run --workload python >out 2>err; [ $? = 2 ] && grep -q 'git or typescript' err || { echo "FAIL typescript: an unknown workload was accepted"; return 1; }
+  "$bin" run --workload typescript --workdir work >out 2>err; rc=$?
+  [ ! -s out ] && grep -q 'make tools' err || { echo "FAIL typescript: no explanation"; return 1; }
+  expect typescript 2 $rc
+}
+
 usage >"$tmp/1" 2>&1 & a=$!
 json >"$tmp/2" 2>&1 & b=$!
 isolation >"$tmp/3" 2>&1 & c=$!
@@ -124,7 +137,8 @@ relative >"$tmp/7" 2>&1 & g=$!
 last_sigint >"$tmp/8" 2>&1 & h=$!
 private >"$tmp/9" 2>&1 & i=$!
 tools >"$tmp/10" 2>&1 & j=$!
+typescript >"$tmp/11" 2>&1 & k=$!
 failed=0
-for p in $a $b $c $d $e $f $g $h $i $j; do wait "$p" || failed=1; done
-cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8" "$tmp/9" "$tmp/10"
+for p in $a $b $c $d $e $f $g $h $i $j $k; do wait "$p" || failed=1; done
+cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8" "$tmp/9" "$tmp/10" "$tmp/11"
 exit $failed
