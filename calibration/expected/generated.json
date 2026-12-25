@@ -1,0 +1,11 @@
+{
+  "files": 5158,
+  "lines": 879780,
+  "symbols": 3582614,
+  "types": 751934,
+  "instantiations": 4023513,
+  "exit_status": 0,
+  "inputs_sha256": "e5d919f1b52d94e38d774f8c4a64f1cf8f15458d33955e80ba94bf661f1e8719",
+  "graph_sha256": "558e917e78014094043483808c09ab16a35d8ca7668de00cd9d7b178849ee1bd",
+  "errors": []
+}

@@ -1,0 +1,474 @@
+/// The project's own modules: what each is called, what it holds, and its TypeScript.
+///
+/// A module describes one kind of item, such as an active invoice, and has some of the operations an
+/// application needs for it: checking input, grouping, a store, a state reducer, loading, selecting,
+/// showing. Nothing is there only to be slow, and all of it runs, because the tests use it.
+namespace redline.project.code
+
+/// How a module is known to the others.
+@derive(Eq)
+pub struct Name {
+    /// `ActiveInvoice`
+    pub ty: str
+    /// `activeInvoice`
+    pub local: str
+    /// `active-invoice`
+    pub file: str
+    /// `invoice`: modules about the same noun share a directory.
+    pub noun: str
+}
+
+pub struct Module {
+    pub index: u64
+    pub name: Name
+    pub statuses: Vec<str>
+    /// Positions in [[FIELDS]].
+    pub fields: Vec<u64>
+    pub sections: Vec<Section>
+    /// The text, without its imports.
+    pub body: str
+}
+
+@derive(Eq, Show)
+pub struct Section {
+    pub kind: Kind
+    pub purpose: str
+    /// A number the operation uses, such as how many to load at once.
+    pub n: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Describe, Compare, Schema, Summarize, Spread, Store, Reduce, Load, Report, Select, Card }
+
+/// How often each kind occurs in each part of the project, and in the packages that have source. About
+/// half of element-web's source lines are in files with views.
+priv const IN_FOUNDATION: [Kind; 12] = [.Card, .Card, .Describe, .Compare, .Schema, .Schema, .Summarize, .Summarize, .Spread, .Store, .Report, .Select]
+priv const IN_CORE: [Kind; 12] = [.Card, .Card, .Card, .Card, .Reduce, .Reduce, .Load, .Store, .Report, .Report, .Select, .Schema]
+priv const IN_FEATURES: [Kind; 12] = [.Card, .Card, .Card, .Card, .Card, .Card, .Card, .Select, .Report, .Reduce, .Load, .Summarize]
+priv const IN_LIBRARIES: [Kind; 12] = [.Describe, .Describe, .Compare, .Schema, .Schema, .Load, .Summarize, .Summarize, .Spread, .Store, .Report, .Select]
+
+/// Lines per file at the middle of each twentieth: most files are short and a few very long, as in
+/// real projects. The mean is about 145.
+priv const LENGTHS: [u64; 20] = [30, 30, 30, 34, 36, 40, 45, 52, 60, 68, 78, 90, 104, 122, 145, 175, 220, 285, 370, 720]
+
+/// A field an item can have: its name, type, an example made from `id`, and how to check it.
+pub struct Field { pub name: str, pub ty: str, pub value: str, pub schema: str }
+
+pub const FIELDS: [Field; 24] = [
+    Field { name: "amount", ty: "number", value: "id * 5", schema: "number()" },
+    Field { name: "archived", ty: "boolean", value: "id % 7 === 0", schema: "flag()" },
+    Field { name: "attempts", ty: "number", value: "id % 4", schema: "number()" },
+    Field { name: "bounds", ty: "readonly [number, number]", value: "[id, id + 10]", schema: "" },
+    Field { name: "color", ty: "string", value: "`#$${(id % 4096).toString(16)}`", schema: "text()" },
+    Field { name: "contact", ty: "{ readonly email: string; readonly phone?: string }", value: "{ email: `person$${id}@example.invalid` }", schema: "" },
+    Field { name: "currency", ty: "\"eur\" | \"gbp\" | \"usd\"", value: "id % 3 === 0 ? \"eur\" : \"usd\"", schema: "oneOf(\"eur\", \"gbp\", \"usd\")" },
+    Field { name: "expiresAt", ty: "number | null", value: "id % 2 === 0 ? id * 1000 : null", schema: "" },
+    Field { name: "history", ty: "readonly { readonly at: number; readonly by: string }[]", value: "[{ at: id, by: \"system\" }]", schema: "" },
+    Field { name: "labels", ty: "Readonly<Record<string, string>>", value: "{ origin: \"generated\" }", schema: "" },
+    Field { name: "limits", ty: "Readonly<Record<\"hard\" | \"soft\", number>>", value: "{ hard: id + 100, soft: id + 50 }", schema: "" },
+    Field { name: "locale", ty: "string", value: "id % 2 === 0 ? \"en\" : \"de\"", schema: "text()" },
+    Field { name: "note", ty: "string", value: "`Note $${id}`", schema: "text()" },
+    Field { name: "owner", ty: "string", value: "`user-$${id % 50}`", schema: "text()" },
+    Field { name: "parentId", ty: "number | null", value: "id > 1 ? id - 1 : null", schema: "" },
+    Field { name: "priority", ty: "1 | 2 | 3", value: "id % 2 === 0 ? 1 : 3", schema: "" },
+    Field { name: "progress", ty: "{ readonly done: number; readonly total: number }", value: "{ done: id % 10, total: 10 }", schema: "" },
+    Field { name: "region", ty: "\"east\" | \"north\" | \"south\" | \"west\"", value: "id % 2 === 0 ? \"north\" : \"south\"", schema: "oneOf(\"east\", \"north\", \"south\", \"west\")" },
+    Field { name: "size", ty: "number", value: "(id % 90) + 10", schema: "number()" },
+    Field { name: "summary", ty: "string", value: "`Summary of $${id}`", schema: "text()" },
+    Field { name: "unread", ty: "boolean", value: "id % 2 === 1", schema: "flag()" },
+    Field { name: "updatedAt", ty: "number", value: "id * 60_000", schema: "number()" },
+    Field { name: "version", ty: "number", value: "1 + (id % 5)", schema: "number()" },
+    Field { name: "visits", ty: "ReadonlyMap<string, number>", value: "new Map([[\"home\", id]])", schema: "" },
+]
+
+priv const STATUSES: [str; 16] = [
+    "approved", "canceled", "changed", "complete", "created", "draft", "failed", "finished",
+    "new", "paused", "ready", "rejected", "running", "sent", "started", "waiting",
+]
+
+/// The name of module `i`. Unique, whatever `i` is.
+pub fn name_of(i: u64) -> Name {
+    let nouns = redline.project.names.NOUNS
+    let states = redline.project.names.STATES
+    let group = i / 25
+    let noun = nouns[group % 80]
+    let round = group / 80
+    let state = states[i % 25 + 25 * (round % 2)]
+    let number = if round < 2 { "" } else { "${round / 2 + 1}" }
+    let ty = "${redline.project.names.capital(state)}${redline.project.names.capital(noun)}$number"
+    Name { local: "$state${redline.project.names.capital(noun)}$number", file: "$state-$noun$number", noun: noun.clone(), ty }
+}
+
+/// What module `i` holds. `others` are the modules it imports, `packages` the packages it takes types
+/// from, and `libraries` is true for the source of a dependency, which has no views.
+pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packages: Vec<redline.project.packages.Id>) -> Module {
+    let rng = redline.fixture.Mix.of(seed, i)
+    let name = name_of(i)
+    let statuses: Vec<str> = []
+    let first = rng.next() % 16
+    for k in 0..2 + rng.next() % 3 { statuses.push(STATUSES[(first + k * 5) % 16].clone()) }
+    let fields: Vec<u64> = []
+    let at = rng.next() % 24
+    for _ in 0..3 + rng.next() % 6 {
+        fields.push(at)
+        at = (at + 1 + rng.next() % 3) % 24
+    }
+    fields.sort()
+    fields.dedup()
+    let m = Module { index: i, name, statuses, fields, sections: [], body: "" }
+    m.body = item(m, others, packages, base_of(i, seed))
+    let lines = std.text.count(m.body, "\n") + others.len() + packages.len()
+    let turn = rng.next() % 40
+    while lines + 10 < want {
+        let n = m.sections.len()
+        let kinds = match part { .Foundation => IN_FOUNDATION, .Core => IN_CORE, .Features => IN_FEATURES, .Library => IN_LIBRARIES }
+        let kind = kinds[rng.next() % 12]
+        let round = n / 40
+        let purpose = "${redline.project.names.PURPOSES[(turn + n * 7) % 40]}${if round == 0 { "" } else { "${round + 1}" }}"
+        let s = Section { kind, purpose, n: 2 + rng.next() % 9 }
+        let text = section(m, s, mut rng)
+        lines += std.text.count(text, "\n") + 1
+        m.body.push(text)
+        m.body.push("\n")
+        m.sections.push(move s)
+    }
+    m
+}
+
+@derive(Copy, Eq, Show)
+pub enum Part { Foundation, Core, Features, Library }
+
+priv fn quoted(words: Vec<str>, between: str) -> str {
+    std.text.join(["\"$w\"" for w in words], between)
+}
+
+/// The item itself: its type, what it refers to, how to make one, and what it costs.
+priv fn item(m: Module, others: Vec<u64>, packages: Vec<redline.project.packages.Id>, base: u64) -> str {
+    let (ty, local): (str, str) = (m.name.ty.clone(), m.name.local.clone())
+    let out = "\nexport type ${ty}Status = ${quoted(m.statuses, " | ")};\n\n/** One ${m.name.file.replace("-", " ")}. */\nexport interface $ty {\n  readonly id: number;\n  readonly status: ${ty}Status;\n  readonly tags: readonly string[];\n"
+    for f in m.fields { out.push("  readonly ${FIELDS[f].name}: ${FIELDS[f].ty};\n") }
+    if !others.is_empty() { out.push("  readonly links?: Partial<${ty}Links>;\n") }
+    if !packages.is_empty() { out.push("  readonly settings?: ${ty}Settings;\n") }
+    out.push("}\n")
+    if !others.is_empty() {
+        out.push("\n/** What it can refer to. */\nexport interface ${ty}Links {\n")
+        for o in others { let n = name_of(o); out.push("  readonly ${n.local}: ${n.ty};\n") }
+        out.push("}\n")
+    }
+    if !packages.is_empty() {
+        out.push("\nexport interface ${ty}Settings {\n")
+        for p in packages { out.push("  readonly ${p.local}?: Partial<${p.ty}Options>;\n  readonly on${p.ty}?: (event: ${p.ty}Event<$ty>) => void;\n") }
+        out.push("}\n")
+    }
+    out.push("\nexport function create$ty(id: number, changes: Partial<$ty> = {}): $ty {\n  return {\n    id,\n    status: id % 2 === 0 ? \"${m.statuses[0]}\" : \"${m.statuses[1]}\",\n    tags: [`${m.name.file}-$${id}`],\n")
+    for f in m.fields { out.push("    ${FIELDS[f].name}: ${FIELDS[f].value},\n") }
+    out.push("    ...changes,\n  };\n}\n")
+    out.push("\n/** The work it stands for. `depth` limits how far links are followed, because they can form a circle. */\nexport function costOf$ty(item: $ty, depth = 1): number {\n")
+    if others.is_empty() {
+        out.push("  return depth < 0 ? 0 : item.tags.length + $base;\n}\n")
+        return out
+    }
+    out.push("  let cost = item.tags.length + $base;\n  if (depth > 0) {\n")
+    for k in 0..std.num.min<u64>(others.len(), 3) {
+        let n = name_of(others[k])
+        out.push("    cost += costOf${n.ty}(item.links?.${n.local} ?? create${n.ty}(item.id + ${k + 1}), depth - 1);\n")
+    }
+    out.push("  }\n  return cost;\n}\n")
+    out
+}
+
+/// The fields of `m` that a schema can check, as `name: schema` lines.
+priv fn checks(m: Module) -> str {
+    let out = ""
+    for f in m.fields { if !FIELDS[f].schema.is_empty() { out.push("\n  ${FIELDS[f].name}: ${FIELDS[f].schema},") } }
+    out
+}
+
+/// One operation. It starts with an empty line and ends without a line break.
+priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
+    let ty = m.name.ty.clone()
+    let p = s.purpose.clone()
+    let words = m.name.file.replace("-", " ")
+    let n = s.n
+    let field = FIELDS[m.fields[rng.next() % m.fields.len()]].name.clone()
+    match s.kind {
+        .Describe => {
+            let labels = std.text.join(["$w: \"${redline.project.names.capital(w)}\"" for w in m.statuses], ", ")
+            """
+
+            /** One line of text about one $words. */
+            export function describe${ty}For$p(
+              item: $ty,
+              words: Readonly<Record<${ty}Status, string>> = { $labels },
+            ): string {
+              const tags = item.tags.length > $n ? `$${item.tags.slice(0, $n).join(", ")} and more` : item.tags.join(", ");
+              const parts = [`#$${item.id}`, words[item.status], tags];
+              return parts.filter((part) => part !== "").join(" · ");
+            }
+            """
+        },
+        .Compare => """
+
+            /** The order for sorting: by status, then by tags, then the newest first. */
+            export function compare${ty}For$p(a: $ty, b: $ty): number {
+              const order: readonly ${ty}Status[] = [${quoted(m.statuses, ", ")}];
+              const byStatus = order.indexOf(a.status) - order.indexOf(b.status);
+              if (byStatus !== 0) return byStatus;
+              const byTags = a.tags.length - b.tags.length;
+              return byTags !== 0 ? byTags : b.id - a.id;
+            }
+            """,
+        .Schema => """
+
+            export const ${m.name.local}${p}Schema = object({
+              id: number(),
+              status: oneOf(${quoted(m.statuses, ", ")}),
+              tags: list(text()),${checks(m)}
+            });
+
+            /** Checks data from outside, such as a saved file or a response. */
+            export function parse${ty}For$p(input: unknown): Result<$ty> {
+              const checked = ${m.name.local}${p}Schema.parse(input);
+              if (!checked.ok) return checked;
+              return { ok: true, value: create$ty(checked.value.id, checked.value) };
+            }
+            """,
+        .Summarize => """
+
+            /** How many there are of each status, the most frequent first. */
+            export function summarize${ty}For$p(items: readonly $ty[]) {
+              const byStatus = items.reduce<Partial<Record<${ty}Status, $ty[]>>>(
+                (all, item) => ({ ...all, [item.status]: [...(all[item.status] ?? []), item] }),
+                {},
+              );
+              return Object.entries(byStatus)
+                .map(([status, group]) => ({
+                  status,
+                  count: group.length,
+                  first: group[0]?.$field,
+                  tags: group.flatMap((item) => item.tags).slice(0, $n),
+                }))
+                .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
+            }
+            """,
+        .Spread => """
+
+            /** Shares the work between `slots`, always giving the next largest item to the least loaded. */
+            export function spread${ty}For$p(items: readonly $ty[], slots = $n): number[] {
+              const load = new Array<number>(slots).fill(0);
+              const work = items.map((item) => costOf$ty(item, 0) * item.id).sort((a, b) => b - a);
+              for (const cost of work) {
+                let least = 0;
+                for (let i = 1; i < slots; i += 1) {
+                  if (load[i] < load[least]) least = i;
+                }
+                load[least] += cost;
+              }
+              return load;
+            }
+            """,
+        .Store => """
+
+            /** The items by ID, and who wants to know when they change. */
+            export class $ty${p}Store<T extends $ty = $ty> {
+              private readonly items = new Map<number, T>();
+              private readonly listeners = new Set<(item: T, before: T | undefined) => void>();
+
+              get size(): number {
+                return this.items.size;
+              }
+
+              put(item: T): this {
+                const before = this.items.get(item.id);
+                this.items.set(item.id, item);
+                for (const listener of this.listeners) listener(item, before);
+                return this;
+              }
+
+              pluck<K extends keyof T>(key: K): T[K][] {
+                return [...this.items.values()].map((item) => item[key]);
+              }
+
+              watch(listener: (item: T, before: T | undefined) => void): () => void {
+                this.listeners.add(listener);
+                return () => void this.listeners.delete(listener);
+              }
+            }
+            """,
+        .Reduce => """
+
+            export type $ty${p}Action =
+              | { readonly type: "add"; readonly item: $ty }
+              | { readonly type: "change"; readonly id: number; readonly changes: Partial<Omit<$ty, "id">> }
+              | { readonly type: "remove"; readonly id: number }
+              | { readonly type: "select"; readonly id: number | null };
+
+            export interface $ty${p}State {
+              readonly items: Readonly<Record<number, $ty>>;
+              readonly selected: number | null;
+              readonly revision: number;
+            }
+
+            export const empty$ty${p}State: $ty${p}State = { items: {}, selected: null, revision: 0 };
+
+            /** The state after `action`. The state before is left as it was. */
+            export function reduce${ty}For$p(state: $ty${p}State, action: $ty${p}Action): $ty${p}State {
+              const revision = state.revision + 1;
+              switch (action.type) {
+                case "add":
+                  return { ...state, revision, items: { ...state.items, [action.item.id]: action.item } };
+                case "change": {
+                  const item = state.items[action.id];
+                  if (item === undefined) return state;
+                  return { ...state, revision, items: { ...state.items, [action.id]: { ...item, ...action.changes } } };
+                }
+                case "remove": {
+                  const { [action.id]: removed, ...items } = state.items;
+                  if (removed === undefined) return state;
+                  return { items, revision, selected: state.selected === action.id ? null : state.selected };
+                }
+                case "select":
+                  return { ...state, revision, selected: action.id };
+              }
+            }
+            """,
+        .Load => """
+
+            /** Loads items a few at a time, and says which could not be loaded. */
+            export async function load${ty}For$p(
+              ids: readonly number[],
+              options: Options<{ source: (id: number) => Promise<$ty>; batch: number }> = {},
+            ): Promise<Result<{ readonly items: readonly $ty[]; readonly missing: readonly number[] }>> {
+              const { source = async (id: number) => create$ty(id), batch = $n } = options;
+              const items: $ty[] = [];
+              const missing: number[] = [];
+              for (let from = 0; from < ids.length; from += batch) {
+                const some = ids.slice(from, from + batch);
+                const settled = await Promise.allSettled(some.map((id) => source(id)));
+                settled.forEach((outcome, i) => {
+                  if (outcome.status === "fulfilled") items.push(outcome.value);
+                  else missing.push(some[i]);
+                });
+              }
+              if (items.length === 0 && missing.length > 0) return { ok: false, error: new Error("nothing could be loaded") };
+              return { ok: true, value: { items, missing } };
+            }
+            """,
+        .Report => """
+
+            /** The rows of a report, by ID. */
+            export function report${ty}For$p(items: readonly $ty[]) {
+              return pipe(
+                from(items).where((item) => item.id % $n !== 0),
+                (query) => query.extend((item) => ({ title: item.tags.join(" "), cost: costOf$ty(item) })),
+                (query) => query.select("id", "status", "title", "cost", "$field"),
+                (query) => query.sortBy((row) => row.cost).toArray(),
+                (rows) => new Map(rows.map((row) => [row.id, row] as const)),
+              );
+            }
+            """,
+        .Select => """
+
+            export interface $ty${p}Slice {
+              readonly items: readonly $ty[];
+              readonly search: string;
+              readonly limit: number;
+            }
+
+            /** What a list shows. It is worked out again only when something it needs has changed. */
+            export const select${ty}For$p = createSelector(
+              (state: $ty${p}Slice) => state.items,
+              (state: $ty${p}Slice) => state.search,
+              (state: $ty${p}Slice) => state.limit,
+              (items, search, limit) =>
+                items
+                  .filter((item) => item.tags.some((tag) => tag.includes(search)))
+                  .slice(0, limit)
+                  .map(({ id, status, tags, $field }) => ({ id, status, $field, title: tags.join(" ") })),
+            );
+            """,
+        .Card => """
+
+            export interface $ty${p}CardProps extends ItemViewProps<$ty> {
+              readonly compact?: boolean;
+              readonly onOpen?: (item: $ty) => void;
+            }
+
+            /** Shows one $words. */
+            export const $ty${p}Card: Component<$ty${p}CardProps> = ({ compact = false, onOpen, ...rest }) =>
+              view(
+                itemCard<$ty>(),
+                {
+                  ...rest,
+                  title: rest.item.tags.join(" "),
+                  className: compact ? "card card-compact" : "card",
+                  onClick: (event) => {
+                    rest.onClick?.(event);
+                    onOpen?.(event.item);
+                  },
+                },
+                view(label, { title: rest.item.status, hidden: compact }),
+                view(itemButton<$ty>(), { item: rest.item, title: "$p", onClick: (event) => onOpen?.(event.item) }),
+              );
+
+            export const show${ty}For$p = (item: $ty, onOpen?: (item: $ty) => void) =>
+              view($ty${p}Card, { item, onOpen, compact: item.id > $n, role: "listitem" });
+
+            export const $ty${p}List = listOf($ty${p}Card);
+
+            export const list${ty}For$p = (items: readonly $ty[], onOpen?: (item: $ty) => void) =>
+              view($ty${p}List, { items, onOpen, compact: items.length > $n, role: "listitem" });
+            """,
+    }
+}
+
+/// Whether `m` has an operation of one of these kinds.
+priv fn has(m: Module, kinds: [Kind]) -> bool {
+    m.sections.any { s => kinds.any { k => s.kind == k } }
+}
+
+/// The import of what `m` uses from the packages it calls.
+priv fn kit_imports(m: Module) -> str {
+    let body = checks(m)
+    let values: Vec<str> = []
+    let types: Vec<str> = []
+    if has(m, [.Select]) { values.push("createSelector") }
+    if has(m, [.Schema]) && body.contains("flag()") { values.push("flag") }
+    if has(m, [.Report]) { values.push("from") }
+    if has(m, [.Schema]) { for w in ["list", "number", "object", "oneOf"] { values.push(w.clone()) } }
+    if has(m, [.Report]) { values.push("pipe") }
+    if has(m, [.Schema]) { values.push("text") }
+    if has(m, [.Load]) { types.push("Options") }
+    if has(m, [.Load, .Schema]) { types.push("Result") }
+    let out = ""
+    if !values.is_empty() {
+        for t in types { values.push("type $t") }
+        out.push("import { ${std.text.join(values, ", ")} } from \"data-kit\";\n")
+    } else if !types.is_empty() {
+        out.push("import type { ${std.text.join(types, ", ")} } from \"data-kit\";\n")
+    }
+    if has(m, [.Card]) { out.push("import { type Component, type ItemViewProps, itemButton, itemCard, label, listOf, view } from \"view-kit\";\n") }
+    out
+}
+
+/// The whole file. `paths` says where each module in `others` is, as this file imports it.
+pub fn text_of(m: Module, others: Vec<u64>, paths: Vec<str>, packages: Vec<redline.project.packages.Id>) -> str {
+    let out = kit_imports(m)
+    for p in packages { out.push("import type { ${p.ty}Event, ${p.ty}Options } from \"${p.name}\";\n") }
+    for k in 0..others.len() {
+        let n = name_of(others[k])
+        // Only the first three are called; the others are referred to by their types alone.
+        out.push(if k < 3 { "import { costOf${n.ty}, create${n.ty}, type ${n.ty} } from \"${paths[k]}\";\n" } else { "import type { ${n.ty} } from \"${paths[k]}\";\n" })
+    }
+    out.push(if out.is_empty() { m.body[1..m.body.len()] } else { m.body[0..m.body.len()] })
+    out
+}
+
+/// What module `i` itself adds to a cost.
+pub fn base_of(i: u64, seed: u64) -> u64 {
+    let rng = redline.fixture.Mix.of(seed + 1, i)
+    1 + rng.next() % 9
+}
+
+/// A number of lines for one of twenty files, as `percent` of the usual length.
+pub fn length_of(twentieth: u64, percent: u64) -> u64 { LENGTHS[twentieth % 20] * percent / 100 }

@@ -1,0 +1,53 @@
+/// The words that generated names are made of. All are plain English and none comes from a real
+/// project. The order matters: changing it changes the project.
+namespace redline.project.names
+
+pub const NOUNS: [str; 80] = [
+    "account", "address", "agenda", "album", "alert", "article", "asset", "badge", "basket", "booking",
+    "branch", "budget", "calendar", "campaign", "card", "catalog", "channel", "chapter", "claim", "comment",
+    "contact", "contract", "course", "customer", "dashboard", "delivery", "device", "discount", "document", "draft",
+    "event", "expense", "feature", "feed", "folder", "form", "gallery", "goal", "group", "habit",
+    "image", "invoice", "issue", "journal", "label", "lesson", "library", "location", "member", "message",
+    "milestone", "notice", "offer", "order", "parcel", "payment", "permit", "photo", "playlist", "policy",
+    "product", "profile", "project", "quote", "receipt", "record", "refund", "reminder", "report", "review",
+    "room", "route", "schedule", "session", "shipment", "survey", "task", "ticket", "vendor", "voucher",
+]
+
+pub const STATES: [str; 50] = [
+    "active", "archived", "assigned", "blocked", "bundled", "cached", "closed", "copied", "custom", "daily",
+    "default", "deleted", "expired", "external", "featured", "filtered", "global", "grouped", "hidden", "imported",
+    "indexed", "internal", "invited", "linked", "local", "locked", "managed", "merged", "monthly", "nested",
+    "open", "ordered", "partial", "pending", "pinned", "planned", "private", "public", "queued", "recent",
+    "remote", "renewed", "saved", "shared", "signed", "sorted", "split", "stored", "trusted", "weekly",
+]
+
+/// What a function or component in a module is for.
+pub const PURPOSES: [str; 40] = [
+    "Search", "Export", "Overview", "Billing", "Audit", "Sidebar", "Digest", "Backup", "Sharing", "Preview",
+    "Import", "Timeline", "Settings", "Archive", "Planning", "Checkout", "Support", "Summary", "Mobile", "Print",
+    "Review", "Sync", "Insights", "Onboarding", "Approval", "History", "Dialog", "Toolbar", "Inbox", "Forecast",
+    "Handover", "Ranking", "Cleanup", "Migration", "Restore", "Comparison", "Widget", "Launch", "Renewal", "Training",
+]
+
+/// What packages are about, and what kind of package they are.
+pub const TOPICS: [str; 30] = [
+    "color", "date", "graph", "http", "json", "locale", "markdown", "mime", "path", "query",
+    "layout", "socket", "stream", "text", "token", "tree", "url", "worker", "yaml", "zip",
+    "audio", "bitmap", "cache", "clipboard", "cookie", "cipher", "patch", "emoji", "signal", "font",
+]
+
+pub const PACKAGE_KINDS: [str; 10] = ["codec", "core", "client", "parser", "utils", "types", "store", "helpers", "adapter", "loader"]
+
+/// What a declaration in a package describes.
+pub const ROLES: [str; 24] = [
+    "Options", "State", "Entry", "Source", "Target", "Context", "Handle", "Range", "Snapshot", "Policy",
+    "Reader", "Writer", "Change", "Registry", "Filter", "Result", "Cursor", "Metrics", "Hook", "Plan",
+    "Descriptor", "Region", "Queue", "Factory",
+]
+
+/// `active` as `Active`.
+pub fn capital(word: str) -> str {
+    let out = std.text.from_scalar((word.byte(0) - 32).to_u32())
+    out.push(word[1..word.len()])
+    out
+}

@@ -17,6 +17,7 @@ repair-tools:
 build:
 	@mkdir -p build
 	$(BLOOD) build redline.main -o build/redline
+	$(BLOOD) build redline.generate.main -o build/generate-project
 
 check:
 	$(BLOOD) check
@@ -44,6 +45,11 @@ calibrate-errors: build
 
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
+
+# Checks the generated TypeScript project with the pinned tools: types, tests and bundling.
+.PHONY: check-project
+check-project: build
+	./scripts/project.sh build/generate-project
 
 clean:
 	rm -rf build .blood
