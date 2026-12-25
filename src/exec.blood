@@ -24,8 +24,10 @@ pub enum Reason {
     Spawn
     /// It ran past its time limit and was killed.
     TimedOut
-    /// It ended with a nonzero status or a signal.
+    /// It ended with a nonzero status or a signal, and should have succeeded.
     Exit
+    /// It should have ended with a certain nonzero status, and did not.
+    Unexpected
     /// It succeeded but did not do what the workload requires.
     Incorrect
     /// Redline's own file access failed.
@@ -37,6 +39,7 @@ pub fn Reason.code(r: Reason) -> str {
         .Spawn => "spawn_failed",
         .TimedOut => "timed_out",
         .Exit => "nonzero_exit",
+        .Unexpected => "unexpected_exit",
         .Incorrect => "incorrect_result",
         .Io => "io_error",
     }
@@ -60,6 +63,13 @@ pub struct Tool {
 /// Runs `tool` with `args` in `cwd` (empty for the current directory). Only exit status 0 is a
 /// success; anything else fails, so a failed child can never become a timing sample.
 pub fn Tool.run(tool: Tool, cwd: str, args: [str]) -> Timed needs { std.sys.Process, std.sys.Clock } fails { Failed } {
+    tool.run_expecting(cwd, args, 0)?
+}
+
+/// Like [[Tool.run]], for a command that must end with exactly `status`, such as a type check of
+/// broken code. Success, a signal and any other status fail. The right status alone does not show
+/// that the command failed for the right reason, so check its output too.
+pub fn Tool.run_expecting(tool: Tool, cwd: str, args: [str], status: u8) -> Timed needs { std.sys.Process, std.sys.Clock } fails { Failed } {
     let cmd = std.sys.command(tool.program)
     for a in args { std.sys.arg(mut cmd, a) }
     if !cwd.is_empty() { std.sys.in_dir(mut cmd, cwd) }
@@ -77,8 +87,9 @@ pub fn Tool.run(tool: Tool, cwd: str, args: [str]) -> Timed needs { std.sys.Proc
     }
     let elapsed_ns = std.sys.Clock.now() - started
 
-    if !(out.status is .Code(0)) {
-        fail Failed { reason: .Exit, detail: "$what: ${out.status}", said: first_line(out.stderr) }
+    if !(out.status is .Code(code) && code == status) {
+        if status == 0 { fail Failed { reason: .Exit, detail: "$what: ${out.status}", said: first_line(out.stderr) } }
+        fail Failed { reason: .Unexpected, detail: "$what: ${out.status}, expected code($status)", said: first_line(out.stderr) }
     }
     Timed { elapsed_ns, stdout: out.stdout }
 }

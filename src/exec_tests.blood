@@ -1,0 +1,44 @@
+namespace redline.exec_tests
+
+priv fn sh(timeout_ns: u64) -> redline.exec.Tool {
+    redline.exec.Tool { program: "/bin/sh", name: "sh", env: ["PATH=/usr/bin:/bin"], timeout_ns }
+}
+
+/// Runs `script` expecting `status`: its stdout, or the failure's code and detail.
+priv fn outcome(script: str, status: u8) -> Result<str, (str, str)> needs { std.sys.Process, std.sys.Clock } {
+    try { .Ok(sh(20_000_000_000).run_expecting("", ["-c", script.clone()], status)?.stdout) } catch {
+        redline.exec.Failed { reason, detail, .. } => .Err((reason.code(), detail)),
+    }
+}
+
+test "an expected nonzero status passes and keeps the output" {
+    provide { std.sys.Host } {
+        assert outcome("echo found an error; exit 2", 2) == .Ok("found an error\n")
+        assert outcome("exit 0", 0) == .Ok("")
+    }
+}
+
+test "any status but the expected one fails" {
+    provide { std.sys.Host } {
+        for script in ["exit 0", "exit 1", "exit 3", "kill -9 $$$$"] {
+            let .Err(why) = outcome(script, 2) else { assert false; return }
+            assert why.0 == "unexpected_exit" && why.1.contains("expected code(2)")
+        }
+    }
+}
+
+test "a command that must succeed still fails on any other status" {
+    provide { std.sys.Host } {
+        for script in ["exit 1", "exit 2", "kill -9 $$$$"] {
+            let .Err(why) = outcome(script, 0) else { assert false; return }
+            assert why.0 == "nonzero_exit" && !why.1.contains("expected")
+        }
+    }
+}
+
+test "a timeout is a timeout whatever status was expected" {
+    provide { std.sys.Host } {
+        let reason: Option<redline.exec.Reason> = try { let _ = sh(500_000_000).run_expecting("", ["-c", "sleep 20"], 2)?; .None } catch { e => .Some(e.reason) }
+        assert reason == .Some(redline.exec.Reason.TimedOut)
+    }
+}

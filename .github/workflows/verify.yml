@@ -37,5 +37,9 @@ jobs:
         run: uname -srm && clang --version && git --version
       - run: make setup
       - run: make verify
-      - name: Show how Redline sees this machine
-        run: build/redline doctor
+      # The only check of each platform's checksums against the real downloads.
+      - run: make tools
+      - name: Show how Redline sees this machine, and require every pinned tool
+        run: |
+          build/redline doctor
+          test "$(build/redline doctor --json | grep -c '"state": "ready"')" = 3
