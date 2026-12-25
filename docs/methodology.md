@@ -62,6 +62,6 @@ On many Linux systems `/tmp` is held in memory. Use `--workdir` to measure a dis
 ## What the results do not show
 
 - **How many agents a machine can run.** Only one runs at a time.
-- **Overall agent performance.** These are frequent operations but probably a small part of agents' tool time. In [TraceLab's data](https://arxiv.org/html/2606.30560), calls over a minute were 4% of calls and 85% of tool time. Builds, tests and installs are not here yet.
+- **Overall agent performance.** These are frequent, light operations. Builds, tests and installs, which use far more CPU and memory, are not here yet. Much of an agent's time is also [spent waiting](research.md#what-agents-run), which no local benchmark measures.
 - **File system speed.** `worktree_add` combines process creation, decompression and file creation.
 - **Why one machine is slower than another.** Hardware, operating system, file system and Git build all differ at once.

@@ -54,6 +54,15 @@ Blood's own `bbench` also compares commands, with careful statistics. Its interl
 
 [fio](https://github.com/axboe/fio), [fs_mark](https://github.com/josefbacik/fs_mark) and [mdtest](https://github.com/hpc/ior) measure storage and metadata directly. They could help explain a Redline result, but they do not replace real work.
 
+### What agents run
+
+Two sources, which disagree in useful ways:
+
+- **[TraceLab](https://github.com/uw-syfi/TraceLab)** records 51 people's real sessions. In its v0.0.2 data, 3.3% of tool calls took over a minute and made up 83% of tool time. **That time is mostly not builds:** 35% of it was waiting for a person to answer a question or approve a plan, and about 2% was calls that included a recognizable build, test or lint tool. Such calls were 3.4% of shell calls and 4.6% of shell time. Tests started through a plain `python` command or a script are not recognized, so these are low estimates. The projects are mostly Python; TypeScript tools hardly appear.
+- **[An analysis of SWE-bench Pro runs](https://nilenso.github.io/swe-bench-pro-cost-token-time-analysis/reference.html)** covers four models working alone on set tasks. Running tests, compiling or otherwise checking work was 30%, 26%, 8% and 5% of their steps.
+
+So long calls are not evidence that builds dominate agents' time. Builds and tests matter to Redline because they load the machine, while waiting does not.
+
 ### macOS and Linux
 
 **No controlled comparison of worktree or metadata speed on the same hardware was found.** APFS being slower than Linux file systems remains a hypothesis:
