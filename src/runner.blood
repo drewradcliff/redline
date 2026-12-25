@@ -28,8 +28,9 @@ pub struct TypeScript {
     /// The IDs the project must have; empty to accept any.
     pub commit: str = redline.project.COMMIT
     pub packages_sha256: str = redline.project.PACKAGES_SHA256
-    /// Exactly what the broken type check must print.
-    pub diagnostics: str = redline.typescript.DIAGNOSTICS
+    /// How many test files `test-related` runs.
+    pub test_files: u64 = redline.typescript.DEFAULT_SELECTION
+    pub expected: redline.typescript.Expected = redline.typescript.Expected {}
 }
 
 /// Why no benchmark could be run at all. Nothing was measured.
@@ -60,7 +61,7 @@ pub fn run(c: Config) -> redline.report.Result needs { std.sys.Fs, std.sys.Proce
 pub fn run_typescript(c: TypeScript) -> redline.typescript_report.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } fails { Unready } {
     let directory = from_here(c.toolchain)?
     let tools: Vec<redline.toolchain.Tool> = []
-    for name in ["typescript", "node"] { tools.push(pinned(directory, c.pins, name)?) }
+    for name in ["typescript", "node", "esbuild"] { tools.push(pinned(directory, c.pins, name)?) }
     let ready = prepare(c.git, c.workdir)?
     let (result, late) = in_workspace<redline.typescript_report.Result>(ready.base, { (root: str, signals: std.sys.SignalWatcher) -> Result<redline.typescript_report.Result, Unready> => try { .Ok(measure_typescript(c, ready, directory, tools, root, signals)?) } catch { e => .Err(e) } })?
     if result.status is .Completed && late { result.status = .Interrupted }
@@ -150,8 +151,7 @@ priv fn measure(c: Config, ready: Ready, root: str, signals: std.sys.SignalWatch
     }
     let git_starts = spawn_samples(f.git)
 
-    let (records, status) = repeat(c.warmup, c.iterations, "Git", { => redline.worktree.run(f, "agent-0", { => interrupted(signals) }) })
-    let warnings: Vec<str> = []
+    let (records, status, warnings) = repeat(c.warmup, c.iterations, "Git", { => redline.worktree.run(f, "agent-0", { => interrupted(signals) }) })
     try { f.verify_untouched()? } catch {
         redline.exec.Failed { detail, said, .. } => {
             if !said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: $said") }
@@ -186,10 +186,9 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
     std.sys.Stdio.eprintln("redline: preparing a TypeScript project of ${c.shape.sources} modules")
     let setup_started = std.sys.Clock.now()
     let files = redline.project.files(c.shape)
-    let .Some(task) = redline.typescript.task(files.repo) else {
-        fail Unready { message: "the project does not have the code that the workload edits" }
+    let .Some(task) = redline.typescript.task(files.repo, c.test_files, c.expected) else {
+        fail Unready { message: "the project does not have the code and the ${c.test_files} test files that the workload needs" }
     }
-    task.diagnostics = c.diagnostics.clone()
     let project = try { redline.project.write(root, move files, ready.git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")? } catch {
         redline.exec.Failed { detail, said, .. } => fail Unready { message: "cannot prepare the project: $detail${if said.is_empty() { "" } else { ": $said" }}" },
         std.sys.IoError { kind, .. } => fail Unready { message: "cannot prepare the project: $kind" },
@@ -202,15 +201,16 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
     }
     let fixture_ns = std.sys.Clock.now() - setup_started
     let fixture = redline.typescript_report.fixture(project, c.shape, task)
+    let tests = redline.typescript_report.tests(task)
 
     let git_starts = spawn_samples(project.git)
     let node = redline.typescript.tool(root, "node", redline.toolchain.program(directory, c.pins, "node"))
     let available_parallelism = redline.typescript.available_parallelism(node)
     let compiler = redline.typescript.tool(root, "tsc", redline.toolchain.program(directory, c.pins, "typescript"))
+    let bundler = redline.typescript.tool(root, "esbuild", redline.toolchain.program(directory, c.pins, "esbuild"))
     let timeout_ns = compiler.timeout_ns
-    let setup = redline.typescript.Setup { root: root.clone(), project, task, compiler }
-    let (records, status) = repeat(c.warmup, c.iterations, "the failed step", { => redline.typescript.run(setup, "agent-0", { => interrupted(signals) }) })
-    let warnings: Vec<str> = []
+    let setup = redline.typescript.Setup { root: root.clone(), project, task, compiler, node, bundler }
+    let (records, status, warnings) = repeat(c.warmup, c.iterations, "the failed step", { => redline.typescript.run(setup, "agent-0", { => interrupted(signals) }) })
     try { setup.project.verify_untouched()? } catch {
         redline.exec.Failed { detail, said, .. } => {
             if !said.is_empty() { std.sys.Stdio.eprintln("redline: Git said: $said") }
@@ -224,6 +224,8 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
         started_at,
         config: configuration(c.iterations, c.warmup, timeout_ns),
         fixture,
+        tests,
+        bundle: redline.typescript_report.Bundle { entry: redline.typescript.ENTRY, sha256: c.expected.bundle_sha256.clone() },
         setup: redline.typescript_report.Setup { fixture_ns },
         available_parallelism,
         host: redline.platform.host(),
@@ -239,23 +241,25 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
 }
 
 /// Calls `once` for every warmup and measured iteration, until one does not complete. `who` is what
-/// the terminal calls the program that failed.
-priv fn repeat(warmup: u64, iterations: u64, who: str, once: () -> redline.worktree.Iteration) -> (Vec<redline.report.Record>, redline.report.Status) needs { std.sys.Stdio } {
+/// the terminal calls the program that failed. The warnings hold what a record has no place for.
+priv fn repeat(warmup: u64, iterations: u64, who: str, once: () -> redline.worktree.Iteration) -> (Vec<redline.report.Record>, redline.report.Status, Vec<str>) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("redline: running $warmup warmup and $iterations measured iterations")
     let records: Vec<redline.report.Record> = []
     let status: redline.report.Status = .Completed
+    let warnings: Vec<str> = []
     for i in 0..warmup + iterations {
         let it = once()
         records.push(redline.report.record(it, i, i < warmup))
         // The workload is deterministic, so a failure means something is broken, not unlucky.
         if it.outcome is .Failed {
             if !it.said.is_empty() { std.sys.Stdio.eprintln("redline: $who said: ${it.said}") }
+            if it.cleanup is .Some(e) { warnings.push("after iteration $i failed, cleaning up failed too (${e.reason}): ${e.detail}") }
             status = .Failed
             break
         }
         if it.outcome is .Interrupted { status = .Interrupted; break }
     }
-    (records, status)
+    (records, status, warnings)
 }
 
 priv fn configuration(iterations: u64, warmup: u64, timeout_ns: u64) -> redline.report.Configuration {

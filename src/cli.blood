@@ -12,7 +12,7 @@ pub enum Args {
     },
     @cli.Command(help: "Run a benchmark in a temporary repository")
     Run {
-        @cli.Command(default: "git", value_name: "NAME", help: "What to run: git, or typescript, which is experimental and unfinished")
+        @cli.Command(default: "git", value_name: "NAME", help: "What to run: git, or typescript, which is experimental and not validated")
         workload: str,
         @cli.Command(short: "n", default: "20", value_name: "N", help: "Measured iterations, 1 to 1000")
         iterations: u64,
@@ -55,7 +55,11 @@ pub fn execute(args: Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Cl
         },
         .Run { workload, iterations, warmup, workdir, git, json } => {
             if workload == "typescript" {
-                let config = redline.runner.TypeScript { iterations, warmup, workdir: workdir.clone() ?? "", git: git.clone() ?? "" }
+                let .Some(test_files) = selection(std.sys.Env.var(TEST_FILES)) else {
+                    std.sys.Stdio.eprintln("redline: $TEST_FILES must be 1, 5, 15, 60 or 400")
+                    return UNREADY
+                }
+                let config = redline.runner.TypeScript { test_files, iterations, warmup, workdir: workdir.clone() ?? "", git: git.clone() ?? "" }
                 let result = try { redline.runner.run_typescript(config)? } catch {
                     redline.runner.Unready { message } => {
                         std.sys.Stdio.eprintln("redline: $message")
@@ -76,6 +80,18 @@ pub fn execute(args: Args) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Cl
             exit_status(result.status)
         },
     }
+}
+
+/// For developing the TypeScript workload only: how many test files `test-related` runs. It is not an
+/// option, because the finished workload will have one number that nobody chooses. The result says
+/// which was used.
+pub const TEST_FILES: str = "REDLINE_DEV_TEST_FILES"
+
+/// The number of test files that `text` asks for. `.None` for one that is not offered.
+pub fn selection(text: Option<str>) -> Option<u64> {
+    let .Some(t) = text else { return .Some(redline.typescript.DEFAULT_SELECTION) }
+    for n in redline.typescript.SELECTIONS { if t == "$n" { return .Some(n) } }
+    .None
 }
 
 priv fn exit_status(status: redline.report.Status) -> u8 {

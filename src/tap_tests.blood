@@ -1,0 +1,72 @@
+namespace redline.tap_tests
+
+priv const OUTCOMES: str = "suite one\npass a\nfail b: testCodeFailure ERR_ASSERTION, expected 7, got 6\npass c\nsuite two\npass a\n"
+
+test "a complete report gives the outcome of every case" {
+    let .Ok(got) = redline.tap.outcomes(redline.testing.tap_of(OUTCOMES)) else { assert false; return }
+    assert got == OUTCOMES
+}
+
+/// Whether `line` is one that may differ between two good reports.
+priv fn varies(line: str) -> bool {
+    for part in ["duration_ms: ", "location: ", "error: ", "operator: ", "name: ", "stack: ", "# duration_ms "] { if line.trim().starts_with(part) { return true } }
+    // Text that belongs to an error or a stack trace.
+    line.starts_with("        ")
+}
+
+test "a report with any line missing, repeated, moved or changed is not the same report" {
+    let good = redline.testing.tap_of(OUTCOMES)
+    let lines = good.split("\n")
+    let tried: u64 = 0
+    for at in 0..lines.len() - 1 {
+        if varies(lines[at]) { continue }
+        for change in 0..4u64 {
+            let out: Vec<str> = []
+            for i in 0..lines.len() {
+                if i != at { out.push(lines[i].clone()); continue }
+                if change == 1 { out.push(lines[i].clone()); out.push(lines[i].clone()) }
+                if change == 2 { out.push("${lines[i]}x") }
+                if change == 3 { out.push("x${lines[i]}") }
+            }
+            assert !(redline.tap.outcomes(std.text.join(out, "\n")) is .Ok(got) && got == OUTCOMES)
+            tried += 1
+        }
+    }
+    assert tried > 150
+}
+
+test "a report cut off anywhere is refused" {
+    let lines = redline.testing.tap_of(OUTCOMES).split("\n")
+    for count in 0..lines.len() - 1 {
+        let out = ""
+        for i in 0..count { out.push("${lines[i]}\n") }
+        assert redline.tap.outcomes(out) is .Err(_)
+    }
+}
+
+test "durations, places and traces do not matter, but must have their form" {
+    let good = redline.testing.tap_of(OUTCOMES)
+    for (from, to) in [("duration_ms: 0.25", "duration_ms: 1234"), ("/srv/acme/a.test.ts:1:2", "/tmp/b.test.ts:30:3"), ("at (file", "at other (file"), ("# duration_ms 12.5", "# duration_ms 1e-7")] {
+        assert good.contains(from) && redline.tap.outcomes(good.replace(from, to)) == .Ok(OUTCOMES)
+    }
+    for (from, to) in [("duration_ms: 0.25", "duration_ms: soon"), ("duration_ms: 0.25", "duration_ms: -1"), ("duration_ms: 0.25", "duration_ms: NaN"), ("# duration_ms 12.5", "# duration_ms "), ("type: 'suite'", "type: 'test'"), ("      type: 'test'\n", "      type: 'test'\n      skipped: true\n")] {
+        assert good.contains(from) && redline.tap.outcomes(good.replace(from, to)) is .Err(_)
+    }
+}
+
+test "the totals must be those of the cases, with none skipped, cancelled or left to do" {
+    let good = redline.testing.tap_of(OUTCOMES)
+    for total in ["# tests 4", "# suites 2", "# pass 3", "# fail 1", "# cancelled 0", "# skipped 0", "# todo 0"] {
+        assert good.contains(total) && redline.tap.outcomes(good.replace(total, "${total}1")) is .Err(_)
+    }
+    assert redline.tap.outcomes("TAP version 13\n1..0\n# tests 0\n# suites 0\n# pass 0\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1\n") is .Err(_)
+}
+
+test "planned cases come from the source of a test file" {
+    let source = "import { it } from \"test-kit\";\n\ndescribe(\"one\", () => {\n  it(\"a\", () => {\n    say(\"no\");\n  });\n\n  it(\"b\", async () => {});\n});\n"
+    assert redline.tap.planned(source) == .Some("suite one\npass a\npass b\n")
+    for (from, to) in [("describe(\"one\"", "// "), ("\"a\"", "\"a#\""), ("\"a\"", "name"), ("});\n", "});\ndescribe(\"two\", () => {});\n")] {
+        assert redline.tap.planned(source.replace(from, to)) is .None
+    }
+    assert redline.tap.planned("") is .None
+}

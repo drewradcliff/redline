@@ -27,6 +27,12 @@ test "help and version stop with status 0" {
     assert version.0 == 0 && version.1.contains(redline.report.REDLINE_VERSION)
 }
 
+test "only the offered numbers of test files are accepted" {
+    assert redline.cli.selection(.None) == .Some(60)
+    for n in redline.typescript.SELECTIONS { assert redline.cli.selection(.Some("$n")) == .Some(n) }
+    for text in ["", "0", "2", "401", "060", "60 ", "all"] { assert redline.cli.selection(.Some(text.clone())) is .None }
+}
+
 test "bad command lines are refused" {
     assert refused([]) && refused(["race"]) && refused(["run", "--agents", "8"])
     assert refused(["run", "-n", "0"]) && refused(["run", "-n", "1001"]) && refused(["run", "-n", "-1"])

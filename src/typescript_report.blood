@@ -14,6 +14,8 @@ pub struct Result {
     pub workload: Workload
     pub configuration: redline.report.Configuration
     pub fixture: Fixture
+    pub tests: Tests
+    pub bundle: Bundle
     /// Time spent before the first iteration, which no step includes.
     pub setup: Setup
     pub parallelism: redline.typescript.Parallelism
@@ -48,16 +50,44 @@ pub struct Fixture {
     pub files: u64
     pub bytes: u64
     pub edited_file: str
-    /// Git's IDs for the edited file after `change-type` and after `fix-type`.
+    /// Git's IDs for the edited file after `change-type`, `fix-type` and `fix-logic`.
     pub broken_blob: str
     pub fixed_blob: str
+    pub corrected_blob: str
     pub search_matches: u64
     pub expected_diagnostics: u64
 }
 
+/// Which test files run, and how many cases they must report.
+@derive(Eq, Show, std.Json)
+pub struct Tests {
+    /// What `test-one-broken` and `test-one-fixed` run.
+    pub one_file: str
+    pub one_cases: u64
+    pub one_expected_failures: u64
+    pub related: Selection
+}
+
+/// What `test-related` runs.
+@derive(Eq, Show, std.Json)
+pub struct Selection {
+    /// How many files, of which `loading_edited_module` load the edited module. The project has one
+    /// more test file, for its entry point, which is never selected.
+    pub files: u64
+    pub loading_edited_module: u64
+    pub cases: u64
+    /// The digest of `paths`, each followed by a newline.
+    pub sha256: str
+    pub paths: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Bundle { pub entry: str, pub sha256: str }
+
 @derive(Copy, Eq, Show, std.Json)
 pub struct Setup {
-    /// Generating the project, writing and committing it, and checking both of its IDs.
+    /// Generating the project, working out what each step must produce, writing and committing the
+    /// project, and checking both of its IDs.
     pub fixture_ns: u64
 }
 
@@ -71,13 +101,15 @@ pub struct Resources {
     pub peak_rss_bytes: Option<u64> = .None
 }
 
-pub const EXPERIMENTAL: str = "this workload is experimental and unfinished: do not compare or publish its timings"
+pub const EXPERIMENTAL: str = "this workload is experimental and not validated: do not compare or publish its timings"
 
 pub struct Inputs {
     pub status: redline.report.Status
     pub started_at: str
     pub config: redline.report.Configuration
     pub fixture: Fixture
+    pub tests: Tests
+    pub bundle: Bundle
     pub setup: Setup
     pub available_parallelism: Option<u64>
     pub host: redline.platform.Host
@@ -101,10 +133,29 @@ pub fn fixture(p: redline.project.Project, shape: redline.project.Shape, t: redl
         edited_file: redline.typescript.PATH,
         broken_blob: redline.fixture.blob_id(t.broken),
         fixed_blob: redline.fixture.blob_id(t.fixed),
+        corrected_blob: redline.fixture.blob_id(t.corrected),
         search_matches: t.search_output.lines().len(),
-        expected_diagnostics: t.diagnostics.lines().len(),
+        expected_diagnostics: t.expected.diagnostics.lines().len(),
     }
 }
+
+pub fn tests(t: redline.typescript.Task) -> Tests {
+    Tests {
+        one_file: redline.typescript.TEST,
+        one_cases: cases(t.one_fixed),
+        one_expected_failures: t.expected.failures.lines().len(),
+        related: Selection {
+            files: t.related.len(),
+            loading_edited_module: std.num.min<u64>(t.related.len(), t.loading),
+            cases: cases(t.all_related),
+            sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("${std.text.join(t.related, "\n")}\n"))),
+            paths: t.related.clone(),
+        },
+    }
+}
+
+/// How many cases all pass in `outcomes`.
+priv fn cases(outcomes: str) -> u64 { std.text.count(outcomes, "\npass ") }
 
 pub fn assemble(move i: Inputs) -> Result {
     let summary = redline.report.summarize(redline.typescript.STEPS, i.iterations)
@@ -119,14 +170,16 @@ pub fn assemble(move i: Inputs) -> Result {
         workload: Workload { name: redline.typescript.NAME, experimental: true, version: .None, activity: "continuous" },
         configuration: i.config.clone(),
         fixture: i.fixture.clone(),
+        tests: i.tests.clone(),
+        bundle: i.bundle.clone(),
         setup: i.setup,
-        parallelism: redline.typescript.parallelism(i.host, i.available_parallelism),
+        parallelism: redline.typescript.parallelism(i.host, i.available_parallelism, i.tests.related.files),
         environment: redline.report.Environment { host: i.host.clone(), storage: i.storage.clone(), git: redline.report.public_git(i.git), load_average_before: i.load_before, load_average_after: i.load_after },
         tools: i.tools.clone(),
         git_start: redline.report.git_start(i.git_starts),
         iterations: i.iterations.clone(),
         summary,
-        resources: [Resources { step: step.id.clone() } for step in redline.typescript.STEPS if step.category is .Typecheck],
+        resources: [Resources { step: step.id.clone() } for step in redline.typescript.STEPS if step.category is .Typecheck || step.category is .Test || step.category is .Build],
         warnings,
     }
 }
@@ -143,6 +196,7 @@ pub fn to_text(r: Result) -> str {
     out.push(redline.report.git_text(r.environment.git))
     out.push(redline.report.storage_text(r.environment.storage))
     out.push(redline.report.row("Fixture", "${r.fixture.files} files, ${r.fixture.bytes / 1000} kB, commit ${r.fixture.commit[0..std.num.min<u64>(12, r.fixture.commit.len())]}, ready in ${redline.report.ms(r.setup.fixture_ns)} ms"))
+    out.push(redline.report.row("Related", "${r.tests.related.files} test files with ${r.tests.related.cases} cases; this number is not decided"))
     let count = if r.parallelism.available_parallelism is .Some(n) { "$n" } else { "an unknown number of" }
     out.push(redline.report.row("Parallelism", "each tool's default, with $count CPUs available"))
     out.push(redline.report.outcome_text(r.status, r.configuration, r.git_start, r.iterations, r.summary, r.warnings))

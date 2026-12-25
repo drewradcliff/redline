@@ -7,23 +7,27 @@ priv fn installed(dir: str, pin: redline.toolchain.Pin) -> redline.toolchain.Pin
     redline.toolchain.Pin { macos_arm64: sum.clone(), linux_x86_64: sum.clone(), linux_arm64: sum.clone(), ..pin.clone() }
 }
 
-/// A quick run in `dir`, whose tools are in `tools` and whose compiler first runs `body`.
+/// A quick run in `dir` with three related test files, whose tools are in `tools` and whose compiler first runs `body`.
 priv fn small(dir: str, tools: str, body: str) -> redline.runner.TypeScript needs { std.sys.Fs } fails { std.sys.IoError } {
     let pins = redline.toolchain.PINS
     std.sys.Fs.make_dir_all(std.path.join(tools, "typescript-7.1.2/lib"))?
     std.sys.Fs.make_dir_all(std.path.join(tools, "node-24.24.0/bin"))?
     redline.testing.fake_compiler(redline.toolchain.program(tools, pins, "typescript"), body)?
-    redline.testing.write_program(redline.toolchain.program(tools, pins, "node"), "if [ \"$$1\" = --version ]; then echo v24.24.0; else echo 6; fi\n")?
+    std.sys.Fs.make_dir_all(std.path.join(tools, "esbuild-0.28.2/bin"))?
+    let .Some(task) = redline.typescript.task(redline.project.files(redline.testing.SMALL_PROJECT).repo, 3, redline.testing.expected()) else { fail std.sys.io(std.sys.IoKind.Invalid, "task") }
+    redline.testing.fake_node(redline.toolchain.program(tools, pins, "node"), tools, task, "")?
+    redline.testing.fake_bundler(redline.toolchain.program(tools, pins, "esbuild"), "")?
     redline.runner.TypeScript {
         iterations: 2,
         warmup: 1,
         workdir: dir.clone(),
         toolchain: tools.clone(),
-        pins: [installed(tools, pins[0]), installed(tools, pins[1]), pins[2].clone()],
+        pins: [installed(tools, pins[0]), installed(tools, pins[1]), installed(tools, pins[2])],
         shape: redline.testing.SMALL_PROJECT,
         commit: "",
         packages_sha256: "",
-        diagnostics: redline.testing.ERRORS,
+        test_files: 3,
+        expected: redline.testing.expected(),
     }
 }
 
@@ -44,11 +48,14 @@ test "a run is marked experimental and keeps each step's samples apart" {
         assert r.setup.fixture_ns > 0 && r.fixture.commit.len() == 40 && r.fixture.packages_sha256.len() == 64
         assert r.parallelism.available_parallelism == .Some(6)
         let rows: Vec<str> = [row.step.clone() for row in r.summary]
-        assert rows == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "remove-worktree", "total"]
+        assert rows == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "test-one-broken", "fix-logic", "test-one-fixed", "test-related", "build", "review-diff", "remove-worktree", "total"]
         for row in r.summary { assert row.statistics.samples == 2 }
-        // The two type checks share a category and are never pooled.
-        assert r.summary[3].category == r.summary[5].category
-        assert r.resources.len() == 2 && r.resources[0].step == "typecheck-broken" && r.resources[1].step == "typecheck-fixed"
+        // Steps that share a category are never pooled.
+        assert r.summary[3].category == r.summary[5].category && r.summary[6].category == r.summary[8].category
+        assert r.resources.len() == 6 && r.resources[0].step == "typecheck-broken" && r.resources[5].step == "build"
+        assert r.tests.one_file == redline.typescript.TEST && r.tests.one_expected_failures == 1
+        assert r.tests.related.files == 3 && r.tests.related.paths[0] == redline.typescript.TEST && r.tests.related.cases > r.tests.one_cases
+        assert r.bundle.entry == "src/main.ts" && r.bundle.sha256 == redline.testing.expected().bundle_sha256
         for unknown in r.resources { assert unknown.cpu_time_ns is .None && unknown.cpus_kept_busy is .None && unknown.peak_rss_bytes is .None }
         assert std.sys.Fs.list(dir.path())?.len() == 0
 
@@ -69,6 +76,22 @@ test "a failure in a warmup fails the run and stops it" {
         let .Ok(r) = outcome(small(dir.path(), tools.path(), "exit 0")?) else { assert false; return }
         assert r.status is .Failed && r.iterations.len() == 1 && r.summary.len() == 0
         assert r.iterations[0].warmup && r.iterations[0].status is .Failed && r.iterations[0].total_ns is .None
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a failed cleanup is a warning, and does not hide the failure" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let c = small(dir.path(), tools.path(), "exit 0")?
+        c.git = redline.testing.fake_git(tools.path(), "worktree", "if [ $$2 = prune ]; then exit 3; fi")?
+        let .Ok(r) = outcome(c) else { assert false; return }
+        let .Some(why) = r.iterations[0].failure else { assert false; return }
+        assert r.status is .Failed && why.step == "typecheck-broken"
+        assert r.warnings.any { w => w == "after iteration 0 failed, cleaning up failed too (nonzero_exit): git worktree prune: code(3)" }
         assert std.sys.Fs.list(dir.path())?.len() == 0
     }
 }

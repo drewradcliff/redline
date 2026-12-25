@@ -9,6 +9,7 @@ on:
       - calibration/**
       - src/project/**
       - src/typescript*.blood
+      - src/tap.blood
       - src/runner.blood
       - src/worktree.blood
       - src/exec.blood

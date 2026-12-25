@@ -1,24 +1,36 @@
-/// The experimental TypeScript workload: an agent changes a function that other modules call, sees
-/// the type errors, and repairs them. Its later steps are in `docs/design-typescript-workload.md`.
+/// The experimental TypeScript workload: an agent changes a function that other modules call, repairs
+/// the type errors, then a mistake that only the tests notice, and builds the application.
 ///
-/// It is unfinished, so it has no version, and results from different builds are not comparable.
+/// It is not validated yet (`docs/design-typescript-workload.md`), so it has no version, and results
+/// from different builds are not comparable.
 namespace redline.typescript
 
 pub const NAME: str = "typescript-edit-and-verify"
 
 /// The steps of one iteration, in order.
-pub const STEPS: [redline.worktree.Step; 7] = [
+pub const STEPS: [redline.worktree.Step; 13] = [
     redline.worktree.Step { id: "create-worktree", category: .WorktreeAdd },
     redline.worktree.Step { id: "find-code", category: .Search },
     redline.worktree.Step { id: "change-type", category: .Edit },
     redline.worktree.Step { id: "typecheck-broken", category: .Typecheck },
     redline.worktree.Step { id: "fix-type", category: .Edit },
     redline.worktree.Step { id: "typecheck-fixed", category: .Typecheck },
+    redline.worktree.Step { id: "test-one-broken", category: .Test },
+    redline.worktree.Step { id: "fix-logic", category: .Edit },
+    redline.worktree.Step { id: "test-one-fixed", category: .Test },
+    redline.worktree.Step { id: "test-related", category: .Test },
+    redline.worktree.Step { id: "build", category: .Build },
+    redline.worktree.Step { id: "review-diff", category: .Diff },
     redline.worktree.Step { id: "remove-worktree", category: .WorktreeRemove },
 ]
 
 /// The module the agent edits. 16 files import it, and 86 of the project's test files load it.
 pub const PATH: str = "src/shared/album/imported-album.ts"
+/// The module's own test file.
+pub const TEST: str = "test/shared/album/imported-album.test.ts"
+/// Where the application starts, and the one test file that is about it and not about a module.
+pub const ENTRY: str = "src/main.ts"
+priv const ENTRY_TEST: str = "test/main.test.ts"
 /// The function it looks for and changes.
 pub const FUNCTION: str = "costOfImportedAlbum"
 
@@ -29,6 +41,8 @@ priv const COST: (str, str) = ("let cost = item.tags.length + ", "let cost = ite
 /// The repair. Every call is valid again, but the default of 0 ignores tags, where 1 would keep the
 /// old results. The module's own tests notice that, and the type checker cannot.
 priv const REPAIR: (str, str) = ("tagWeight: number)", "tagWeight = 0)")
+/// The second repair, after which everything passes.
+priv const CORRECTION: (str, str) = ("tagWeight = 0)", "tagWeight = 1)")
 
 /// Exactly what the type check must print after the first edit.
 pub const DIAGNOSTICS: str = """
@@ -53,9 +67,50 @@ pub const DIAGNOSTICS: str = """
 
     """
 
+/// The cases that must fail in [[TEST]] before the correction, as [[redline.tap.outcomes]] shows them.
+/// All its other cases must pass.
+pub const FAILURES: str = """
+    costs what it and its links cost: testCodeFailure ERR_ASSERTION, expected 7, got 6
+    keeps what it is linked to: testCodeFailure ERR_ASSERTION, expected 22, got 21
+    is spread for Import, from 12: testCodeFailure ERR_ASSERTION, expected 609, got 522
+    is spread for Ranking, from 20: testCodeFailure ERR_ASSERTION, expected 2597, got 2226
+    is spread for Import, from 49: testCodeFailure ERR_ASSERTION, expected 2163, got 1854
+    is spread for Ranking, from 57: testCodeFailure ERR_ASSERTION, expected 6223, got 5334
+    is spread for Import, from 86: testCodeFailure ERR_ASSERTION, expected 3717, got 3186
+    is spread for Ranking, from 94: testCodeFailure ERR_ASSERTION, expected 9849, got 8442
+
+    """
+
+/// The bundle of the corrected application, on every platform. With the mistake still there it is
+/// another one.
+pub const BUNDLE_SHA256: str = "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+
+/// The numbers of test files that `test-related` can run. Which one a finished workload will use is
+/// not decided.
+pub const SELECTIONS: [u64; 5] = [1, 5, 15, 60, 400]
+pub const DEFAULT_SELECTION: u64 = 60
+
 /// Type-checks the whole project, as `tsc -p .` does for an agent. No option limits how much it does
 /// at once. `--pretty false` is what it does anyway when its output is not a terminal.
 priv const CHECK: [str; 4] = ["-p", ".", "--pretty", "false"]
+
+/// Runs test files, each in its own process. No option limits how many run at once. The reporter only
+/// decides the form of the report.
+priv const TEST_COMMAND: [str; 2] = ["--test", "--test-reporter=tap"]
+
+/// Bundles the application into one file. Only warnings and errors are printed, so a clean build
+/// prints nothing. The last two options let esbuild use packages that are for no platform in
+/// particular.
+priv const BUILD: [str; 6] = [ENTRY, "--bundle", "--format=esm", "--log-level=warning", "--platform=neutral", "--main-fields=main"]
+priv const BUNDLE: str = "app.mjs"
+
+/// What only running the tools can show, and review has approved.
+@derive(Eq, Show)
+pub struct Expected {
+    pub diagnostics: str = DIAGNOSTICS
+    pub failures: str = FAILURES
+    pub bundle_sha256: str = BUNDLE_SHA256
+}
 
 /// What the steps must find and produce, worked out from the generated files without any tool.
 pub struct Task {
@@ -65,11 +120,24 @@ pub struct Task {
     pub original: str
     pub broken: str
     pub fixed: str
-    pub diagnostics: str = DIAGNOSTICS
+    pub corrected: str
+    /// Exactly what `git diff` must print at the end, but with whole blob IDs.
+    pub diff_output: str
+    /// The test files that `test-related` runs, the closest to the edited module first.
+    pub related: Vec<str>
+    /// How many test files about modules load the edited module.
+    pub loading: u64
+    /// What [[redline.tap.outcomes]] must give for [[TEST]] before and after the correction, and for
+    /// `related`.
+    pub one_broken: str
+    pub one_fixed: str
+    pub all_related: str
+    pub expected: Expected
 }
 
-/// The task for a project holding `files`. `.None` when they do not have the code it changes.
-pub fn task(files: [redline.project.packages.File]) -> Option<Task> {
+/// The task for a project holding `files`, with `count` related test files. `.None` when they do not
+/// have the code it changes, or not that many test files.
+pub fn task(files: [redline.project.packages.File], count: u64, expected: Expected) -> Option<Task> {
     let found: Vec<(str, str)> = []
     let original = ""
     for f in files {
@@ -88,7 +156,121 @@ pub fn task(files: [redline.project.packages.File]) -> Option<Task> {
     let .Some(signature) = replaced(original, SIGNATURE) else { return .None }
     let .Some(broken) = replaced(signature, COST) else { return .None }
     let .Some(fixed) = replaced(broken, REPAIR) else { return .None }
-    .Some(Task { search_output, original, broken, fixed })
+    let .Some(corrected) = replaced(fixed, CORRECTION) else { return .None }
+
+    let (order, loading) = related_tests(files)
+    if count == 0 || count > order.len() || order[0] != TEST { return .None }
+    let related: Vec<str> = [order[i].clone() for i in 0..count]
+    let .Some(one_fixed) = planned(files, [TEST]) else { return .None }
+    let .Some(one_broken) = with_failures(one_fixed, expected.failures) else { return .None }
+    let .Some(all_related) = planned(files, related) else { return .None }
+    let diff_output = patch(PATH, original, corrected)
+    if diff_output.is_empty() { return .None }
+    .Some(Task { search_output, original, broken, fixed, corrected, diff_output, related, loading, one_broken, one_fixed, all_related, expected: expected.clone() })
+}
+
+/// Every test file that is about a module, and how many of them load the edited module when they run.
+/// Those come first: [[TEST]], then the others by the fewest imports between them and the module, then
+/// by path. The rest follow by path. So a shorter selection is always the start of a longer one.
+pub fn related_tests(files: [redline.project.packages.File]) -> (Vec<str>, u64) {
+    let imports: Vec<Vec<str>> = [imports_of(f) for f in files]
+    let distance: Map<str, u64> = Map.new<str, u64>()
+    distance.insert(PATH.clone(), 0)
+    let round: u64 = 1
+    loop {
+        let reached: Vec<str> = []
+        for i in 0..files.len() {
+            if !distance.contains(files[i].path) && imports[i].any({ to => distance.contains(to) }) { reached.push(files[i].path.clone()) }
+        }
+        if reached.is_empty() { break }
+        for path in reached { distance.insert(path.clone(), round) }
+        round += 1
+    }
+    let ranked: Vec<(u64, str)> = []
+    let loading: u64 = 0
+    for f in files {
+        if !f.path.starts_with("test/") || f.path == ENTRY_TEST { continue }
+        if distance.contains(f.path) { loading += 1 }
+        ranked.push((if f.path == TEST { 0 } else { distance.get(f.path) ?? round }, f.path.clone()))
+    }
+    ranked.sort_by { (a: (u64, str), b: (u64, str)) -> Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    ([path.clone() for (_, path) in ranked], loading)
+}
+
+/// The project's files that `f` loads when it runs. An `import type` is gone by then.
+priv fn imports_of(f: redline.project.packages.File) -> Vec<str> {
+    let directory = std.path.parent(f.path) ?? ""
+    let out: Vec<str> = []
+    for line in f.text.lines() {
+        // The last line of an import, which is often its only one.
+        if !line.ends_with(".ts\";") || line.starts_with("import type ") { continue }
+        if !line.starts_with("import ") && !line.starts_with("export * from ") && !line.starts_with("} from ") { continue }
+        let parts = line.split("\"")
+        out.push(std.path.normalize(std.path.join(directory, parts[parts.len() - 2])))
+    }
+    out
+}
+
+/// What the test files at `paths` must report when every case passes. Node.js reports files in the
+/// order of their paths, whatever order it is given and whichever ends first.
+priv fn planned(files: [redline.project.packages.File], paths: Vec<str>) -> Option<str> {
+    let found: Vec<(str, str)> = []
+    for f in files {
+        if paths.contains(f.path) {
+            let .Some(outcomes) = redline.tap.planned(f.text) else { return .None }
+            found.push((f.path.clone(), outcomes))
+        }
+    }
+    if found.len() != paths.len() { return .None }
+    found.sort_by { (a: (str, str), b: (str, str)) -> Ordering => a.0.cmp(b.0) }
+    .Some(std.text.join([outcomes.clone() for (_, outcomes) in found], ""))
+}
+
+/// `outcomes` with every case that `failures` names failing as it says. `.None` unless each is there
+/// exactly once.
+priv fn with_failures(outcomes: str, failures: str) -> Option<str> {
+    let out = outcomes.clone()
+    for line in failures.lines() {
+        let passes = "\npass ${line.split(": ")[0]}\n"
+        if out.split(passes).len() != 2 { return .None }
+        out = out.replace(passes, "\nfail $line\n")
+    }
+    .Some(out)
+}
+
+/// The patch Git prints for a change from `before` to `after`, worked out without Git, for a change
+/// of neighboring lines that adds and removes none; otherwise empty. Git shortens the blob IDs.
+pub fn patch(path: str, before: str, after: str) -> str {
+    let (a, b) = (before.split("\n"), after.split("\n"))
+    let out = "diff --git a/$path b/$path\nindex ${redline.fixture.blob_id(before)}..${redline.fixture.blob_id(after)} 100644\n--- a/$path\n+++ b/$path\n"
+    let first: u64 = 0
+    while first < a.len() && a[first] == b[first] { first += 1 }
+    if a.len() != b.len() || first == a.len() { return "" }
+    let end = a.len()
+    while a[end - 1] == b[end - 1] { end -= 1 }
+    // Three lines around the change. What follows the last newline is not a line.
+    let from = if first > 3 { first - 3 } else { 0 }
+    let to = std.num.min<u64>(end + 3, a.len() - 1)
+    out.push("@@ -${from + 1},${to - from} +${from + 1},${to - from} @@${heading(a, from)}\n")
+    for i in from..first { out.push(" ${a[i]}\n") }
+    for i in first..end { out.push("-${a[i]}\n") }
+    for i in first..end { out.push("+${b[i]}\n") }
+    for i in end..to { out.push(" ${a[i]}\n") }
+    out
+}
+
+/// What Git puts after a hunk's position: the closest line above that starts like a definition, cut
+/// to 80 bytes.
+priv fn heading(lines: [str], from: u64) -> str {
+    let i = from
+    while i > 0 {
+        i -= 1
+        let line = lines[i].clone()
+        if line.is_empty() { continue }
+        let b = std.text.byte(line, 0)
+        if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '$' { return " ${line[0..std.num.min<u64>(80, line.len())].trim_end()}" }
+    }
+    ""
 }
 
 /// `text` with the only occurrence of `change.0` made `change.1`. `.None` unless there is just one.
@@ -102,6 +284,8 @@ pub struct Setup {
     pub project: redline.project.Project
     pub task: Task
     pub compiler: redline.exec.Tool
+    pub node: redline.exec.Tool
+    pub bundler: redline.exec.Tool
 }
 
 /// The pinned program at `program`, to run for the project under `root`. This is its whole
@@ -122,8 +306,27 @@ pub fn run(s: Setup, slot: str, stop: () -> bool) -> redline.worktree.Iteration 
         STEPS,
         stop,
         { (id: str) -> Result<u64, redline.exec.Failed> => try { .Ok(perform(s, tree, id)?) } catch { e => .Err(e) } },
-        { => redline.worktree.discard(s.project.git, s.project.repo, tree) },
+        { => discard(s, tree) },
     )
+}
+
+/// Removes what an unfinished iteration left, untimed. Answers why it could not.
+priv fn discard(s: Setup, tree: str) -> Option<redline.worktree.Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let output: Option<redline.exec.Failed> = try { remove_output(s, tree)?; .None } catch { e => .Some(e) }
+    let left = redline.worktree.discard(s.project.git, s.project.repo, tree)
+    if left is .None && output is .Some(e) { return .Some(redline.worktree.Failure { step: "cleanup", category: .None, reason: e.reason.code(), detail: e.detail.clone() }) }
+    left
+}
+
+/// Where the iteration in `tree` builds: outside the worktree, so that Git does not see the bundle.
+priv fn output_of(s: Setup, tree: str) -> str {
+    std.path.join(std.path.join(s.root, "builds"), std.path.file_name_in(std.path.host_flavor(), tree) ?? "")
+}
+
+priv fn remove_output(s: Setup, tree: str) needs { std.sys.Fs } fails { redline.exec.Failed } {
+    try { std.sys.Fs.remove_tree(output_of(s, tree))? } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "removing the build output: $kind" },
+    }
 }
 
 /// Performs and times the step `id`, then checks its result outside the timed region.
@@ -131,10 +334,18 @@ priv fn perform(s: Setup, tree: str, id: str) -> u64 needs { std.sys.Fs, std.sys
     if id == "create-worktree" { return redline.worktree.add(s.project.git, s.project.repo, s.project.commit, tree)? }
     if id == "find-code" { return find(s, tree)? }
     if id == "change-type" { return edit(s, tree, [SIGNATURE, COST], s.task.broken)? }
-    if id == "typecheck-broken" { return typecheck(s, tree, 2, s.task.diagnostics)? }
+    if id == "typecheck-broken" { return typecheck(s, tree, 2, s.task.expected.diagnostics)? }
     if id == "fix-type" { return edit(s, tree, [REPAIR], s.task.fixed)? }
     if id == "typecheck-fixed" { return typecheck(s, tree, 0, "")? }
-    redline.worktree.remove(s.project.git, s.project.repo, tree)?
+    if id == "test-one-broken" { return test_files(s, tree, [TEST], 1, s.task.one_broken)? }
+    if id == "fix-logic" { return edit(s, tree, [CORRECTION], s.task.corrected)? }
+    if id == "test-one-fixed" { return test_files(s, tree, [TEST], 0, s.task.one_fixed)? }
+    if id == "test-related" { return test_files(s, tree, s.task.related, 0, s.task.all_related)? }
+    if id == "build" { return build(s, tree)? }
+    if id == "review-diff" { return review(s, tree)? }
+    let elapsed_ns = redline.worktree.remove(s.project.git, s.project.repo, tree)?
+    remove_output(s, tree)?
+    elapsed_ns
 }
 
 priv fn find(s: Setup, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
@@ -155,10 +366,16 @@ priv fn edit(s: Setup, tree: str, changes: [(str, str)], want: str) -> u64 needs
     }
     let elapsed_ns = std.sys.Clock.now() - started
     redline.worktree.require(read(full)? == want, "the edit did not make exactly the expected change")?
+    require_only_edit(s, tree)?
+    elapsed_ns
+}
+
+/// The edited module must be the only file that differs from the commit, with nothing staged and
+/// nothing new.
+priv fn require_only_edit(s: Setup, tree: str) needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
     // Without the option, Git would rewrite the index and undo what `redline.worktree.add` did to it.
     let changed = s.project.git.run(tree, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"])?.stdout
     redline.worktree.require(changed == " M $PATH\n", "the edited file is not the only one that changed")?
-    elapsed_ns
 }
 
 priv fn read(path: str) -> str needs { std.sys.Fs } fails { redline.exec.Failed } {
@@ -175,6 +392,54 @@ priv fn typecheck(s: Setup, tree: str, status: u8, want: str) -> u64 needs { std
     if !done.stderr.is_empty() || done.stdout != want {
         fail redline.exec.Failed { reason: .Incorrect, detail: "the type check did not print exactly the expected diagnostics", said: unexpected(done, want) }
     }
+    done.elapsed_ns
+}
+
+/// Node.js must exit with `status` and also report exactly the outcomes `want`, for every case.
+priv fn test_files(s: Setup, tree: str, paths: [str], status: u8, want: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let args: Vec<str> = [a.clone() for a in TEST_COMMAND]
+    for path in paths { args.push(path.clone()) }
+    let done = s.node.run_expecting(tree, args, status)?
+    let wrong = match redline.tap.outcomes(done.stdout) {
+        .Err(why) => why,
+        .Ok(got) => {
+            if done.stderr.is_empty() && got == want { return done.elapsed_ns }
+            unexpected(redline.exec.Timed { elapsed_ns: 0, stdout: got, stderr: done.stderr.clone() }, want)
+        },
+    }
+    fail redline.exec.Failed { reason: .Incorrect, detail: "the tests did not report exactly the expected outcomes", said: wrong }
+}
+
+/// The bundle goes to a directory that only this iteration uses and that must not exist yet, so an
+/// old bundle cannot pass for a new one.
+priv fn build(s: Setup, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let output = output_of(s, tree)
+    redline.worktree.require(!redline.worktree.exists(output)?, "there was a build output before the build")?
+    let args: Vec<str> = [a.clone() for a in BUILD]
+    args.push("--outfile=${std.path.join(output, BUNDLE)}")
+    let done = s.bundler.run(tree, args)?
+    if !done.stdout.is_empty() || !done.stderr.is_empty() {
+        fail redline.exec.Failed { reason: .Incorrect, detail: "the build printed something", said: if done.stderr.is_empty() { done.stdout.lines()[0].clone() } else { done.stderr.lines()[0].clone() } }
+    }
+    redline.worktree.require(redline.worktree.exists(output)?, "the build made no bundle")?
+    let bundle: Vec<u8> = try {
+        let entries = std.sys.Fs.list(output)?
+        redline.worktree.require(entries.len() == 1 && entries[0].name == BUNDLE && entries[0].kind is .File, "the build did not make exactly one bundle")?
+        std.sys.Fs.read(std.path.join(output, BUNDLE))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "reading the bundle: $kind" },
+        e => fail e,
+    }
+    redline.worktree.require(std.enc.hex_str(std.crypto.sha256(bundle)) == s.task.expected.bundle_sha256, "the bundle is not the expected one")?
+    done.elapsed_ns
+}
+
+/// Compares with the commit and not with the index, so a staged change would show. The check covers
+/// the whole patch, and then that there is nothing the patch would not show.
+priv fn review(s: Setup, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = s.project.git.run(tree, ["diff", "--no-color", "--no-ext-diff", s.project.commit.clone()])?
+    redline.worktree.require(redline.worktree.diff_matches(done.stdout, s.task.diff_output), "the diff does not hold exactly the expected change")?
+    require_only_edit(s, tree)?
     done.elapsed_ns
 }
 
@@ -206,10 +471,14 @@ pub struct Parallelism {
 @derive(Eq, Show, std.Json)
 pub struct Workers {
     pub tool: str
+    /// The steps this is about.
+    pub steps: Vec<str>
     /// The option passed to the tool. `.None` leaves it to the tool's default.
     pub requested: Option<u64>
-    /// The most the tool's documented rule gives.
+    /// The most the tool's documented rule gives. `.None` when there is no such rule, or when it needs
+    /// a fact that is unknown.
     pub documented_limit: Option<u64>
+    /// `derived` from the documentation, or `unknown`.
     pub limit_basis: str
     /// How many were seen to run. `.None`: nothing measures it yet.
     pub observed: Option<u64>
@@ -218,15 +487,34 @@ pub struct Workers {
 /// TypeScript 7 uses four type-checking workers, whatever the machine, unless `--checkers` says otherwise.
 priv const DEFAULT_CHECKERS: u64 = 4
 
-pub fn parallelism(host: redline.platform.Host, available: Option<u64>) -> Parallelism {
+/// `files` is how many test files `test-related` runs.
+pub fn parallelism(host: redline.platform.Host, available: Option<u64>, files: u64) -> Parallelism {
     Parallelism {
         profile: "default",
         logical_cpus: host.logical_cpus,
         performance_cpus: host.performance_cpus,
         efficiency_cpus: host.efficiency_cpus,
         available_parallelism: available,
-        tools: [Workers { tool: "typescript", requested: .None, documented_limit: .Some(DEFAULT_CHECKERS), limit_basis: "derived", observed: .None }],
+        tools: [
+            workers("typescript", ["typecheck-broken", "typecheck-fixed"], .Some(DEFAULT_CHECKERS)),
+            workers("node", ["test-one-broken", "test-one-fixed"], files_at_once(available, 1)),
+            workers("node", ["test-related"], files_at_once(available, files)),
+            // It says it uses every CPU it can, and gives no number.
+            workers("esbuild", ["build"], .None),
+        ],
     }
+}
+
+priv fn workers(tool: str, steps: Vec<str>, limit: Option<u64>) -> Workers {
+    Workers { tool: tool.clone(), steps: steps.clone(), requested: .None, documented_limit: limit, limit_basis: if limit is .Some(_) { "derived" } else { "unknown" }, observed: .None }
+}
+
+/// The most test files Node.js runs at once: one fewer than the CPUs it may use, but at least one,
+/// and never more than there are. Each has its own process, besides the one that starts them.
+pub fn files_at_once(available: Option<u64>, files: u64) -> Option<u64> {
+    if files <= 1 { return .Some(files) }
+    let .Some(cpus) = available else { return .None }
+    .Some(std.num.min<u64>(files, if cpus > 2 { cpus - 1 } else { 1 }))
 }
 
 /// Asks the pinned Node.js for `os.availableParallelism()`. `.None` when the answer is not a count.
