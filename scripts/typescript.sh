@@ -127,6 +127,7 @@ echo "ok   the project's own tests and the bundle notice the defect, and only th
 printf 'import { appendFileSync } from "node:fs";\nappendFileSync("%s", process.argv[1] + "\\n");\n' "$tmp/loaded" >>"$file"
 isolated "$node" --test --test-reporter=tap $(find test -name '*.test.ts') >"$tmp/tests" || fail "a test fails when the module writes down who loads it"
 sed "s|^$PWD/||" "$tmp/loaded" | sort >"$tmp/loaded.sorted"
-{ echo test/main.test.ts; sed -n 's/^ *"\(test\/.*\.test\.ts\)",\{0,1\}$/\1/p' "$tmp/result.400" | head -n "$(sed -n 's/^ *"loading_edited_module": \([0-9]*\),$/\1/p' "$tmp/result.400")"; } | sort >"$tmp/expected"
+sed -n 's/^ *"\(test\/.*\.test\.ts\)",\{0,1\}$/\1/p' "$tmp/result.400" >"$tmp/paths"
+{ echo test/main.test.ts; head -n "$(sed -n 's/^ *"loading_edited_module": \([0-9]*\),$/\1/p' "$tmp/result.400")" "$tmp/paths"; } | sort >"$tmp/expected"
 [ "$(wc -l <"$tmp/expected" | tr -d ' ')" = 86 ] && cmp -s "$tmp/expected" "$tmp/loaded.sorted" || { diff "$tmp/expected" "$tmp/loaded.sorted" >&2; fail "the related test files are not the ones that load the edited module"; }
 echo "ok   the related test files are exactly those that load the edited module"
