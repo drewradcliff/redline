@@ -58,7 +58,8 @@ pub fn to_text(r: Report) -> str {
 pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
     let out = ""
     let label = "Tools"
-    let advice = ""
+    let missing = false
+    let modified = ""
     for t in tools {
         let state = match t.state {
             .Ready => "ready",
@@ -69,9 +70,14 @@ pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
         }
         out.push(redline.report.row(label, "${t.name} ${t.version}: $state"))
         label = ""
-        if t.state is .Missing && advice.is_empty() { advice = "run `make tools`, then `redline doctor` from the repository's root" }
-        if t.state is .Modified { advice = "delete ${redline.toolchain.DIRECTORY}/${t.name}-${t.version}, then run `make tools`" }
+        if t.state is .Missing { missing = true }
+        if t.state is .Modified {
+            if !modified.is_empty() { modified.push(", ") }
+            modified.push(t.name)
+        }
     }
-    if !advice.is_empty() { out.push("\n  note: $advice. No workload needs these tools yet.\n") }
+    if missing || !modified.is_empty() { out.push("\n") }
+    if missing { out.push("  note: run `make tools`, then `redline doctor` from the repository's root. No workload needs these tools yet.\n") }
+    if !modified.is_empty() { out.push("  note: run `make repair-tools` to replace $modified. Do not use the files there now.\n") }
     out
 }

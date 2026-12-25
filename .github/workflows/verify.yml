@@ -43,3 +43,9 @@ jobs:
         run: |
           build/redline doctor
           test "$(build/redline doctor --json | grep -c '"state": "ready"')" = 3
+      - name: Refuse a changed tool, then repair it
+        run: |
+          echo changed >> .toolchain/esbuild-0.28.2/README.md
+          if make tools; then echo "a changed tool was accepted" >&2; exit 1; fi
+          make repair-tools
+          test "$(build/redline doctor --json | grep -c '"state": "ready"')" = 3

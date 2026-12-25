@@ -84,12 +84,17 @@ test "every pin has its own digest for each platform" {
     assert seen.len() == 9
 }
 
-test "doctor says what to do about each tool" {
-    let ready = redline.toolchain.Tool { name: "node", version: "1", state: .Ready }
-    let fine = redline.doctor.tools_text([ready])
+priv fn tool(name: str, state: redline.toolchain.State) -> redline.toolchain.Tool {
+    redline.toolchain.Tool { name: name.clone(), version: "1", state }
+}
+
+test "doctor says what to do about every tool, not only the last" {
+    let fine = redline.doctor.tools_text([tool("node", .Ready)])
     assert fine.contains("node 1: ready") && !fine.contains("note")
-    let gone = redline.toolchain.Tool { name: "node", version: "1", state: .Missing }
-    assert redline.doctor.tools_text([gone]).contains("make tools")
-    let changed = redline.toolchain.Tool { name: "node", version: "1", state: .Modified }
-    assert redline.doctor.tools_text([changed]).contains("delete .toolchain/node-1")
+    let gone = redline.doctor.tools_text([tool("node", .Missing), tool("esbuild", .Ready)])
+    assert gone.contains("run `make tools`") && !gone.contains("repair")
+    let both = redline.doctor.tools_text([tool("typescript", .Modified), tool("node", .Ready), tool("esbuild", .Modified)])
+    assert both.contains("run `make repair-tools` to replace typescript, esbuild.") && !both.contains("run `make tools`")
+    let mixed = redline.doctor.tools_text([tool("typescript", .Modified), tool("node", .Modified), tool("esbuild", .Missing)])
+    assert mixed.contains("to replace typescript, node.") && mixed.contains("run `make tools`")
 }
