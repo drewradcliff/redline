@@ -9,6 +9,8 @@ pub struct Report {
     pub host: redline.platform.Host
     pub storage: redline.platform.Storage
     pub git: Option<redline.platform.Git>
+    /// The pinned tools for development workloads. No workload uses them yet, so `ready` ignores them.
+    pub tools: Vec<redline.toolchain.Tool>
     pub problems: Vec<str>
 }
 
@@ -24,6 +26,7 @@ pub fn examine() -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, s
         host: redline.platform.host(),
         storage,
         git,
+        tools: redline.toolchain.examine(redline.toolchain.DIRECTORY),
         problems: found,
     }
 }
@@ -44,8 +47,31 @@ pub fn to_text(r: Report) -> str {
     out.push(redline.report.host_text(r.host))
     out.push(if r.git is .Some(g) { redline.report.git_text(g) } else { redline.report.row("Git", "not found") })
     out.push(redline.report.storage_text(r.storage))
+    out.push(tools_text(r.tools))
     out.push("\n")
     for p in r.problems { out.push("  problem: $p\n") }
     out.push(if r.ready { "  Ready to run.\n\n" } else { "  Not ready.\n\n" })
+    out
+}
+
+/// The pinned tools, one row each, and what to do about any that are not ready.
+pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
+    let out = ""
+    let label = "Tools"
+    let advice = ""
+    for t in tools {
+        let state = match t.state {
+            .Ready => "ready",
+            .Missing => "not installed",
+            .Modified => "not the pinned files",
+            .Unusable => "installed, but does not run here",
+            .Unsupported => "not available for this platform",
+        }
+        out.push(redline.report.row(label, "${t.name} ${t.version}: $state"))
+        label = ""
+        if t.state is .Missing && advice.is_empty() { advice = "run `make tools`, then `redline doctor` from the repository's root" }
+        if t.state is .Modified { advice = "delete ${redline.toolchain.DIRECTORY}/${t.name}-${t.version}, then run `make tools`" }
+    }
+    if !advice.is_empty() { out.push("\n  note: $advice. No workload needs these tools yet.\n") }
     out
 }

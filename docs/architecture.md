@@ -3,7 +3,7 @@
 Redline is one Blood package with no third-party dependencies and no native helper.
 
 ```
-main ─ cli ─┬─ doctor ─────────────┐
+main ─ cli ─┬─ doctor ─ toolchain ─┐
             └─ runner ─┬─ worktree ─┼─ exec ─ Git and system tools
                        ├─ fixture ──┤
                        ├─ platform ─┘
@@ -21,6 +21,7 @@ main ─ cli ─┬─ doctor ─────────────┐
 | `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
 | `stats` | Median, minimum, maximum and median absolute deviation |
+| `toolchain` | The pinned TypeScript, Node.js and esbuild: which files they must be, and whether they are |
 | `report` | The result document, warnings, what may be published, JSON and terminal text |
 
 ## Decisions
@@ -32,6 +33,10 @@ main ─ cli ─┬─ doctor ─────────────┐
 **Cleanup is enforced by the compiler.** The workspace (`std.test.TempDir`) and the signal watcher are linear values: code that could return without releasing them does not compile. `TempDir` also refuses to delete anything it did not create.
 
 **The workload supplies its own expected answers.** The fixture generator knows which lines the search must print and the whole patch the diff must show, so checks compare exact results instead of exit statuses.
+
+**A tool is checked by its files, not its version.** A changed compiler can still report the right version. `make tools` checks each archive, and `doctor` then hashes every installed file on each call and starts a tool only if all of them match. On an Apple M4 the whole of `doctor` took 0.2 s of CPU time.
+
+**A command that should fail must fail exactly as expected.** `exec.Tool.run_expecting` accepts one exit status and nothing else, so a type checker that wrongly passes, or crashes, is a failure. The status alone is not proof, so a workload must check the output too.
 
 **System facts come from standard tools and `/proc`,** not foreign function calls. This keeps the package free of unsafe code, and the parsers are tested on both systems' output from either one.
 

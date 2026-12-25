@@ -1,10 +1,14 @@
 # Uses the compiler scripts/bootstrap.sh installs in .toolchain; override with `make BLOOD=...`.
 BLOOD ?= .toolchain/blood-0.0.22/blood
 
-.PHONY: setup build check test e2e verify clean
+.PHONY: setup tools build check test e2e verify clean
 
 setup:
 	./scripts/bootstrap.sh
+
+# The pinned TypeScript, Node.js and esbuild, for development workloads.
+tools:
+	./scripts/tools.sh
 
 build:
 	@mkdir -p build

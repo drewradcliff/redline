@@ -8,6 +8,7 @@ Redline is a benchmark. **A wrong number is worse than a missing one**, so measu
 
 ```sh
 make setup     # once: the pinned Blood compiler, into .toolchain
+make tools     # once: the pinned TypeScript, Node.js and esbuild, into .toolchain
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
 ```
@@ -18,6 +19,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 
 - Do not write Blood from memory of Rust or Zig. Run `.toolchain/blood-0.0.22/blood guide list`, then `blood guide TOPIC`, or `blood map --sig 'std.path.*'` for exact signatures.
 - The version is pinned in `package.blood`, `scripts/bootstrap.sh` (with checksums) and `Makefile`. Change all three together, then re-run a benchmark comparison: a compiler change can move timings.
+- The development tools are pinned in `scripts/tools.sh` (archives) and `src/toolchain.blood` (installed files, for all three platforms). Change both together. Check a new archive against its publisher's own checksum before recording it.
 - If Blood lacks something, record it in `docs/research.md` and use the narrowest workaround. Do not move the project to another language.
 
 ## Measurement rules
@@ -34,7 +36,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 ## Safety rules
 
 - Write only inside the workspace created by `runner.run`.
-- Start programs only through `redline.exec`, which sets a time limit and a fixed environment. Never let Git inherit the caller's environment: a stray `GIT_DIR` would point it at a real repository.
+- Start programs only through `redline.exec`, which sets a time limit and a fixed environment. Start a pinned tool only after `redline.toolchain` finds its files intact. Never let Git inherit the caller's environment: a stray `GIT_DIR` would point it at a real repository.
 - Results are published, so put in only what is known to be public. Never add a path or text another program printed: `redline.report.public_git` and `redline.exec.Failed.said` show how. Do not rely on removing known private strings.
 - No network access, elevated privileges or uploads.
 

@@ -1,0 +1,135 @@
+/// The pinned tools that development workloads run, and whether the installed ones are exactly those.
+/// `make tools` installs them; Redline itself never downloads anything.
+namespace redline.toolchain
+
+/// Where `make tools` puts the tools, from the repository's root.
+pub const DIRECTORY: str = ".toolchain"
+
+/// One tool at one version. `scripts/tools.sh` holds the same versions: change both together.
+@derive(Eq, Show)
+pub struct Pin {
+    pub name: str
+    pub version: str
+    /// The executable, inside the tool's own directory.
+    pub program: str
+    /// All that `--version` prints.
+    pub says: str
+    /// The [[digest]] of the installed files on each platform.
+    pub macos_arm64: str
+    pub linux_x86_64: str
+    pub linux_arm64: str
+}
+
+pub const PINS: [Pin; 3] = [
+    Pin {
+        name: "typescript",
+        version: "7.1.2",
+        program: "lib/tsc",
+        says: "Version 7.1.2",
+        macos_arm64: "c4dc78a0686c2b8256fb1364611f03205a9c2c91b9969f2d3693bce0e58464a4",
+        linux_x86_64: "a0cd6d26274a47e5bc027e03ce96be2aa3994be37f6404c55081fc4b1325271a",
+        linux_arm64: "b2891f9e226db7922c6bf08b041a534ed05096b83fe9fed9bc392570e1f87dab",
+    },
+    Pin {
+        name: "node",
+        version: "24.24.0",
+        program: "bin/node",
+        says: "v24.24.0",
+        macos_arm64: "9ba4d69fb7657c901c358b34ddc06c35589b29fe40223cb902d9554ea2d30061",
+        linux_x86_64: "c54a10f5f1bc2f0560a8222907ac215d6cef0e567fc3527f4951c388be6286f5",
+        linux_arm64: "87a8bde86a1c3ff1bdfac5ce8c0d7170509532e789ca0ef9ff8475dbe276894c",
+    },
+    Pin {
+        name: "esbuild",
+        version: "0.28.2",
+        program: "bin/esbuild",
+        says: "0.28.2",
+        macos_arm64: "aadff9fc357e7aae7fd80ed5e80a04467d7ca785cb05ff2f37b79a12e18d96ed",
+        linux_x86_64: "a540cf935440adf80b5de78b98ef251699ea369ed1651cdd0d02940302ec6a75",
+        linux_arm64: "e2157f4ec2824eb4a541ad83368461afd292dde17436d0f8498985a77000b028",
+    },
+]
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum State {
+    /// Every file is the expected one, and the tool runs.
+    Ready
+    Missing
+    /// A file was changed, added or removed. The tool was not started.
+    Modified
+    /// The files are right, but the tool does not run here.
+    Unusable
+    /// There is no pinned build for this platform.
+    Unsupported
+}
+
+/// A tool as results and `doctor` may show it: nothing here says where it is installed.
+@derive(Eq, Show, std.Json)
+pub struct Tool {
+    pub name: str
+    pub version: str
+    pub state: State
+}
+
+/// Every pinned tool, as found in `directory`.
+pub fn examine(directory: str) -> Vec<Tool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let out: Vec<Tool> = []
+    for pin in PINS { out.push(Tool { name: pin.name.clone(), version: pin.version.clone(), state: state(directory, pin, expected(pin)) }) }
+    out
+}
+
+/// The digest `pin` must have on this platform.
+priv fn expected(pin: Pin) -> Option<str> needs { std.sys.Env } {
+    match (std.os.target(), std.os.host_arch()) {
+        (.MacOs, .Some(.Aarch64)) => .Some(pin.macos_arm64.clone()),
+        (.Linux, .Some(.X86_64)) => .Some(pin.linux_x86_64.clone()),
+        (.Linux, .Some(.Aarch64)) => .Some(pin.linux_arm64.clone()),
+        _ => .None,
+    }
+}
+
+/// Starts the tool only once its files are known to be the expected ones.
+pub fn state(directory: str, pin: Pin, want: Option<str>) -> State needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(sum) = want else { return .Unsupported }
+    let home = std.path.join(directory, "${pin.name}-${pin.version}")
+    if !(std.sys.Fs.exists(home) ?? false) { return .Missing }
+    if !(digest(home) is .Some(got) && got == sum) { return .Modified }
+    let tool = redline.exec.Tool { program: std.path.join(home, pin.program), name: pin.name.clone(), env: ["PATH=/usr/bin:/bin", "LC_ALL=C"], timeout_ns: 10_000_000_000 }
+    let said: Option<redline.exec.Timed> = (try { tool.run("", ["--version"])? }).ok()
+    if said is .Some(t) && t.stdout.trim() == pin.says { .Ready } else { .Unusable }
+}
+
+/// One SHA-256 for every path and byte under `directory`. `.None` when something cannot be read or
+/// is neither a file nor a directory. The same as running, inside it:
+///
+/// `find . -type f | sed 's#^\./##' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`
+pub fn digest(directory: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(paths) = files(directory) else { return .None }
+    paths.sort()
+    let all = std.crypto.Sha256.new()
+    for path in paths {
+        let bytes: Vec<u8> = std.sys.Fs.read(std.path.join(directory, path)) ?? return .None
+        all.update(std.bytes.of_str("${std.enc.hex_str(std.crypto.sha256(bytes))}  $path\n"))
+    }
+    .Some(std.enc.hex_str(all.finish()))
+}
+
+/// The path of every file under `directory`, from there.
+priv fn files(directory: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let pending: Vec<str> = [""]
+    while pending.len() > 0 {
+        let at: str = pending.pop() ?? break
+        let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(directory, at)) ?? return .None
+        for e in entries {
+            let path = if at.is_empty() { e.name.clone() } else { "$at/${e.name}" }
+            match e.kind {
+                .File => out.push(path),
+                .Dir => pending.push(path),
+                _ => return .None,
+            }
+        }
+    }
+    .Some(out)
+}

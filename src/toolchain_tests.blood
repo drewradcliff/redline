@@ -1,0 +1,95 @@
+namespace redline.toolchain_tests
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 493)?
+    let wrote: bool = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close(move fd)?
+    if !wrote { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+}
+
+priv const PIN: redline.toolchain.Pin = redline.toolchain.Pin { name: "demo", version: "1.0", program: "bin/demo", says: "demo 1.0", macos_arm64: "", linux_x86_64: "", linux_arm64: "" }
+
+/// Installs a `demo` in `dir` that prints `says`, and leaves the file `started` when it runs.
+priv fn install(dir: str, says: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let home = std.path.join(dir, "demo-1.0")
+    std.sys.Fs.make_dir_all(std.path.join(home, "bin"))?
+    write(std.path.join(home, "bin/demo"), "#!/bin/sh\n: >'$dir/started'\necho '$says'\n")?
+    write(std.path.join(home, "LICENSE"), "free\n")?
+    home
+}
+
+test "the digest is the one the shell computes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(std.path.join(dir.path(), "b"))?
+        write(std.path.join(dir.path(), "a"), "hello\n")?
+        write(std.path.join(dir.path(), "b/c"), "x")?
+        write(std.path.join(dir.path(), "b.txt"), "y")?
+        write(std.path.join(dir.path(), "b-x"), "")?
+        assert redline.toolchain.digest(dir.path()) == .Some("b5ce1070694042d9e5062494d48cd3747732ea5d488f66eca423f6b9b97d7822")
+        assert redline.toolchain.digest(std.path.join(dir.path(), "none")) is .None
+        // A link could point anywhere, so a directory holding one has no digest.
+        let _ = redline.exec.Tool { program: "/bin/sh", name: "sh", env: ["PATH=/usr/bin:/bin"] }.run(dir.path(), ["-c", "ln -s a link"])?
+        assert redline.toolchain.digest(dir.path()) is .None
+    }
+}
+
+test "a tool is ready only when every file is the expected one and it runs" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert redline.toolchain.state(dir.path(), PIN, .Some("0")) is .Missing
+        let home = install(dir.path(), "demo 1.0")?
+        let sum = redline.toolchain.digest(home)
+        assert redline.toolchain.state(dir.path(), PIN, sum) is .Ready
+        assert redline.toolchain.state(dir.path(), PIN, .None) is .Unsupported
+        write(std.path.join(home, "extra"), "")?
+        assert redline.toolchain.state(dir.path(), PIN, sum) is .Modified
+        std.sys.Fs.remove(std.path.join(home, "extra"))?
+        assert redline.toolchain.state(dir.path(), PIN, sum) is .Ready
+        std.sys.Fs.remove(std.path.join(home, "LICENSE"))?
+        assert redline.toolchain.state(dir.path(), PIN, sum) is .Modified
+    }
+}
+
+test "a modified tool is never started" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let _ = install(dir.path(), "demo 1.0")?
+        assert redline.toolchain.state(dir.path(), PIN, .Some("0")) is .Modified
+        assert !std.sys.Fs.exists(std.path.join(dir.path(), "started"))?
+    }
+}
+
+test "a tool that reports another version is unusable" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = install(dir.path(), "demo 1.1")?
+        assert redline.toolchain.state(dir.path(), PIN, redline.toolchain.digest(home)) is .Unusable
+    }
+}
+
+test "every pin has its own digest for each platform" {
+    let seen: Vec<str> = []
+    for pin in redline.toolchain.PINS {
+        assert pin.says.contains(pin.version)
+        for sum in [pin.macos_arm64.clone(), pin.linux_x86_64.clone(), pin.linux_arm64.clone()] {
+            assert sum.len() == 64 && !seen.contains(sum)
+            seen.push(sum.clone())
+        }
+    }
+    assert seen.len() == 9
+}
+
+test "doctor says what to do about each tool" {
+    let ready = redline.toolchain.Tool { name: "node", version: "1", state: .Ready }
+    let fine = redline.doctor.tools_text([ready])
+    assert fine.contains("node 1: ready") && !fine.contains("note")
+    let gone = redline.toolchain.Tool { name: "node", version: "1", state: .Missing }
+    assert redline.doctor.tools_text([gone]).contains("make tools")
+    let changed = redline.toolchain.Tool { name: "node", version: "1", state: .Modified }
+    assert redline.doctor.tools_text([changed]).contains("delete .toolchain/node-1")
+}

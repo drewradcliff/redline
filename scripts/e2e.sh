@@ -101,6 +101,19 @@ private() {
   expect private 1 $rc
 }
 
+# `doctor` looks for the pinned tools in the current directory. Being without them does not stop the
+# Git benchmark, and a file that is not the pinned one is never started.
+tools() {
+  begin tools
+  "$bin" doctor --json >out 2>err; rc=$?
+  [ $rc = 0 ] && [ "$(grep -c '"state": "missing"' out)" = 3 ] || { echo "FAIL tools: missing tools are not reported, or stop the benchmark"; return 1; }
+  mkdir -p .toolchain/node-24.24.0/bin && printf '#!/bin/sh\n: >started\necho v24.24.0\n' >.toolchain/node-24.24.0/bin/node && chmod +x .toolchain/node-24.24.0/bin/node || return 1
+  "$bin" doctor --json >out 2>err; rc=$?
+  [ "$(grep -c '"state": "modified"' out)" = 1 ] && [ ! -e started ] || { echo "FAIL tools: a changed tool was accepted or started"; return 1; }
+  if grep -q "$tmp" out; then echo "FAIL tools: private text in the report"; return 1; fi
+  expect tools 0 $rc
+}
+
 usage >"$tmp/1" 2>&1 & a=$!
 json >"$tmp/2" 2>&1 & b=$!
 isolation >"$tmp/3" 2>&1 & c=$!
@@ -110,7 +123,8 @@ interrupt sigterm TERM >"$tmp/6" 2>&1 & f=$!
 relative >"$tmp/7" 2>&1 & g=$!
 last_sigint >"$tmp/8" 2>&1 & h=$!
 private >"$tmp/9" 2>&1 & i=$!
+tools >"$tmp/10" 2>&1 & j=$!
 failed=0
-for p in $a $b $c $d $e $f $g $h $i; do wait "$p" || failed=1; done
-cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8" "$tmp/9"
+for p in $a $b $c $d $e $f $g $h $i $j; do wait "$p" || failed=1; done
+cat "$tmp/1" "$tmp/2" "$tmp/3" "$tmp/4" "$tmp/5" "$tmp/6" "$tmp/7" "$tmp/8" "$tmp/9" "$tmp/10"
 exit $failed
