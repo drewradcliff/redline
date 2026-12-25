@@ -9,6 +9,7 @@ Redline is a benchmark. **A wrong number is worse than a missing one**, so measu
 ```sh
 make setup     # once: the pinned Blood compiler, into .toolchain
 make tools     # once: the pinned TypeScript, Node.js and esbuild, into .toolchain
+make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
