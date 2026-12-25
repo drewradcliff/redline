@@ -18,10 +18,10 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 | Tests | Works | Property tests, replaceable services and cached results |
 | CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset` and `/proc` |
 | Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either. Requested in [#5068](https://github.com/anomalyco/blood/issues/5068) |
-| Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for the next milestone |
-| Building on Linux | Works | ARM64: all checks passed in an Ubuntu 24.04 container. x86-64: reported by a user |
+| Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for milestone 3 |
+| Building on Linux | Works | All checks pass on Ubuntu 24.04, x86-64 and ARM64. A user also reported x86-64 working with Clang 19 |
 | Building for Linux on a Mac | Partial | Both architectures compiled, but linking failed because Apple's linker cannot produce Linux programs |
-| CI | Read | Prebuilt compilers exist for macOS ARM64, Linux x86-64 and Linux ARM64 |
+| CI | Works | Prebuilt compilers run on GitHub's macOS ARM64, Linux x86-64 and Linux ARM64 machines |
 
 ### Limitations
 

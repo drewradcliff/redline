@@ -1,28 +1,36 @@
 # Roadmap
 
-## Done: phases 0 and 1
+The order matters: **a realistic workload comes before concurrency.** Running 20 agents on today's small Git workload could say something about the file system, and still mislead about how many agents a machine can handle.
 
-Research, the pinned toolchain, `doctor`, `run`, one sequential Git workload, JSON results and tests, on macOS ARM64.
+## Done
 
-## Next: phase 2, Linux and concurrency
+- **1. First workload:** research, the pinned toolchain, `doctor`, `run`, one sequential Git workload, JSON results and tests.
+- **1.1. Review fixes and CI:** whole-diff checks, relative paths, late interrupts and private paths. `make verify` runs on macOS ARM64, Linux x86-64 and Linux ARM64 for every pull request.
 
-1. **Finish Linux support.** `make verify` passes on ARM64 in a container, and a user reported that x86-64 works. Run `make verify` on x86-64 and on a machine that is not virtual, and add CI for tests. CI machines are too noisy for timings.
-2. **Run several agents at once** with `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead.
-3. **Compare results** with `redline compare`: refuse different workload versions and report uncertainty.
-4. **Record more about the machine:** child CPU time and peak memory ([Blood does not report them yet](https://github.com/anomalyco/blood/issues/5068), and Linux's peak memory [needs care](research.md#limitations)), thermal state, and whether it is a container or virtual machine.
+## Next: 2. Realistic development workloads
 
-Linux comes first because concurrency would build on it.
+Today's fixture has 2,000 files, 3.7 MB of source and 16 edited files, with no dependencies, compilation or tests. In [TraceLab's data](https://arxiv.org/html/2606.30560), calls over a minute were 4% of agents' tool calls and 85% of their tool time, so the missing work probably matters most.
 
-## Later
+- Add a workload that edits code, checks types, builds and runs tests, including a failing test that a second edit fixes. TypeScript is the first candidate.
+- Generate its project and dependencies, with sizes based on real repositories and agent traces. Record where each size came from.
+- Pin its tools by version and checksum. Install them in a separate setup step, so that a run still needs no network.
+- Check every result exactly, as the Git workload does.
+- Keep the Git workload as its own benchmark, and add larger repositories to separate fixed costs from per-file costs.
 
-- A TypeScript workload with type checking, tests and a build. These probably account for much more agent time than Git does.
-- More fixture sizes, to separate fixed costs from per-file costs.
-- Simulated model delays, seeded and reported apart from work. Fixed delays can hide a fast machine's advantage.
-- Finding the point where throughput stops scaling, sustained runs, and the other modes.
-- Published results, and any score. A score needs data from many machines first. Before Redline accepts public submissions, it needs a separate format that lists every field allowed in it, and it must show people exactly what they would send.
+It is done when repeated runs on the same machine agree with each other, on macOS and on Linux, and its mix of work has been compared with real agent traces.
+
+## Then
+
+- **3. Concurrent execution and scheduling.** `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead: without these, a concurrent result cannot be trusted. Add seeded model delays, reported apart from work.
+- **4. Resource telemetry.** CPU time and peak memory for each command ([Blood does not report them yet](https://github.com/anomalyco/blood/issues/5068), and Linux's peak memory [needs care](research.md#limitations)), disk activity, thermal state, and whether the machine is a container or virtual. Then `redline compare`, which refuses different workload versions and reports uncertainty.
+- **5. Saturation detection.** Find where throughput stops scaling, say which resource ran out, and test whether it holds in sustained runs.
+- **6. Benchmark scoring.** A score needs results from many machines first. So this starts with a separate public result format that lists every field allowed in it, for people to share by hand after seeing exactly what it holds.
+- **7. Terminal experience.** Live progress and clearer results, without affecting the timings.
+- **8. Public leaderboard.** Submissions in the public format only, and only when someone chooses to send one.
 
 ## Open questions
 
+- How can a build and test workload use the same tools on every machine without favoring one platform?
 - Should macOS comparisons use Apple's Git launcher, or the Git behind it?
 - Can one packaged Git build be used everywhere, so that results compare machines and not Git builds?
 - How should cold caches be handled without elevated privileges?
