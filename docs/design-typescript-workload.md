@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools, calibration, and the project generator.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -127,20 +127,20 @@ Its size comes from nine projects used by published agent benchmarks:
 
 | | Median of nine | Fixture |
 |---|---|---|
-| Source files | 2,126 | 2,000 |
-| Source lines | 290,000 | 290,000 |
-| Test files | 391 | 400 |
+| Source files | 2,126 | 2,026 |
+| Source lines | 290,000 | 299,000 |
+| Test files | 391 | 401 |
 
 A type check reads much more than that. So the fixture also has what the reference project has around its source, [measured by calibration](calibration.md#results):
 
 | Lines type-checked | element-web | Fixture | Why |
 |---|---|---|---|
-| Application source | 254,000 | 290,000 | The median of nine, above |
-| Tests | 171,000 | 80,000 | 400 files of 200 lines, element-web's average |
-| Dependency declarations (`.d.ts`) | 346,000 | 345,000 | As element-web |
-| Dependency source | 80,000 | 80,000 | As element-web |
-| TypeScript's standard library | 73,000 | about 58,000 | Whatever the pinned compiler reads |
-| **Total, with element-web's other files** | **938,000** | **about 850,000** | |
+| Application source | 254,000 | 299,000 | The median of nine, above |
+| Tests | 171,000 | 91,000 | 401 files, of 227 lines on average. element-web's have 199 |
+| Dependency declarations (`.d.ts`) | 346,000 | 357,000 | As element-web |
+| Dependency source | 80,000 | 75,000 | As element-web |
+| TypeScript's standard library | 73,000 | 58,000 | Whatever the pinned compiler reads |
+| **Total, with element-web's other files** | **938,000** | **880,000** | |
 
 They range from 31 to 15,424 source files, so 250-file and 8,000-file versions should follow. The generator is written in Blood, with a fixed seed and an expected commit ID, like the Git fixture.
 
@@ -239,17 +239,20 @@ Bold is outside a limit. **The last trial met all twelve limits:** 3 / 11 / 33 i
 - **Instantiations came from one pattern:** components whose properties include 120 generic event handlers, as in React, whose types declare 168.
 - **It was tuned by hand to one project.** That shows the limits can be met together, not that the result is realistic in ways nobody measured. Its peak memory was 1.3 times element-web's.
 
-### Approach for the generator
+### The generator
 
-Implementation PR 4, in Blood and with a fixed seed:
+`src/project/`, in Blood, with a fixed seed. **It meets all twelve limits:** see [the results](calibration.md#the-limits), and [where it still differs](calibration.md#remaining-differences).
 
-1. **Packages:** 300, a few large and most small, some importing others. Mostly declarations, with plain and generic interfaces. The few that tests load also have small JavaScript files. They go in `node_modules` **next to** the repository and its worktrees, where both TypeScript and Node find them. So no worktree has to copy or install them, which stays the subject of milestone 2.2.
-2. **Import graph first, then code.** About 35% of source files are a foundation, 34% form one import cycle, and the rest use both. The number of imports per file is drawn from element-web's measured distribution, and a few files are much more popular than the others. No code or name from element-web is used.
-3. **Source** mixes plain functions, generic containers, data pipelines, asynchronous loading and components. Tests are type-checked, as in both references.
-4. **A development command** writes the project to a directory, and `make calibrate` measures it as a third column. It stops with an error when a limit is missed.
-5. **Everything must also run,** because the same project is tested and built. Node does not run TypeScript inside `node_modules`, so the dependency source is only ever type-checked.
+1. **Packages:** 300, a few large and most small, importing one another. Most are declarations, with plain and generic types; six are TypeScript source. Three small libraries, for data, views and tests, also have the JavaScript that the project runs. They are in `node_modules` **next to** the repository and its worktrees, where both TypeScript and Node find them. So no worktree has to copy or install them, which stays the subject of milestone 2.2.
+2. **Import graph first, then code.** 35% of modules are a foundation, 34% form one import cycle, and the rest are features that use both. The number of imports per module follows element-web's measured distribution. No code or name from a reference is used.
+3. **Every module is about one kind of item,** such as an archived invoice, and has some of eleven operations for it: checking input, grouping, sorting, a store, a state reducer, loading, selecting, reporting, showing it in a view.
+4. **Tests check values** that the generator works out itself, so they fail if an operation is wrong. They are type-checked too, as in both references.
+5. **An entry point** imports every feature, for the bundling step.
+6. **Two IDs identify it:** the commit for the repository, and a digest for the packages, which are outside Git. The generator recomputes both from what is on disk.
 
-**The trial shows only that this is feasible.** The generator has to meet every limit itself. If tuning does that only through unrealistic code, that comes back for review too. Playwright is never tuned for.
+`make check-project` type-checks it, packages included, runs every test in a Git worktree, and bundles and runs it. It requires exactly 7,792 tests, all passing, in 401 suites, with none skipped, cancelled or left to do. Then it does all of this again for a caller whose environment points Git at an unrelated repository, which must stay unchanged. CI does this on all three platforms and requires the same IDs, compiler counts and import graph.
+
+Changing the generator needs new IDs and a new calibration.
 
 ### Peak memory
 
@@ -322,7 +325,7 @@ This shows that one machine agrees with itself. It does not show how large a dif
 | 1 | Step IDs and categories, and schema 2, for the Git workload only | Changes the format before a second workload depends on it |
 | 2 | `make tools`, tool checks in `doctor`, expected exit statuses | Small, and needed by everything after |
 | 3 | `make calibrate`, a report on the two references, and what their errors cost | Fixes the target before there is a generator to favor |
-| 4 | [The project generator](#approach-for-the-generator), until it passes both parts of calibration | The riskiest part. If it fails, little has been built on it |
+| 4 | [The project generator](#the-generator), until it passes both parts of calibration | The riskiest part. If it fails, little has been built on it |
 | 5 | The workload, `--workload`, parallelism metadata, and tests with tools that lie | Needs all of the above |
 | 6 | Repeatability and mix results on macOS and Linux | Decides whether version 1 is fixed |
 

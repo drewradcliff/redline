@@ -1,0 +1,252 @@
+/// The project's tests. The generator knows what each operation must return, so the tests check
+/// values, not only that nothing is thrown.
+namespace redline.project.cases
+
+/// The test file for `m`. `path` is where the module is, as the test imports it. `other` is a module
+/// it refers to, with its path, and `bases` are what the first three it refers to add to a cost.
+pub fn text_of(m: redline.project.code.Module, path: str, other: Option<(redline.project.code.Name, str)>, base: u64, bases: Vec<u64>, want: u64) -> str {
+    let ty = m.name.ty.clone()
+    let body = first_cases(m, other, base, bases)
+    let round: u64 = 0
+    // Every operation is tested once, then again with other items while the file is short.
+    while !m.sections.is_empty() && round < 4 {
+        for s in m.sections {
+            if round > 0 && std.text.count(body, "\n") >= want { break }
+            body.push(case_of(m, s, base, 10 + round * 37 + s.n))
+            body.push("\n")
+        }
+        round += 1
+    }
+    let names: Vec<str> = ["costOf$ty", "create$ty"]
+    for s in m.sections { names.push(subject(m, s)) }
+    names.sort()
+    let out = "import { describe, expect, it } from \"test-kit\";\n"
+    if body.contains("render(") { out.push("import { render } from \"view-kit\";\n") }
+    if other is .Some(o) { out.push("import { create${o.0.ty} } from \"${o.1}\";\n") }
+    out.push("import {\n")
+    for n in names { out.push("  $n,\n") }
+    out.push("} from \"$path\";\n\ndescribe(\"${m.name.file.replace("-", " ")}\", () => {\n")
+    out.push(body[1..body.len()])
+    out.push("});\n")
+    out
+}
+
+/// What the tests call for operation `s`.
+priv fn subject(m: redline.project.code.Module, s: redline.project.code.Section) -> str {
+    let ty = m.name.ty.clone()
+    match s.kind {
+        .Describe => "describe${ty}For${s.purpose}",
+        .Compare => "compare${ty}For${s.purpose}",
+        .Schema => "parse${ty}For${s.purpose}",
+        .Summarize => "summarize${ty}For${s.purpose}",
+        .Spread => "spread${ty}For${s.purpose}",
+        .Store => "$ty${s.purpose}Store",
+        .Reduce => "empty$ty${s.purpose}State,\n  reduce${ty}For${s.purpose}",
+        .Load => "load${ty}For${s.purpose}",
+        .Report => "report${ty}For${s.purpose}",
+        .Select => "select${ty}For${s.purpose}",
+        .Card => "list${ty}For${s.purpose},\n  show${ty}For${s.purpose}",
+    }
+}
+
+priv fn first_cases(m: redline.project.code.Module, other: Option<(redline.project.code.Name, str)>, base: u64, bases: Vec<u64>) -> str {
+    let ty = m.name.ty.clone()
+    let deep: u64 = base + 1
+    for b in bases { deep += b + 1 }
+    let out = """
+
+          it("is created with defaults that can be changed", () => {
+            expect(create$ty(41)).toEqual({ id: 41, status: "${m.statuses[1]}", tags: ["${m.name.file}-41"] });
+            expect(create$ty(42, { tags: [] }).tags).toHaveLength(0);
+          });
+
+          it("costs what it and its links cost", () => {
+            expect(costOf$ty(create$ty(5), 0)).toBe(${base + 1});
+            expect(costOf$ty(create$ty(5))).toBe($deep);
+          });
+
+        """
+    // The dedent above removes the class's own indentation, so the cases are indented by hand.
+    if other is .Some(o) {
+        out.push("""
+
+              it("keeps what it is linked to", () => {
+                const ${o.0.local} = create${o.0.ty}(8);
+                const linked = create$ty(9, { links: { ${o.0.local} } });
+                expect(linked.links?.${o.0.local}?.id).toBe(8);
+                expect(costOf$ty(linked)).toBe($deep);
+              });
+
+            """)
+    }
+    out
+}
+
+/// How many of `count` numbers from `from` on are even.
+priv fn evens(from: u64, count: u64) -> u64 { (count + 1 - from % 2) / 2 }
+
+priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section, base: u64, from: u64) -> str {
+    let ty = m.name.ty.clone()
+    let p = s.purpose.clone()
+    let title = p.clone()
+    let tag = m.name.file.clone()
+    let (even, odd): (str, str) = (m.statuses[0].clone(), m.statuses[1].clone())
+    let status = if from % 2 == 0 { even.clone() } else { odd.clone() }
+    let count = 4 + s.n
+    let ids: Vec<u64> = [from + i for i in 0..count]
+    let list = std.text.join(["$i" for i in ids], ", ")
+    let make = "[$list].map((id) => create$ty(id))"
+    match s.kind {
+        .Describe => """
+
+              it("is described for $title, from $from", () => {
+                const text = describe${ty}For$p(create$ty($from));
+                expect(text).toBe("#$from · ${redline.project.names.capital(status)} · $tag-$from");
+                const untagged = describe${ty}For$p(create$ty($from, { tags: [] }));
+                expect(untagged).toBe("#$from · ${redline.project.names.capital(status)}");
+              });
+            """,
+        .Compare => {
+            let order: Vec<str> = []
+            for even_turn in [true, false] {
+                for i in 0..count {
+                    let id = from + count - 1 - i
+                    if (id % 2 == 0) == even_turn { order.push("$id") }
+                }
+            }
+            """
+
+              it("is sorted for $title, from $from", () => {
+                const items = $make;
+                const sorted = items.sort(compare${ty}For$p).map((item) => item.id);
+                expect(sorted).toEqual([${std.text.join(order, ", ")}]);
+              });
+            """
+        },
+        .Schema => """
+
+              it("is checked for $title, from $from", () => {
+                const saved: unknown = JSON.parse(JSON.stringify(create$ty($from)));
+                const parsed = parse${ty}For$p(saved);
+                expect(parsed.ok).toBe(true);
+                if (parsed.ok) expect(parsed.value).toEqual({ id: $from, status: "$status" });
+                expect(parse${ty}For$p({ id: "$from" }).ok).toBe(false);
+                expect(parse${ty}For$p(null).ok).toBe(false);
+              });
+            """,
+        .Summarize => {
+            let (e, o): (u64, u64) = (evens(from, count), count - evens(from, count))
+            let even_first = e > o || (e == o && even < odd)
+            let rows = if even_first { "{ status: \"$even\", count: $e },\n      { status: \"$odd\", count: $o }," } else { "{ status: \"$odd\", count: $o },\n      { status: \"$even\", count: $e }," }
+            """
+
+              it("is summarized for $title, from $from", () => {
+                const items = $make;
+                const rows = summarize${ty}For$p(items);
+                expect(rows).toHaveLength(2);
+                expect(rows).toEqual([
+                  $rows
+                ]);
+                expect(summarize${ty}For$p([])).toHaveLength(0);
+              });
+            """
+        },
+        .Spread => {
+            let sum: u64 = 0
+            for i in ids { sum += i }
+            """
+
+              it("is spread for $title, from $from", () => {
+                const items = $make;
+                const load = spread${ty}For$p(items);
+                expect(load).toHaveLength(${s.n});
+                expect(load.reduce((all, one) => all + one, 0)).toBe(${sum * (base + 1)});
+                expect(spread${ty}For$p(items, 1)).toEqual([${sum * (base + 1)}]);
+              });
+            """
+        },
+        .Store => """
+
+              it("is stored for $title, from $from", () => {
+                const store = new $ty${p}Store();
+                const seen: number[] = [];
+                const stop = store.watch((item, before) => seen.push(before === undefined ? item.id : -item.id));
+                store.put(create$ty($from)).put(create$ty(${from + 1})).put(create$ty($from));
+                stop();
+                store.put(create$ty(${from + 2}));
+                expect(seen).toEqual([$from, ${from + 1}, -$from]);
+                expect(store.size).toBe(3);
+                expect(store.pluck("id")).toEqual([$from, ${from + 1}, ${from + 2}]);
+              });
+            """,
+        .Reduce => """
+
+              it("is changed for $title, from $from", () => {
+                const item = create$ty($from);
+                let state = reduce${ty}For$p(empty$ty${p}State, { type: "add", item });
+                state = reduce${ty}For$p(state, { type: "select", id: $from });
+                state = reduce${ty}For$p(state, { type: "change", id: $from, changes: { tags: ["new"] } });
+                expect(state).toEqual({ selected: $from, revision: 3, items: { $from: { id: $from, tags: ["new"] } } });
+                expect(item.tags).toEqual(["$tag-$from"]);
+                expect(reduce${ty}For$p(state, { type: "remove", id: 1 })).toBe(state);
+                state = reduce${ty}For$p(state, { type: "remove", id: $from });
+                expect(state.selected).toBe(null);
+                expect(Object.keys(state.items)).toHaveLength(0);
+              });
+            """,
+        .Load => """
+
+              it("is loaded for $title, from $from", async () => {
+                const source = async (id: number) => {
+                  if (id === ${from + 1}) throw new Error("offline");
+                  return create$ty(id);
+                };
+                const loaded = await load${ty}For$p([$from, ${from + 1}, ${from + 2}], { source });
+                expect(loaded.ok).toBe(true);
+                if (loaded.ok) {
+                  expect(loaded.value.missing).toEqual([${from + 1}]);
+                  expect(loaded.value.items.map((item) => item.id)).toEqual([$from, ${from + 2}]);
+                }
+                expect((await load${ty}For$p([${from + 1}], { source, batch: 1 })).ok).toBe(false);
+              });
+            """,
+        .Report => {
+            let kept: Vec<u64> = [i for i in ids if i % s.n != 0]
+            """
+
+              it("is reported for $title, from $from", () => {
+                const rows = report${ty}For$p($make);
+                expect(rows.size).toBe(${kept.len()});
+                expect(rows.get(${kept[0]})?.title).toBe("$tag-${kept[0]}");
+                expect([...rows.keys()].sort((a, b) => a - b)).toEqual([${std.text.join(["$i" for i in kept], ", ")}]);
+              });
+            """
+        },
+        .Select => """
+
+              it("is selected for $title, from $from", () => {
+                const slice = { items: $make, search: "$tag", limit: 2 };
+                const shown = select${ty}For$p(slice);
+                expect(shown.map((row) => row.title)).toEqual(["$tag-$from", "$tag-${from + 1}"]);
+                expect(select${ty}For$p({ ...slice })).toBe(shown);
+                expect(select${ty}For$p({ ...slice, search: "nothing" })).toHaveLength(0);
+              });
+            """,
+        .Card => """
+
+              it("is shown for $title, from $from", () => {
+                const opened: number[] = [];
+                const card = render(show${ty}For$p(create$ty($from), (item) => opened.push(item.id)));
+                expect(card.props).toEqual({ title: "$tag-$from", role: "listitem", className: "${if from > s.n { "card card-compact" } else { "card" }}" });
+                expect(card.children.map((child) => child.props.title)).toEqual(["$status", "$p"]);
+                card.click();
+                card.children[1].click();
+                expect(opened).toEqual([$from, $from]);
+                const cards = render(list${ty}For$p($make, (item) => opened.push(item.id))).children;
+                expect(cards).toHaveLength($count);
+                cards[1].click();
+                expect(opened).toEqual([$from, $from, ${from + 1}]);
+              });
+            """,
+    }
+}

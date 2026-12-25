@@ -1,0 +1,525 @@
+/// The packages the project depends on, as they would be in `node_modules`: mostly declarations, a
+/// few with TypeScript source, and three small libraries that the project calls.
+namespace redline.project.packages
+
+/// How code refers to a package.
+@derive(Eq, Show)
+pub struct Id {
+    /// `color-codec`
+    pub name: str
+    /// `ColorCodec`
+    pub ty: str
+    /// `colorCodec`
+    pub local: str
+}
+
+pub struct File { pub path: str, pub text: str }
+
+/// The most packages there are names for.
+pub const MOST: u64 = 300
+
+pub fn id_of(k: u64) -> Id {
+    let topic = redline.project.names.TOPICS[k % 30]
+    let kind = redline.project.names.PACKAGE_KINDS[(k / 30 + k) % 10]
+    let after = redline.project.names.capital(kind)
+    Id { name: "$topic-$kind", ty: "${redline.project.names.capital(topic)}$after", local: "$topic$after" }
+}
+
+/// What every package offers under a name others can work out: its options, its events and a client.
+priv fn options(me: Id, on: Vec<Id>) -> str {
+    let out = ""
+    for other in on { out.push("import type { ${other.ty}Event, ${other.ty}Options } from \"${other.name}\";\n") }
+    out.push("""
+
+        /** How ${me.name} behaves. Everything has a default. */
+        export interface ${me.ty}Options {
+          /** Stops everything still in progress. */
+          readonly signal: AbortSignal;
+          /** The longest one operation may take, in milliseconds. */
+          readonly timeout: number;
+          readonly retries: number;
+          readonly mode: "fast" | "strict";
+
+        """)
+    for other in on { out.push("  /** Passed on to ${other.name}. */\n  readonly ${other.local}: Partial<${other.ty}Options>;\n") }
+    out.push("""
+        }
+
+        export type ${me.ty}Event<T = unknown> =
+          | { readonly type: "start"; readonly at: number }
+          | { readonly type: "data"; readonly at: number; readonly value: T }
+
+        """)
+    for other in on { out.push("  | { readonly type: \"${other.local}\"; readonly at: number; readonly cause: ${other.ty}Event<T> }\n") }
+    out.push("""
+          | { readonly type: "end"; readonly at: number; readonly error?: Error };
+
+        export interface ${me.ty}Client<T = unknown> {
+          readonly options: Readonly<${me.ty}Options>;
+          read(input: string): Promise<T>;
+          write(value: T): Promise<void>;
+          watch(listener: (event: ${me.ty}Event<T>) => void): () => void;
+        }
+
+        """)
+    out
+}
+
+priv const FIELDS: [str; 32] = [
+    "id", "name", "kind", "value", "index", "count", "offset", "length", "start", "end", "parent", "children", "source", "target", "label", "format",
+    "encoding", "flags", "depth", "width", "height", "ratio", "limit", "owner", "origin", "status", "reason", "detail", "metadata", "prefix", "suffix", "language",
+]
+priv const TYPES: [str; 14] = [
+    "string", "number", "boolean", "string | null", "readonly string[]", "Record<string, unknown>", "() => void", "(value: string) => boolean",
+    "Uint8Array", "Date", "\"auto\" | \"manual\" | \"none\"", "ReadonlyMap<string, number>", "readonly [number, number]", "Promise<void>",
+]
+priv const ABOUT: [str; 12] = [
+    "Left out when it is not known.", "Never empty.", "Counted from zero.", "In the order they were added.", "Shared between calls, so do not change it.",
+    "Worked out when first needed.", "The same for as long as the owner exists.", "Used in messages only.", "In bytes.", "In milliseconds.",
+    "Checked before use.", "Takes precedence over the default.",
+]
+priv const VERBS: [str; 12] = ["open", "close", "find", "create", "update", "remove", "parse", "format", "merge", "resolve", "encode", "decode"]
+
+/// The name of declaration `c` in a package: unique within it.
+priv fn declared(c: u64) -> str {
+    let role = redline.project.names.ROLES[(c / 80 + c % 80 * 7) % 24]
+    let round = c / 1920
+    "${redline.project.names.capital(redline.project.names.NOUNS[c % 80])}$role${if round == 0 { "" } else { "${round + 1}" }}"
+}
+
+/// `CampaignPlan` as `Campaign plan.`
+priv fn sentence(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if i > 0 && b >= 65 && b <= 90 { out.push(" ${std.text.from_scalar((b + 32).to_u32())}") } else { out.push(name[i..i + 1]) }
+    }
+    out.push(".")
+    out
+}
+
+/// A type for a field: a plain one, or an earlier declaration in the same file.
+priv fn type_of(c: u64, first: u64, mut rng: redline.fixture.Mix) -> str {
+    let pick = rng.next() % 20
+    if pick >= 14 && c > first { declared(first + rng.next() % (c - first)) } else { TYPES[pick % 14].clone() }
+}
+
+/// Declaration `c`, where `first` is the file's first. About one in five is generic, as in the
+/// packages element-web depends on.
+priv fn declaration(c: u64, first: u64, generic_from: u64, mut rng: redline.fixture.Mix) -> str {
+    let name = declared(c)
+    let kind = rng.next() % 100
+    let start = rng.next() % 32
+    let out = "\n/** ${sentence(name)} */\n"
+    if kind >= generic_from {
+        let t = FIELDS[start].clone()
+        out.push(match rng.next() % 3 {
+            0 => """
+                export interface $name<T extends object = object, E = Error> {
+                  readonly $t: T;
+                  readonly error?: E;
+                  map<U extends object>(change: (value: T, index: number) => U): $name<U, E>;
+                  pick<K extends keyof T>(...keys: readonly K[]): $name<Pick<T, K>, E>;
+                  with<U extends object>(other: U): $name<Omit<T, keyof U> & U, E>;
+                  recover<F>(handler: (error: E) => T | Promise<T>): $name<T, F>;
+                }
+                """,
+            1 => """
+                export type $name<T = object, K extends keyof T = keyof T> = {
+                  readonly [P in K]: T[P] extends (...args: infer A) => infer R
+                    ? (...args: A) => Promise<Awaited<R>>
+                    : T[P] extends readonly (infer U)[]
+                      ? ReadonlySet<U>
+                      : T[P];
+                };
+                """,
+            _ => """
+                export interface $name<T = string, A extends readonly unknown[] = []> {
+                  (value: T, ...rest: A): T;
+                  readonly $t: string;
+                  then<R>(next: (value: T, ...rest: A) => R): $name<R, A>;
+                  bind<B extends readonly unknown[]>(...args: B): $name<T, [...A, ...B]>;
+                }
+                """,
+        })
+        out.push("\n")
+    } else if kind < 45 {
+        out.push("export interface $name {\n")
+        for k in 0..4 + rng.next() % 11 {
+            if rng.next() % 5 < 2 { out.push("  /** ${ABOUT[rng.next() % 12]} */\n") }
+            out.push("  readonly ${FIELDS[(start + k) % 32]}${if rng.next() % 3 == 0 { "?" } else { "" }}: ${type_of(c, first, mut rng)};\n")
+        }
+        out.push("}\n")
+    } else if kind < 65 {
+        let verb = VERBS[rng.next() % 12]
+        let (a, b): (str, str) = (type_of(c, first, mut rng), type_of(c, first, mut rng))
+        out.push("export type $name = $a;\n/**\n * Finds what to $verb in the input.\n *\n * @param input What to $verb.\n * @param options ${ABOUT[rng.next() % 12]}\n * @returns The result, or null when there is none.\n */\n")
+        out.push("export declare function $verb$name(input: string, options?: Partial<Record<\"${FIELDS[start]}\" | \"${FIELDS[(start + 5) % 32]}\", $b>>): $name | null;\nexport declare function $verb$name(input: Uint8Array, limit: number): $name | null;\n")
+    } else if kind < 80 {
+        out.push("export declare class $name {\n  constructor(options?: { readonly ${FIELDS[start]}?: ${type_of(c, first, mut rng)} });\n")
+        for k in 0..3 + rng.next() % 4 {
+            out.push("  /** ${ABOUT[rng.next() % 12]} */\n  get ${FIELDS[(start + 1 + k) % 32]}(): ${type_of(c, first, mut rng)};\n")
+        }
+        for k in 0..2 + rng.next() % 4 {
+            out.push("  /** ${ABOUT[rng.next() % 12]} */\n  ${VERBS[(start + k) % 12]}(${FIELDS[(start + 9 + k) % 32]}: ${type_of(c, first, mut rng)}, done?: (error: Error | null) => void): this;\n")
+        }
+        out.push("}\n")
+    } else {
+        out.push("export type $name =\n")
+        for k in 0..2 + rng.next() % 5 {
+            out.push("  | { readonly type: \"${FIELDS[(start + k) % 32]}\"; readonly ${FIELDS[(start + k + 7) % 32]}: ${type_of(c, first, mut rng)} }\n")
+        }
+        out.push("  | { readonly type: \"other\" };\n")
+    }
+    out
+}
+
+/// Package `k` as declarations of about `lines` lines, using the packages in `on`.
+pub fn declarations(k: u64, lines: u64, on: Vec<u64>, seed: u64) -> Vec<File> {
+    let rng = redline.fixture.Mix.of(seed + 2, k)
+    let me = id_of(k)
+    let home = me.name.clone()
+    let index = "export * from \"./options.js\";\n"
+    let used: Vec<Id> = [id_of(o) for o in on]
+    let first = options(me, used)
+    let out: Vec<File> = [File { path: "$home/package.json", text: manifest(me.name, "\"types\": \"./index.d.ts\"") }]
+    let written = std.text.count(first, "\n")
+    out.push(File { path: "$home/options.d.ts", text: first })
+    let c: u64 = 0
+    let n: u64 = 0
+    while written < lines {
+        let want = std.num.min<u64>(70 + rng.next() % 250, lines - written + 20)
+        let text = "/** Part ${n + 1} of ${me.name}. */\n"
+        let from = c
+        let here: u64 = 1
+        while here < want {
+            let one = declaration(c, from, GENERIC_FROM, mut rng)
+            here += std.text.count(one, "\n")
+            text.push(one)
+            c += 1
+        }
+        let file = "part-${redline.fixture.pad(n + 1, 3)}"
+        index.push("export * from \"./$file.js\";\n")
+        out.push(File { path: "$home/$file.d.ts", text })
+        written += here
+        n += 1
+    }
+    out.push(File { path: "$home/index.d.ts", text: index })
+    out
+}
+
+priv const GENERIC_FROM: u64 = 82
+
+/// Package `k` as TypeScript source: `modules` modules that import only earlier ones.
+pub fn source(k: u64, first: u64, modules: u64, on: Vec<u64>, seed: u64) -> Vec<File> {
+    let rng = redline.fixture.Mix.of(seed + 3, k)
+    let me = id_of(k)
+    let used: Vec<Id> = [id_of(o) for o in on]
+    let index = "export * from \"./options.ts\";\n"
+    let out: Vec<File> = [
+        File { path: "${me.name}/package.json", text: manifest(me.name, "\"types\": \"./src/index.ts\"") },
+        File { path: "${me.name}/src/options.ts", text: options(me, used) },
+    ]
+    let twentieths = redline.project.graph.shuffled(modules, mut rng)
+    for j in 0..modules {
+        let others: Vec<u64> = []
+        for _ in 0..std.num.min<u64>(j, rng.next() % 5) {
+            let o = first + rng.next() % j
+            if !others.contains(o) { others.push(o) }
+        }
+        others.sort()
+        let paths: Vec<str> = ["./${redline.project.code.name_of(o).file}.ts" for o in others]
+        let m = redline.project.code.module(first + j, .Library, redline.project.code.length_of(twentieths[j] * 20 / modules, 262), seed, others, [])
+        index.push("export * from \"./${m.name.file}.ts\";\n")
+        out.push(File { path: "${me.name}/src/${m.name.file}.ts", text: redline.project.code.text_of(m, others, paths, []) })
+    }
+    out.push(File { path: "${me.name}/src/index.ts", text: index })
+    out
+}
+
+priv fn manifest(name: str, entry: str) -> str {
+    "{\n  \"name\": \"$name\",\n  \"version\": \"1.0.0\",\n  \"type\": \"module\",\n  $entry\n}\n"
+}
+
+/// The three libraries the project calls. They have code as well as declarations.
+pub fn kits() -> Vec<File> {
+    let out: Vec<File> = []
+    for name in ["data-kit", "test-kit", "view-kit"] {
+        out.push(File { path: "$name/package.json", text: manifest(name, "\"types\": \"./index.d.ts\",\n  \"main\": \"./index.js\"") })
+    }
+    out.push(File { path: "data-kit/index.d.ts", text: data_types() })
+    out.push(File { path: "data-kit/index.js", text: DATA_CODE.clone() })
+    out.push(File { path: "test-kit/index.d.ts", text: TEST_TYPES.clone() })
+    out.push(File { path: "test-kit/index.js", text: TEST_CODE.clone() })
+    out.push(File { path: "view-kit/index.d.ts", text: view_types() })
+    out.push(File { path: "view-kit/index.js", text: VIEW_CODE.clone() })
+    out
+}
+
+/// Overloads for one to eight steps, because TypeScript cannot say "each takes what the last gave".
+priv fn data_types() -> str {
+    let out = DATA_TYPES.clone()
+    for n in 1..=8u64 {
+        let names = std.text.join(["T$i" for i in 0..=n], ", ")
+        let steps = std.text.join(["step$i: (value: T${i - 1}) => T$i" for i in 1..=n], ", ")
+        out.push("export declare function pipe<$names>(value: T0, $steps): T$n;\n")
+    }
+    out.push("\n/** A function of state that remembers its last answer. */\n")
+    for n in 1..=6u64 {
+        let names = std.text.join(["A$i" for i in 1..=n], ", ")
+        let inputs = std.text.join(["input$i: (state: S) => A$i" for i in 1..=n], ", ")
+        let args = std.text.join(["a$i: A$i" for i in 1..=n], ", ")
+        out.push("export declare function createSelector<S, $names, R>($inputs, combine: ($args) => R): (state: S) => R;\n")
+    }
+    out
+}
+
+priv const DATA_TYPES: str = """
+    /** Small tools for data: results, schemas, queries, pipelines and selectors. */
+    export type Result<T, E = Error> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
+    export type Options<T extends object> = { readonly [K in keyof T]?: T[K] } & { readonly signal?: AbortSignal };
+
+    /** Checks unknown data and gives it a type. */
+    export interface Schema<T> {
+      parse(input: unknown): Result<T>;
+      optional(): Schema<T | undefined>;
+      refine<U extends T>(test: (value: T) => value is U): Schema<U>;
+    }
+    export type Infer<S> = S extends Schema<infer T> ? T : never;
+    export type Shape = Readonly<Record<string, Schema<unknown>>>;
+    export declare function text(): Schema<string>;
+    export declare function number(): Schema<number>;
+    export declare function flag(): Schema<boolean>;
+    export declare function oneOf<const V extends readonly string[]>(...values: V): Schema<V[number]>;
+    export declare function list<T>(item: Schema<T>): Schema<T[]>;
+    export declare function object<S extends Shape>(fields: S): Schema<{ readonly [K in keyof S]: Infer<S[K]> }>;
+
+    /** Rows that can be filtered, extended and sorted. Every step gives a new query. */
+    export interface Query<T extends object> {
+      where(test: (row: T) => boolean): Query<T>;
+      select<K extends keyof T>(...keys: readonly K[]): Query<Pick<T, K>>;
+      extend<U extends object>(add: (row: T) => U): Query<Omit<T, keyof U> & U>;
+      sortBy(key: (row: T) => number | string): Query<T>;
+      groupBy<K extends keyof T>(key: K): Query<{ readonly key: T[K]; readonly rows: readonly T[] }>;
+      toArray(): T[];
+    }
+    export declare function from<T extends object>(rows: readonly T[]): Query<T>;
+
+    /** Passes a value through each step in turn. */
+
+    """
+
+priv const DATA_CODE: str = """
+    const ok = (value) => ({ ok: true, value });
+    const bad = (what) => ({ ok: false, error: new Error(`expected $${what}`) });
+    const schema = (parse) => ({
+      parse,
+      optional: () => schema((input) => (input === undefined ? ok(undefined) : parse(input))),
+      refine: (test) =>
+        schema((input) => {
+          const found = parse(input);
+          return found.ok && !test(found.value) ? bad("another value") : found;
+        }),
+    });
+    const of = (type) => () => schema((input) => (typeof input === type ? ok(input) : bad(type)));
+
+    export const text = of("string");
+    export const number = of("number");
+    export const flag = of("boolean");
+    export const oneOf = (...values) => schema((input) => (values.includes(input) ? ok(input) : bad(values.join(" or "))));
+    export const list = (item) =>
+      schema((input) => {
+        if (!Array.isArray(input)) return bad("a list");
+        const found = input.map((value) => item.parse(value));
+        return found.find((one) => !one.ok) ?? ok(found.map((one) => one.value));
+      });
+    export const object = (fields) =>
+      schema((input) => {
+        if (typeof input !== "object" || input === null) return bad("an object");
+        const out = {};
+        for (const [key, field] of Object.entries(fields)) {
+          const found = field.parse(input[key]);
+          if (!found.ok) return found;
+          out[key] = found.value;
+        }
+        return ok(out);
+      });
+
+    export const from = (rows) => ({
+      where: (test) => from(rows.filter(test)),
+      select: (...keys) => from(rows.map((row) => Object.fromEntries(keys.map((key) => [key, row[key]])))),
+      extend: (add) => from(rows.map((row) => ({ ...row, ...add(row) }))),
+      sortBy: (key) =>
+        from(
+          [...rows].sort((a, b) => {
+            const [x, y] = [key(a), key(b)];
+            return x < y ? -1 : x > y ? 1 : 0;
+          }),
+        ),
+      groupBy: (key) => from([...Map.groupBy(rows, (row) => row[key])].map(([value, group]) => ({ key: value, rows: group }))),
+      toArray: () => [...rows],
+    });
+
+    export const pipe = (value, ...steps) => steps.reduce((at, step) => step(at), value);
+
+    export const createSelector = (...parts) => {
+      const combine = parts.pop();
+      let last;
+      let answer;
+      return (state) => {
+        const inputs = parts.map((part) => part(state));
+        if (last === undefined || inputs.some((input, i) => input !== last[i])) answer = combine(...inputs);
+        last = inputs;
+        return answer;
+      };
+    };
+
+    """
+
+priv const TEST_TYPES: str = """
+    /** Tests, on top of the runtime's own test runner. */
+    export declare function describe(name: string, define: () => void): void;
+    export declare function it(name: string, run: () => void | Promise<void>): void;
+
+    /** Any part of a value, at any depth. */
+    export type Expected<T> = T extends (...args: never[]) => unknown
+      ? T
+      : T extends object
+        ? { readonly [K in keyof T]?: Expected<T[K]> }
+        : T;
+
+    export interface Checks<T> {
+      /** The very same value. */
+      toBe(expected: T): void;
+      /** Has every expected property, at any depth. Lists must also be equally long. */
+      toEqual(expected: Expected<T>): void;
+      toHaveLength(length: number): void;
+    }
+    export declare function expect<T>(value: T): Checks<T>;
+
+    """
+
+priv const TEST_CODE: str = """
+    import assert from "node:assert/strict";
+    export { describe, it } from "node:test";
+
+    const check = (value, expected) => {
+      if (typeof expected !== "object" || expected === null) return assert.equal(value, expected);
+      if (Array.isArray(expected)) assert.equal(value.length, expected.length);
+      for (const key of Object.keys(expected)) check(value[key], expected[key]);
+    };
+
+    export const expect = (value) => ({
+      toBe: (expected) => assert.equal(value, expected),
+      toEqual: (expected) => check(value, expected),
+      toHaveLength: (length) => assert.equal(value.length, length),
+    });
+
+    """
+
+/// Events a view can receive, by the type of event the browser sends.
+priv const EVENTS: [(str, str); 10] = [
+    ("MouseEvent", "Click DoubleClick MouseDown MouseUp MouseEnter MouseLeave MouseMove MouseOver MouseOut ContextMenu AuxClick"),
+    ("PointerEvent", "PointerDown PointerUp PointerMove PointerEnter PointerLeave PointerOver PointerOut PointerCancel GotPointerCapture LostPointerCapture"),
+    ("KeyboardEvent", "KeyDown KeyUp KeyPress"),
+    ("FocusEvent", "Focus Blur FocusIn FocusOut"),
+    ("DragEvent", "Drag DragStart DragEnd DragEnter DragLeave DragOver Drop"),
+    ("TouchEvent", "TouchStart TouchMove TouchEnd TouchCancel"),
+    ("ClipboardEvent", "Copy Cut Paste"),
+    ("InputEvent", "BeforeInput Input"),
+    ("Event", "Change Submit Reset Invalid Select Scroll ScrollEnd Load Error Toggle Close Cancel Play Pause Ended Seeking Waiting"),
+    ("AnimationEvent", "AnimationStart AnimationEnd AnimationIteration"),
+]
+
+/// Every event twice: on its way down to the view and on its way back up, as browsers send it.
+priv fn view_types() -> str {
+    let out = VIEW_TYPES.clone()
+    for (event, names) in EVENTS {
+        for name in names.split(" ") {
+            out.push("  readonly on$name?: ItemHandler<T, $event>;\n  readonly on${name}Capture?: ItemHandler<T, $event>;\n")
+        }
+    }
+    out.push(VIEW_REST)
+    out
+}
+
+priv const VIEW_TYPES: str = """
+    /** Views as plain data, and a function that turns them into elements. */
+    export type Content = View | string | number | boolean | null | undefined | readonly Content[];
+    export type Component<P> = (props: P) => View;
+    export interface View {
+      readonly component: string | Component<never>;
+      readonly props: object;
+      readonly children: readonly Content[];
+    }
+
+    /** What happened, and the item whose view it happened to. */
+    export interface ItemEvent<T, E> {
+      readonly item: T;
+      readonly source: E;
+      stop(): void;
+    }
+    /** Declared as a method, so that a handler may ask for a more specific item than the view has. */
+    export type ItemHandler<T, E> = { handle(event: ItemEvent<T, E>): void }["handle"];
+
+    export interface ViewProps {
+      readonly id?: string;
+      readonly title?: string;
+      readonly className?: string;
+      readonly hidden?: boolean;
+      readonly role?: string;
+      readonly tabIndex?: number;
+    }
+
+    /** What a view of one item accepts. */
+    export interface ItemViewProps<T> extends ViewProps {
+      readonly item: T;
+
+    """
+
+priv const VIEW_REST: str = """
+    }
+
+    export declare function view<P extends object>(component: Component<P>, props: NoInfer<P>, ...children: Content[]): View;
+    export declare const label: Component<ViewProps>;
+    export declare function itemButton<T>(): Component<ItemViewProps<T>>;
+    export declare function itemCard<T>(): Component<ItemViewProps<T>>;
+    /** A list that shows each item with `component` and passes everything else on to it. */
+    export declare function listOf<P extends { readonly item: unknown }>(
+      component: Component<P>,
+    ): Component<Omit<P, "item"> & { readonly items: readonly P["item"][] }>;
+
+    export interface Element {
+      readonly tag: string;
+      readonly props: Readonly<Record<string, unknown>>;
+      readonly children: readonly Element[];
+      /** Does what a click by a person would do. */
+      click(): void;
+    }
+    export declare function render(view: View): Element;
+
+    """
+
+priv const VIEW_CODE: str = """
+    export const view = (component, props, ...children) => ({ component, props, children });
+
+    const shown = (tag) => (props, children) => ({ component: tag, props, children: children.length > 0 ? children : [props.title] });
+    const [card, button] = [shown("article"), shown("button")];
+    export const label = shown("span");
+    export const itemButton = () => button;
+    export const itemCard = () => card;
+    export const listOf = (component) => ({ items, ...rest }) => ({
+      component: "section",
+      props: { role: "list" },
+      children: items.map((item) => view(component, { ...rest, item })),
+    });
+
+    export const render = (from) => {
+      let at = from;
+      while (typeof at.component === "function") at = at.component(at.props, at.children);
+      const { component: tag, props } = at;
+      const children = at.children.filter((child) => typeof child === "object").map(render);
+      return { tag, props, children, click: () => props.onClick?.({ item: props.item, source: undefined, stop: () => {} }) };
+    };
+
+    """

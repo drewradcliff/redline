@@ -1,6 +1,6 @@
 # Calibration
 
-The [TypeScript workload](design-typescript-workload.md) will generate its own project. That project must cost a machine what a real one does, so `make calibrate` measures two real ones first. They set the target **before** there is a generator to favor.
+The [TypeScript workload](design-typescript-workload.md) generates its own project. That project must cost a machine what a real one does, so `make calibrate` measures it next to two real ones. **It meets all twelve limits**, which were set before there was a generator to favor.
 
 This is a development tool. `redline` never runs it, and `redline run` still uses no network.
 
@@ -12,7 +12,7 @@ make calibrate
 make calibrate-errors    # optional: what the references' known compiler errors cost
 ```
 
-The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about 30 s and needs no network. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
+The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
 
 | | [element-web](https://github.com/element-hq/element-web) (primary) | [Playwright](https://github.com/microsoft/playwright) (second opinion) |
 |---|---|---|
@@ -24,71 +24,94 @@ The first run downloads the references: 40 s on the machine below, and 2.4 GB of
 - **No package code runs during installation.** Install scripts and pnpm's hook file are off, and the lockfile may not change.
 - **Your settings are not used.** Git and the package managers get an empty home directory, so no registry token is read or sent.
 
-**Nothing is timed unless the project is exactly the expected one.** `calibration/expected/` records, for each reference, a hash of every file the compiler reads, a hash of the import graph, the compiler's counts, and the place and code of each known error, repeated ones included. Any difference stops the calibration. CI requires the same facts on macOS ARM64, Linux x86-64 and Linux ARM64.
+**Nothing is timed unless the project is exactly the expected one.** `calibration/expected/` records, for each project, a hash of every file the compiler reads, a hash of the import graph, the compiler's counts, and the place and code of each known error, repeated ones included. Any difference stops the calibration. CI requires the same facts on macOS ARM64, Linux x86-64 and Linux ARM64.
 
 ## Results
 
-Apple M4 with 10 CPUs and 16 GB, macOS 27.2.1, TypeScript 7.1.2, 2026-12-25. The Mac was in normal use, with a load average of 2.4 at the start. Medians of five runs after one warmup, with the range in brackets.
+Apple M4 with 10 CPUs and 16 GB, macOS 27.2.1, TypeScript 7.1.2, 2026-12-25. The Mac was in normal use, with a load average below 2.5 at the start. Medians of five runs after one warmup, with the range in brackets. The projects took turns, in the opposite order every other round, so that heat and other work affected them alike.
 
-| | element-web | Playwright |
-|---|---|---|
-| Files checked | 5,270 | 1,542 |
-| Lines checked, libraries included | 938,183 | 593,263 |
-| Types | 1,057,061 | 591,129 |
-| Types per 1,000 lines | 1,127 | 996 |
-| Type instantiations | 5,521,696 | 1,044,563 |
-| Type instantiations per 1,000 lines | 5,886 | 1,761 |
-| Known errors | 124 | 13 |
+### The limits
 
-| Lines checked (files) | element-web | Playwright |
-|---|---|---|
-| Application source | 254,203 (1,812) | 157,354 (696) |
-| Tests | 171,209 (862) | 1,860 (19) |
-| Own declarations and JSON | 13,232 (35) | 153,355 (38) |
-| Dependency declarations | 345,771 (2,262) | 220,376 (693) |
-| Dependency source | 80,311 (233) | 0 (0) |
-| TypeScript's standard library | 73,457 (66) | 60,318 (96) |
-
-| | element-web | Playwright |
-|---|---|---|
-| Source / test files | 1,812 / 862 | 696 / 19 |
-| Imports per source file, median / 90th / 99th | 3 / 11 / 32 | 3 / 12 / 28 |
-| Files importing a source file, median / 90th / 99th | 2 / 10 / 80 | 2 / 10 / 46 |
-| Files in import cycles | 30% | 34% |
-| Largest cycle, files | 737 | 136 |
-| Longest dependency chain | 36 | 36 |
-| Files affected by changing one, median | 1,660 of 2,674 (62%) | 98 of 715 (14%) |
-
-| | element-web | Playwright |
-|---|---|---|
-| CPU time | 6.68 s (6.66–7.11) | 2.45 s (2.38–2.54) |
-| Wall time | 1.32 s (1.29–1.34) | 0.46 s (0.41–0.54) |
-| CPUs kept busy | 5.1 | 5.3 |
-| Compiler memory (live heap) | 1,069 MiB (1,068–1,069) | 499 MiB (498–499) |
-| Peak resident memory | 1,385 MiB (1,343–1,388) | 641 MiB (628–651) |
-| CPU time per 1,000 lines (diagnostic) | 7.12 ms | 4.13 ms |
-| Compiler memory per 1,000 lines (diagnostic) | 1.14 MiB | 0.84 MiB |
-
-Playwright against element-web, using the limits that the generated project must meet. Part A is complexity and topology, and part B is total resources; [the design](design-typescript-workload.md#what-must-match) says why both are needed.
-
-| Part | | Playwright | element-web | Limit | Within |
+| Part | | Generated | element-web | Limit | Within |
 |---|---|---|---|---|---|
-| A | Types per 1,000 lines | 996 | 1,127 | factor of 1.5 | yes |
-| A | Instantiations per 1,000 lines | 1,761 | 5,886 | factor of 1.5 | **no** |
+| A | Types per 1,000 lines | 855 | 1,127 | factor of 1.5 | yes |
+| A | Instantiations per 1,000 lines | 4,573 | 5,886 | factor of 1.5 | yes |
 | A | Imports, median | 3 | 3 | factor of 1.5, or 2 files | yes |
 | A | Imports, 90th percentile | 12 | 11 | factor of 1.5, or 2 files | yes |
 | A | Imports, 99th percentile | 28 | 32 | factor of 1.5, or 2 files | yes |
 | A | Importers, median | 2 | 2 | factor of 1.5, or 2 files | yes |
-| A | Importers, 90th percentile | 10 | 10 | factor of 1.5, or 2 files | yes |
-| A | Importers, 99th percentile | 46 | 80 | factor of 1.5, or 2 files | **no** |
-| A | Files in cycles | 34% | 30% | 10 points | yes |
-| A | Files affected, median | 14% | 62% | 15 points | **no** |
-| B | CPU time to check | 2.45 s | 6.68 s | factor of 1.5 | **no** |
-| B | Compiler memory | 499 MiB | 1,069 MiB | factor of 1.5 | **no** |
+| A | Importers, 90th percentile | 9 | 10 | factor of 1.5, or 2 files | yes |
+| A | Importers, 99th percentile | 65 | 80 | factor of 1.5, or 2 files | yes |
+| A | Files in cycles | 28% | 30% | 10 points | yes |
+| A | Files affected, median | 65% | 62% | 15 points | yes |
+| B | CPU time to check | 6.51 s | 7.16 s | factor of 1.5 | yes |
+| B | Compiler memory | 1,346 MiB | 1,069 MiB | factor of 1.5 | yes |
 
-Playwright's column does not decide anything. **It fails five of the twelve limits**, though it is a real project. So passing will mean "resembles element-web", not "is realistic".
+Part A is complexity and topology, and part B is total resources; [the design](design-typescript-workload.md#what-must-match) says why both are needed.
 
-A second set gave exactly the same counts and the same compiler memory. Its median CPU times were 7.21 s and 2.32 s, which is 8% higher and 5% lower. Every raw run is recorded: [first set](../calibration/results/2026-12-25-apple-m4-1.json), [second set](../calibration/results/2026-12-25-apple-m4-2.json).
+### Everything measured
+
+| | element-web | Generated | Playwright |
+|---|---|---|---|
+| Files checked | 5,270 | 5,158 | 1,542 |
+| Lines checked, libraries included | 938,183 | 879,780 | 593,263 |
+| Types | 1,057,061 | 751,934 | 591,129 |
+| Type instantiations | 5,521,696 | 4,023,513 | 1,044,563 |
+| Known errors | 124 | 0 | 13 |
+
+| Lines checked (files) | element-web | Generated | Playwright |
+|---|---|---|---|
+| Application source | 254,203 (1,812) | 298,958 (2,026) | 157,354 (696) |
+| Tests | 171,209 (862) | 91,038 (401) | 1,860 (19) |
+| Own declarations and JSON | 13,232 (35) | 0 (0) | 153,355 (38) |
+| Dependency declarations | 345,771 (2,262) | 356,945 (2,414) | 220,376 (693) |
+| Dependency source | 80,311 (233) | 74,899 (246) | 0 (0) |
+| TypeScript's standard library | 73,457 (66) | 57,940 (71) | 60,318 (96) |
+
+| | element-web | Generated | Playwright |
+|---|---|---|---|
+| Largest cycle, files | 737 | 680 | 136 |
+| Longest dependency chain | 36 | 40 | 36 |
+| Files affected by changing one, median | 1,660 of 2,674 | 1,586 of 2,427 | 98 of 715 |
+
+| | element-web | Generated | Playwright |
+|---|---|---|---|
+| CPU time | 7.16 s (6.58–7.51) | 6.51 s (6.19–6.99) | 2.49 s (2.22–2.55) |
+| Wall time | 1.38 s (1.35–1.41) | 1.20 s (1.18–1.23) | 0.44 s (0.41–0.44) |
+| CPUs kept busy | 5.2 | 5.4 | 5.7 |
+| Compiler memory (live heap) | 1,069 MiB (1,069–1,069) | 1,346 MiB (1,346–1,346) | 498 MiB (498–499) |
+| Peak resident memory (diagnostic) | 1,411 MiB (1,343–1,455) | 1,681 MiB (1,675–1,755) | 631 MiB (627–650) |
+| CPU time per 1,000 lines (diagnostic) | 7.64 ms | 7.40 ms | 4.20 ms |
+| Compiler memory per 1,000 lines (diagnostic) | 1.14 MiB | 1.53 MiB | 0.84 MiB |
+
+The generated project's peak memory is 1.19 times element-web's, inside the factor of 1.5 beyond which it would be investigated.
+
+A second set gave the same counts. Its medians were 6.70 s, 6.54 s and 2.24 s of CPU time, the same compiler memory within 1 MiB, and 1.20 times element-web's peak. Every raw run is recorded: [first set](../calibration/results/2026-12-25-apple-m4-generated-1.json), [second set](../calibration/results/2026-12-25-apple-m4-generated-2.json). Two [earlier](../calibration/results/2026-12-25-apple-m4-1.json) [sets](../calibration/results/2026-12-25-apple-m4-2.json) have the references alone.
+
+**Making the project** takes 2.32 s, 2.23 s of CPU time and at most 69 MiB, for 5,395 files and 32 MB. That includes committing it to Git and reading the packages back to check them. It is preparation, and is never timed as part of a workload.
+
+### Against Playwright
+
+Playwright was not used for tuning. It misses five of the twelve limits itself, though it is a real project. **So passing means "resembles element-web", not "is realistic".**
+
+| | Playwright | Generated | element-web |
+|---|---|---|---|
+| Instantiations per 1,000 lines | 1,761 | 4,573 | 5,886 |
+| Importers, 99th percentile | 46 | 65 | 80 |
+| Files affected, median | 14% | 65% | 62% |
+| CPU time to check | 2.49 s | 6.51 s | 7.16 s |
+| Compiler memory | 498 MiB | 1,346 MiB | 1,069 MiB |
+
+In the first three the generated project is between the two or close to element-web. It stands for a large application with many views, and not for a smaller tool such as Playwright, which costs a machine about a third as much.
+
+### Remaining differences
+
+- **It needs 26% more compiler memory than element-web, and 2% to 9% less CPU time.** Its views accept about 130 properties each, for every type of item, which the compiler keeps track of. In a trial with one event per view instead of 126, it had 2.0 million symbols instead of 3.6 million, and needed 1,046 MiB. element-web has 2.0 million. For compiler memory on its own this may err on the safe side. **It does not show that the whole workload does.** How many agents fit also depends on testing, bundling, Git, peak rather than live memory, and what runs at the same time, and none of that has been compared with a real project.
+- **It has 24% fewer types and 22% fewer instantiations per 1,000 lines.** Closing that would have meant code whose only purpose is to be slow to check.
+- **It has about half as many test lines,** because the number of test files comes from the median of nine projects, and element-web has twice as many.
+- **Its code is more uniform than real code.** Modules are built from eleven kinds of operation, with different names, fields and numbers. Anything that gains from repetition, such as compression, may gain more here.
+- **It was tuned to element-web.** The import counts follow that project's distribution. The share of views was raised once, after a first version had too few instantiations: about half of element-web's source lines are in files with views.
+- **Only type-checking has been compared.** Whether testing and bundling cost what they do in a real project is not known yet.
 
 ## What the known errors cost
 

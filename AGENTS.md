@@ -12,6 +12,8 @@ make tools     # once: the pinned TypeScript, Node.js and esbuild, into .toolcha
 make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
+make check-project  # after changing src/project: types, tests and bundling of the generated project
+make calibrate      # after changing src/project: compares it with two real projects (downloads them once)
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
 ```
 
@@ -35,9 +37,12 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 7. Do not run benchmarks while anything else is running, tests included.
 8. Never write a benchmark number that did not come from a real run.
 
+9. Never change a calibration limit, a reference's commit or what a figure means to make the generated project pass. Bring the evidence to review.
+10. Repeat `make calibrate-errors` whenever a reference's commit or the TypeScript version changes.
+
 ## Safety rules
 
-- Write only inside the workspace created by `runner.run`.
+- Write only inside the workspace created by `runner.run`. The development tool `generate-project` writes only inside a directory that it has just created.
 - Start programs only through `redline.exec`, which sets a time limit and a fixed environment. Start a pinned tool only after `redline.toolchain` finds its files intact. Never let Git inherit the caller's environment: a stray `GIT_DIR` would point it at a real repository.
 - Results are published, so put in only what is known to be public. Never add a path or text another program printed: `redline.report.public_git` and `redline.exec.Failed.said` show how. Do not rely on removing known private strings.
 - No network access, elevated privileges or uploads.

@@ -1,5 +1,5 @@
-# Downloads the reference projects and requires each platform to find exactly what the repository
-# records about them. The timings are from shared virtual machines and mean nothing: this only
+# Downloads the reference projects, generates Redline's own, and requires each platform to find
+# exactly what the repository records about all three. The timings are from shared virtual machines and mean nothing: this only
 # shows that measuring works there.
 name: Calibrate
 
@@ -7,6 +7,12 @@ on:
   pull_request:
     paths:
       - calibration/**
+      - src/project/**
+      - src/generate.blood
+      - src/fixture.blood
+      - scripts/project.sh
+      - scripts/project_isolation.sh
+      - Makefile
       - scripts/tools.sh
       - src/toolchain.blood
       - .github/workflows/calibrate.yml
@@ -40,5 +46,6 @@ jobs:
           persist-credentials: false
       - run: make setup tools
       - run: make test-calibrate
+      - run: make check-project
       - run: make calibrate CALIBRATE=--allow-busy
       - run: make calibrate-errors CALIBRATE=--allow-busy

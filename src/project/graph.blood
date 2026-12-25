@@ -1,0 +1,106 @@
+/// Which source file imports which, decided before any code is written.
+///
+/// Files are numbered so that a file mostly imports lower numbers. The first are a foundation that
+/// everything rests on, the next form one import cycle, and the rest use both, as calibration found
+/// in real projects.
+namespace redline.project.graph
+
+/// Shares of the source files, in percent.
+pub const FOUNDATION: u64 = 35
+pub const CORE: u64 = 34
+
+/// Imports per source file at the middle of each percentile of element-web's files, as measured by
+/// `make calibrate`. Only these counts come from that project.
+priv const IMPORTS: [u64; 100] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6,
+    6, 6, 7, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 14, 15, 16, 17, 20, 23, 28, 41,
+]
+
+pub struct Graph {
+    /// For each file, the files it imports, in ascending order.
+    pub imports: Vec<Vec<u64>>
+    /// Files below this number are the foundation.
+    pub core_from: u64
+    /// Files from this number on are features.
+    pub features_from: u64
+}
+
+/// The graph for `files` source files: the same for the same arguments, always.
+pub fn build(files: u64, seed: u64) -> Graph {
+    let core_from = files * FOUNDATION / 100
+    let features_from = core_from + files * CORE / 100
+    let rng = redline.fixture.Mix.of(seed, files)
+
+    // A few files are imported by hundreds, most by one or two: the file ranked n is 1/n as popular.
+    let ranks = shuffled(files, mut rng)
+    let sums: Vec<u64> = [0]
+    for i in 0..files { sums.push(sums[i] + 1_000_000_000 / (ranks[i] + 1)) }
+
+    // Spreading the measured counts evenly makes the totals match, whatever the seed.
+    let quota = shuffled(files, mut rng)
+    let imports: Vec<Vec<u64>> = []
+    for i in 0..files {
+        let count = IMPORTS[quota[i] * 100 / files]
+        let mine: Vec<u64> = []
+        if i < core_from {
+            // Two in three foundation files import only their neighbors.
+            let from = if i % 3 == 0 || i < NEARBY { 0u64 } else { i - NEARBY }
+            pick(sums, from, i, count, i, mut rng, mut mine)
+        } else if i < features_from {
+            mine.push(if i + 1 < features_from { i + 1 } else { core_from })
+            pick(sums, 0, core_from, count / 2, i, mut rng, mut mine)
+            pick(sums, core_from, features_from, count - std.num.min<u64>(count, count / 2 + 1), i, mut rng, mut mine)
+        } else {
+            pick(sums, core_from, features_from, 1, i, mut rng, mut mine)
+            pick(sums, 0, i, count - std.num.min<u64>(count, 1), i, mut rng, mut mine)
+        }
+        imports.push(move mine)
+    }
+
+    // Real projects have hardly any file that nothing imports, except where features begin.
+    let used: Vec<bool> = [false for _ in 0..files]
+    for mine in imports { for to in mine { used[to] = true } }
+    for i in 0..core_from {
+        if !used[i] { imports[core_from + rng.next() % (features_from - core_from)].push(i) }
+    }
+    for mine in mut imports { mine.sort() }
+    Graph { imports, core_from, features_from }
+}
+
+priv const NEARBY: u64 = 300
+
+/// Adds up to `count` different files from `from..to` to `mine`, popular ones more often. Never `me`.
+priv fn pick(sums: Vec<u64>, from: u64, to: u64, count: u64, me: u64, mut rng: redline.fixture.Mix, mut mine: Vec<u64>) {
+    if to <= from { return }
+    let want = std.num.min<u64>(count, (to - from) / 2)
+    let added: u64 = 0
+    // A repeat is drawn again. The limit is never reached in the standard project.
+    for _ in 0..want * 200 {
+        if added == want { return }
+        let at = sums[from] + rng.next() % (sums[to] - sums[from])
+        // The last file whose sum is not above `at`.
+        let (low, high): (u64, u64) = (from, to)
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if sums[middle] <= at { low = middle } else { high = middle }
+        }
+        if low != me && !mine.contains(low) {
+            mine.push(low)
+            added += 1
+        }
+    }
+}
+
+/// The numbers below `n` in a random order.
+pub fn shuffled(n: u64, mut rng: redline.fixture.Mix) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..n]
+    for i in 0..n {
+        let j = i + rng.next() % (n - i)
+        let (a, b): (u64, u64) = (out[i], out[j])
+        out[i] = b
+        out[j] = a
+    }
+    out
+}

@@ -192,6 +192,80 @@ class Topology(unittest.TestCase):
         self.assertEqual([c.percentile(range(1, 11), p) for p in (0, 50, 90, 99, 100)], [1, 5, 9, 9, 10])
 
 
+class Generated(unittest.TestCase):
+    SAMPLE = {"wall_ns": 1, "user_cpu_ns": 1, "system_cpu_ns": 1, "peak_rss_bytes": 1, "exit_status": 0}
+
+    def generate(self, answers):
+        """`answers`: the exit status and commit of each start of the generator."""
+        answers = iter(answers)
+
+        def generator(args, cwd):
+            os.mkdir(args[1])
+            status, commit = next(answers)
+            return dict(self.SAMPLE, exit_status=status), json.dumps({"commit": commit})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(c, "run", generator):
+            home, report = c.generate(tmp)
+            self.assertEqual(os.listdir(tmp), [os.path.basename(home)])
+            return report
+
+    def test_every_generation_must_give_the_recorded_project(self):
+        self.assertEqual(self.generate([(0, "a")] * 3)["commit"], "a")
+        for bad in ([(1, "a")] * 3, [(0, "a"), (0, "a"), (1, "a")], [(0, "a"), (-9, "a"), (0, "a")]):
+            with self.assertRaisesRegex(c.Stop, "not the recorded one"):
+                self.generate(bad)
+        with self.assertRaisesRegex(c.Stop, "same project every time"):
+            self.generate([(0, "a"), (0, "a"), (0, "b")])
+
+    def test_projects_take_turns_and_the_order_reverses(self):
+        facts = {"exit_status": 0, "errors": [], "files": 1, "lines": 1, "symbols": 1, "types": 1, "instantiations": 1}
+        text = "Files: 1\nLines: 1\nSymbols: 1\nTypes: 1\nInstantiations: 1\nMemory used: 1K\nParse time: 1s\nBind time: 1s\nCheck time: 1s\n"
+        projects = [({"name": n}, ([n], "/", facts, {}, {})) for n in "abc"]
+        started = []
+
+        def compiler(args, cwd):
+            started.append(args[0])
+            return dict(self.SAMPLE), text
+        with mock.patch.object(c, "run", compiler):
+            runs = c.time_in_turn(projects)
+        self.assertEqual("".join(started), "abccba" * c.RUNS + "abccba")
+        self.assertEqual([len(r) for r in runs.values()], [2 * (1 + c.RUNS)] * 3)
+        self.assertEqual(sorted(r["order"] for rs in runs.values() for r in rs), list(range(len(started))))
+        for status, wrong in ((-9, text), (0, text.replace("Types: 1", "Types: 2")), (0, "x.ts(1,1): error TS1: x\n" + text)):
+            with mock.patch.object(c, "run", lambda args, cwd: (dict(self.SAMPLE, exit_status=status), wrong)), self.assertRaises(c.Stop):
+                c.time_in_turn(projects)
+
+    def test_a_distant_or_unknown_peak_is_reported_and_is_not_a_limit(self):
+        peak = lambda v: {"cost": {"peak_rss_bytes": v and {"median": v}}}
+        self.assertEqual([c.peak_check(peak(v), peak(100))["investigate"] for v in (66, 67, 150, 151, None)], [True, False, False, True, None])
+        self.assertIsNone(c.peak_check(peak(100), peak(None))["ratio"])
+        self.assertEqual(len(c.LIMITS), 12)
+        self.assertFalse([row for row in c.LIMITS if "peak_rss_bytes" in row[2]])
+
+    def test_missing_one_limit_fails_and_still_writes_everything(self):
+        for within in (True, False):
+            with self.subTest(within=within), tempfile.TemporaryDirectory() as tmp:
+                rows = [{"measure": "Types", "within": True}, {"measure": "CPU time to check", "within": within}]
+                about = ([], "", {}, {}, {})
+                patches = [mock.patch.object(c, "ROOT", tmp), mock.patch.object(c, "STATE", tmp), mock.patch.object(c, "wait_until_quiet", lambda busy: ({"power_source": "ac", "power_mode": "automatic"}, 0.1)),
+                           mock.patch.object(c, "generate", lambda into: (into, {"commit": "a"})), mock.patch.object(c, "describe", lambda ref, home=None: about), mock.patch.object(c, "require_expected", lambda ref, facts: None),
+                           mock.patch.object(c, "time_in_turn", lambda described: {ref["name"]: [] for ref, _ in described}), mock.patch.object(c, "summarize", lambda ref, about, runs: {"name": ref["name"]}),
+                           mock.patch.object(c, "compare", lambda project, primary: rows), mock.patch.object(c, "peak_check", lambda project, primary: None), mock.patch.object(c, "to_markdown", lambda result: ""), mock.patch("builtins.print")]
+                for p in patches:
+                    p.start()
+                try:
+                    if within:
+                        c.measure(False)
+                    else:
+                        with self.assertRaisesRegex(c.Stop, "misses 1 of 12 limits: CPU time to check"):
+                            c.measure(False)
+                finally:
+                    for p in patches:
+                        p.stop()
+                with open(os.path.join(tmp, "results", "calibration.json"), encoding="utf-8") as f:
+                    result = json.load(f)
+                self.assertEqual((result["generated_passes"], [p["name"] for p in result["projects"]]), (within, ["element-web", "generated", "playwright"]))
+
+
 class KnownErrors(unittest.TestCase):
     ERRORS = ["a.ts(1,1) TS1", "a.ts(1,1) TS1"]
     # (exit status, whether the known errors are printed) that each version must never be accepted with

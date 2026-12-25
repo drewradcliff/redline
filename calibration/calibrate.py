@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Measures the reference projects that Redline's TypeScript fixture must resemble.
+"""Measures the reference projects that Redline's generated TypeScript project must resemble, and the
+generated project itself.
 
 usage: calibrate.py fetch                   download and install the references (network)
-       calibrate.py measure [--allow-busy]  check and measure them (no network), write results/
+       calibrate.py measure [--allow-busy]  generate the project, measure all three (no network), write
+                                            results/ and fail if a limit is not met
        calibrate.py accept                  record what they contain now as what is expected
        calibrate.py show FILE               print a result as Markdown
 
@@ -34,8 +36,10 @@ TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/1"
+SCHEMA = "redline.calibration/2"
 RUNS = 5
+GENERATIONS = 3
+PEAK_FACTOR = 1.5
 TIMEOUT_S = 300
 QUIET_WAIT_S = 600
 
@@ -458,9 +462,32 @@ def statistics(values):
     return {"count": len(values), "median": middle, "min": min(values), "max": max(values), "mad": median([abs(v - middle) for v in values])}
 
 
-def describe(ref):
-    """Everything about a reference that must be the same on every machine."""
-    home = check_reference(ref)
+def generate(into):
+    """Writes the project with build/generate-project several times. Each must be the recorded one.
+    Returns the first, and what the generator reported and cost."""
+    runs, reports = [], []
+    for n in range(GENERATIONS):
+        home = os.path.join(into, "generated-%d" % n)
+        sample, text = run([os.path.join(ROOT, "build", "generate-project"), home], into)
+        if sample["exit_status"] != 0:
+            raise Stop("the generated project is not the recorded one: run build/generate-project on a new directory to see why")
+        runs.append(dict(kind="generate", **sample))
+        reports.append(json.loads(text))
+        if n:
+            shutil.rmtree(home)
+    if any(r != reports[0] for r in reports):
+        raise Stop("the generator did not make the same project every time")
+    return os.path.join(into, "generated-0"), dict(reports[0], runs=runs, cpu_ns=statistics([r["user_cpu_ns"] + r["system_cpu_ns"] for r in runs]),
+                                                   wall_ns=statistics([r["wall_ns"] for r in runs]), peak_rss_bytes=statistics([r["peak_rss_bytes"] for r in runs]))
+
+
+GENERATED = {"name": "generated", "role": "candidate", "directory": "repo", "config": "tsconfig.json"}
+
+
+def describe(ref, home=None):
+    """Everything about a project that must be the same on every machine. `home` is where the
+    generated project is; a reference is in its own place, and checked first."""
+    home = home or check_reference(ref)
     args = [os.path.join(TYPESCRIPT, "lib", "tsc"), "-p", ref["config"], "--pretty", "false"]
     cwd = os.path.join(home, ref["directory"])
     counted, text = run(args + ["--extendedDiagnostics"], cwd)
@@ -488,22 +515,34 @@ def differences(facts, expected):
     return out
 
 
-def measure_reference(ref):
-    args, cwd, facts, content, graph = describe(ref)
+def require_expected(ref, facts):
     wrong = differences(facts, load("expected", ref["name"] + ".json"))
     if wrong:
-        raise Stop("%s is not the project that was calibrated, so nothing was timed:\n  %s\nIf its files were changed, delete .toolchain/calibration/%s* to install it again."
-                   % (ref["name"], "\n  ".join(wrong[:40]), ref["name"]))
-    load_before, runs = os.getloadavg()[0], []
+        raise Stop("%s is not the project that was calibrated, so nothing was timed:\n  %s\n%s"
+                   % (ref["name"], "\n  ".join(wrong[:40]), "If the generator was changed on purpose, run `calibrate.py accept`." if ref["name"] == "generated"
+                      else "If its files were changed, delete .toolchain/calibration/%s* to install it again." % ref["name"]))
+
+
+def time_in_turn(described):
+    """Runs the compiler on every project in turn, in the opposite order every other round, so that
+    heat and other work affect all of them alike. Returns each project's runs."""
+    runs, order = {ref["name"]: [] for ref, _ in described}, 0
     for kind, extra in (("plain", []), ("diagnostics", ["--extendedDiagnostics"])):
         for n in range(1 + RUNS):
-            sample, text = run(args + extra, cwd)
-            require_answer("%s, timed" % ref["name"], sample, text, facts["exit_status"], facts["errors"])
-            if extra:
-                sample.update(parse_diagnostics(text))
-                if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):
-                    raise Stop("%s: a timed run counted differently" % ref["name"])
-            runs.append(dict(kind=kind, warmup=n == 0, **sample))
+            for ref, (args, cwd, facts, _, _) in (described[::-1] if n % 2 else described):
+                sample, text = run(args + extra, cwd)
+                require_answer("%s, timed" % ref["name"], sample, text, facts["exit_status"], facts["errors"])
+                if extra:
+                    sample.update(parse_diagnostics(text))
+                    if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):
+                        raise Stop("%s: a timed run counted differently" % ref["name"])
+                runs[ref["name"]].append(dict(kind=kind, warmup=n == 0, order=order, **sample))
+                order += 1
+    return runs
+
+
+def summarize(ref, described, runs):
+    _, _, facts, content, graph = described
     plain = [r for r in runs if r["kind"] == "plain" and not r["warmup"]]
     counted = [r for r in runs if r["kind"] == "diagnostics" and not r["warmup"]]
     cost = {
@@ -515,17 +554,16 @@ def measure_reference(ref):
     }
     # Diagnostics only: the limits are on the totals, which are what a machine must supply.
     cost["median_per_1000_lines"] = {k: cost[k] and 1000 * cost[k]["median"] / facts["lines"] for k in ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")}
-    return {
-        "name": ref["name"], "role": ref["role"], "repository": ref["repository"], "version": ref["version"], "commit": ref["commit"],
-        "lockfile_sha256": ref["lockfile_sha256"], "known_errors": len(facts["errors"]),
+    return dict({k: ref.get(k) for k in ("name", "role", "repository", "version", "commit", "lockfile_sha256")}, **{
+        "known_errors": len(facts["errors"]),
         "complexity": dict({k: facts[k] for k in ("files", "lines", "symbols", "types", "instantiations", "inputs_sha256")},
                            types_per_1000_lines=1000 * facts["types"] / facts["lines"],
                            instantiations_per_1000_lines=1000 * facts["instantiations"] / facts["lines"],
                            files_by_origin=content["files_by_origin"], lines_by_origin=content["lines_by_origin"]),
         "topology": graph,
         "cost": cost,
-        "load_average_before": load_before, "load_average_after": os.getloadavg()[0], "runs": runs,
-    }
+        "runs": runs,
+    })
 
 
 # --- The limits from docs/design-typescript-workload.md --------------------------------------------
@@ -566,6 +604,13 @@ def compare(project, primary):
     return out
 
 
+def peak_check(project, primary):
+    """Peak memory has no limit yet, but one far from the primary's is worth looking into."""
+    got, want = project["cost"]["peak_rss_bytes"], primary["cost"]["peak_rss_bytes"]
+    ratio = got["median"] / want["median"] if got and want else None
+    return {"ratio": ratio, "investigate": None if ratio is None else not 1 / PEAK_FACTOR <= ratio <= PEAK_FACTOR}
+
+
 # --- Reporting -------------------------------------------------------------------------------------
 
 def wait_until_quiet(allow_busy):
@@ -586,19 +631,34 @@ def measure(allow_busy):
         warnings.append("Measured without waiting for the machine to be quiet: do not use these times.")
     if host["power_source"] == "battery" or host["power_mode"] == "low_power":
         warnings.append("Measured on battery or in low power mode.")
-    projects = [measure_reference(ref) for ref in load("references.json")["references"]]
+    # The generated project is measured next to the primary reference.
+    primary, *others = load("references.json")["references"]
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        home, generator = generate(tmp)
+        generated = dict(GENERATED, commit=generator["commit"])
+        described = [(primary, describe(primary)), (generated, describe(generated, home))] + [(ref, describe(ref)) for ref in others]
+        for ref, (_, _, facts, _, _) in described:
+            require_expected(ref, facts)
+        runs = time_in_turn(described)
+    projects = [summarize(ref, about, runs[ref["name"]]) for ref, about in described]
     result = {
         "schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),
-        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "warnings": warnings, "projects": projects,
+        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": os.getloadavg()[0], "warnings": warnings,
+        "generator": generator, "projects": projects,
         "against_primary": {p["name"]: compare(p, projects[0]) for p in projects[1:]},
+        "peak_against_primary": {p["name"]: peak_check(p, projects[0]) for p in projects[1:]},
     }
+    missed = [row["measure"] for row in result["against_primary"]["generated"] if not row["within"]]
+    result["generated_passes"] = not missed
     path = os.path.join(ROOT, "results", "calibration.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(to_json(result))
     print(to_markdown(result))
     print("Wrote results/calibration.json, with every raw run.")
+    if missed:
+        raise Stop("the generated project misses %d of %d limits: %s. Do not relax them: the design has to be reviewed." % (len(missed), len(LIMITS), ", ".join(missed)))
 
 
 def to_json(value):
@@ -663,18 +723,27 @@ def to_markdown(result):
         ("CPU time per 1,000 lines (diagnostic)", of(lambda v: "%.2f ms" % (v / 1e6), "cost", "median_per_1000_lines", "cpu_ns")),
         ("Compiler memory per 1,000 lines (diagnostic)", of(lambda v: "%.2f MiB" % (v / 2**20), "cost", "median_per_1000_lines", "live_heap_bytes")),
     ])
+    if "generator" in result:
+        g = result["generator"]
+        out += ["The generator wrote %s files, %s MB, in %s, with %s of CPU time and at most %s. This is preparation and is never timed as part of a workload." % (
+            whole(g["files"]), whole(g["bytes"] / 1e6), seconds(g["wall_ns"]), seconds(g["cpu_ns"]), memory(g["peak_rss_bytes"])), ""]
     for name, rows in result["against_primary"].items():
-        out += ["%s against %s, for information only:" % (name, projects[0]["name"]), "", "| Part | | %s | %s | Limit | Within |" % (name, projects[0]["name"]), "|---|---|---|---|---|---|"]
+        out += ["%s against %s, %s:" % (name, projects[0]["name"], "which must be within every limit" if name == "generated" else "for information only"), "", "| Part | | %s | %s | Limit | Within |" % (name, projects[0]["name"]), "|---|---|---|---|---|---|"]
         show = lambda r, v: "%.2f s" % (v / 1e9) if "CPU" in r["measure"] else mib(v) if "memory" in r["measure"] else percent(v) if "points" in r["limit"] else whole(v)
         out += ["| %s | %s | %s | %s | %s | %s |" % (r["part"], r["measure"], show(r, r["value"]), show(r, r["primary"]), r["limit"], "yes" if r["within"] else "**no**") for r in rows]
         out.append("")
+        peak = result.get("peak_against_primary", {}).get(name)
+        if peak:
+            out += ["Peak resident memory is %s. It has no limit." % ("not known" if peak["ratio"] is None else "%.2f times %s's%s" % (
+                peak["ratio"], projects[0]["name"], ", **which should be investigated**" if peak["investigate"] and name == "generated" else "")), ""]
     return "\n".join(out)
 
 
 def accept():
     require_tools()
-    for ref in load("references.json")["references"]:
-        facts = describe(ref)[2]
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        found = [(ref, describe(ref)[2]) for ref in load("references.json")["references"]] + [(GENERATED, describe(GENERATED, generate(tmp)[0])[2])]
+    for ref, facts in found:
         with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(facts, indent=2) + "\n")
         print("%s: %d files, %d types, %d errors" % (ref["name"], facts["files"], facts["types"], len(facts["errors"])))

@@ -1,0 +1,103 @@
+namespace redline.project_tests
+
+/// Small enough to generate in every test, with one package of each kind.
+priv const SMALL: redline.project.Shape = redline.project.Shape { sources: 120, tests: 24, packages: 12, declaration_lines: 4000, library_modules: 5, seed: 7 }
+
+/// The text of the one file at `path`.
+priv fn text_at(files: Vec<redline.project.packages.File>, path: str) -> str {
+    for f in files { if f.path == path { return f.text.clone() } }
+    ""
+}
+
+/// Changing the project needs new IDs here and a new calibration.
+test "the standard project is the recorded one, in Git and on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let made = redline.project.prepare(dir.path(), redline.project.STANDARD, "git", redline.testing.SEARCH_PATH)?
+        assert made.commit == redline.project.COMMIT
+        assert made.packages_sha256 == redline.project.PACKAGES_SHA256
+        // The packages are outside the repository, so no worktree has to copy them.
+        assert std.sys.Fs.exists(std.path.join(dir.path(), "node_modules/view-kit/index.js"))?
+        assert !std.sys.Fs.exists(std.path.join(made.repo, "node_modules"))?
+        assert made.git.run(made.repo, ["status", "--porcelain"])?.stdout.is_empty()
+    }
+}
+
+test "the shape and seed alone decide what is generated" {
+    let (one, two) = (redline.project.files(SMALL), redline.project.files(SMALL))
+    assert redline.project.digest(one.repo) == redline.project.digest(two.repo)
+    assert redline.project.digest(one.packages) == redline.project.digest(two.packages)
+    let other = redline.project.files(redline.project.Shape { seed: 8, ..SMALL })
+    assert redline.project.digest(one.repo) != redline.project.digest(other.repo)
+    assert redline.project.digest(one.packages) != redline.project.digest(other.packages)
+}
+
+test "every path is used once" {
+    let all = redline.project.files(SMALL)
+    for files in [all.repo, all.packages] {
+        let paths: Vec<str> = [f.path.clone() for f in files]
+        let count = paths.len()
+        paths.sort()
+        paths.dedup()
+        assert paths.len() == count
+        for f in files { assert !f.text.is_empty() && f.text.ends_with("\n") }
+    }
+}
+
+test "every package can be found, and each is used by the project or by another package" {
+    let all = redline.project.files(SMALL)
+    let used = ""
+    for f in all.repo { used.push(f.text) }
+    for f in all.packages { if f.path.ends_with("options.d.ts") || f.path.ends_with("options.ts") { used.push(f.text) } }
+    for k in 0..SMALL.packages {
+        let id = redline.project.packages.id_of(k)
+        assert text_at(all.packages, "${id.name}/package.json").contains("\"name\": \"${id.name}\"")
+        assert used.contains("from \"${id.name}\"")
+    }
+}
+
+test "names are unique" {
+    let names: Vec<str> = [redline.project.code.name_of(i).ty.clone() for i in 0..9000u64]
+    names.sort()
+    names.dedup()
+    assert names.len() == 9000
+    let packages: Vec<str> = [redline.project.packages.id_of(k).name.clone() for k in 0..redline.project.packages.MOST]
+    packages.sort()
+    packages.dedup()
+    assert packages.len() == redline.project.packages.MOST
+    let name = redline.project.code.name_of(26)
+    assert name.ty == "ArchivedAddress" && name.local == "archivedAddress" && name.file == "archived-address"
+}
+
+test "the import graph has a foundation, one cycle and features" {
+    let g = redline.project.graph.build(2000, 1)
+    assert g.core_from == 700 && g.features_from == 1380
+    for i in 0..2000u64 {
+        let mine = g.imports[i].clone()
+        for k in 0..mine.len() {
+            assert mine[k] != i && mine[k] < 2000
+            assert k == 0 || mine[k - 1] < mine[k]
+            // Only the core can be in a cycle: everything else imports lower numbers.
+            assert mine[k] < i || (i >= g.core_from && i < g.features_from && mine[k] < g.features_from)
+        }
+        if i >= g.core_from && i < g.features_from {
+            assert mine.contains(if i + 1 < g.features_from { i + 1 } else { g.core_from })
+        }
+    }
+}
+
+test "the digest is the one that `doctor` computes for a directory" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(std.path.join(dir.path(), "a"))?
+        redline.fixture.write_plain(std.path.join(dir.path(), "a/b.ts"), "one\n")?
+        redline.fixture.write_plain(std.path.join(dir.path(), "a.ts"), "two\n")?
+        let files: Vec<redline.project.packages.File> = [
+            redline.project.packages.File { path: "a/b.ts", text: "one\n" },
+            redline.project.packages.File { path: "a.ts", text: "two\n" },
+        ]
+        assert redline.toolchain.digest(dir.path()) == .Some(redline.project.digest(files))
+    }
+}

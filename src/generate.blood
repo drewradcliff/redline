@@ -1,0 +1,43 @@
+/// `build/generate-project DIR`: writes the TypeScript project to a new directory, for calibration
+/// and for looking at. A development tool: `redline` does not contain it.
+namespace redline.generate
+
+@derive(std.Json)
+struct Report {
+    commit: str
+    packages_sha256: str
+    /// Whether both are the ones recorded in `redline.project`.
+    expected: bool
+    files: u64
+    bytes: u64
+    shape: redline.project.Shape
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 || args[0].starts_with("-") {
+        std.sys.Stdio.eprintln("usage: generate-project DIR\n\nCreates DIR, which must not exist, and writes the TypeScript project to it.")
+        return 2
+    }
+    try {
+        // Creating the directory here is what makes it certain that nothing in it is anyone else's.
+        std.sys.Fs.create_dir(args[0])?
+        let root = std.sys.Fs.resolve(args[0])?
+        let .Some(git) = redline.platform.git(.None) else {
+            std.sys.Stdio.eprintln("generate-project: no working Git found")
+            return 2
+        }
+        let made = redline.project.prepare(root, redline.project.STANDARD, git.program, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")?
+        let expected = made.commit == redline.project.COMMIT && made.packages_sha256 == redline.project.PACKAGES_SHA256
+        let report = Report { commit: made.commit.clone(), packages_sha256: made.packages_sha256.clone(), expected, files: made.files, bytes: made.bytes, shape: redline.project.STANDARD }
+        std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report))?}\n")?
+        if expected { 0 } else {
+            std.sys.Stdio.eprintln("generate-project: this is not the recorded project. If that is intended, record both IDs in src/project/project.blood and calibrate again.")
+            1
+        }
+    } catch {
+        redline.exec.Failed { detail, .. } => { std.sys.Stdio.eprintln("generate-project: $detail"); 1 },
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("generate-project: cannot write the project: $kind"); 1 },
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("generate-project: cannot encode the report"); 1 },
+    }
+}
