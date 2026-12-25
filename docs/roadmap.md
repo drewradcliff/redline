@@ -11,17 +11,17 @@ The order matters: **a realistic workload comes before concurrency.** Running 20
 
 Today's fixture has 2,000 files, 3.7 MB of source and 16 edited files, with no dependencies, compilation or tests. Agents do run those: [checking their work](https://nilenso.github.io/swe-bench-pro-cost-token-time-analysis/reference.html) was 5% to 30% of their steps in one benchmark, depending on the model. They are a small share of the *time* agents spend, but they are what fills a machine's CPUs and memory. See [the evidence](research.md#what-agents-run).
 
-- Add a workload that edits code, checks types, builds and runs tests, including a failing test that a second edit fixes. TypeScript is the first candidate.
-- Generate its project and dependencies, with sizes based on real repositories and agent traces. Record where each size came from.
+- Add a workload that edits code, checks types, builds and runs tests, including a failing test that a second edit fixes. TypeScript is the first candidate: see [the proposed design](design-typescript-workload.md).
+- Generate its project and calibrate it against a pinned real one, on type complexity and dependency structure as well as size.
 - Pin its tools by version and checksum. Install them in a separate setup step, so that a run still needs no network.
 - Check every result exactly, as the Git workload does.
 - Keep the Git workload as its own benchmark, and add larger repositories to separate fixed costs from per-file costs.
 
-It is done when repeated runs on the same machine agree with each other, on macOS and on Linux, and its mix of work has been compared with real agent traces.
+This is **2.1**, done when it meets [the design's conditions](design-typescript-workload.md#done-when). **2.2** adds offline package installation, before any concurrency. A Python workload follows, before any claim about agents in general.
 
 ## Then
 
-- **3. Concurrent execution and scheduling.** `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead: without these, a concurrent result cannot be trusted. Add seeded model delays, reported apart from work.
+- **3. Concurrent execution and scheduling.** `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead: without these, a concurrent result cannot be trusted. Add an activity profile with idle periods, kept apart from the continuous workloads: they answer different questions.
 - **4. Resource telemetry.** CPU time and peak memory for each command ([Blood does not report them yet](https://github.com/anomalyco/blood/issues/5068), and Linux's peak memory [needs care](research.md#limitations)), disk activity, thermal state, and whether the machine is a container or virtual. Then `redline compare`, which refuses different workload versions and reports uncertainty.
 - **5. Saturation detection.** Find where throughput stops scaling, say which resource ran out, and test whether it holds in sustained runs.
 - **6. Benchmark scoring.** A score needs results from many machines first. So this starts with a separate public result format that lists every field allowed in it, for people to share by hand after seeing exactly what it holds.

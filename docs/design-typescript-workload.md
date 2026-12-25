@@ -1,0 +1,258 @@
+# Design: a TypeScript edit-and-verify workload
+
+**Status: revised proposal, awaiting review. Nothing here is built.** Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Language | TypeScript first. Python follows, before any claim about agents in general |
+| Package installation | Milestone 2.2, before concurrent agents |
+| Tool parallelism | Each tool's defaults. A bounded profile comes later and is [designed for now](#parallelism) |
+| Step names | Every step has a [stable ID](#steps), separate from its category |
+| Fixture realism | [Calibrated](#calibration) against a pinned real project, not only sized like one |
+| Repeatability | A [defined limit](#repeatability) of 5% over five runs |
+
+## What it measures
+
+The local work that loads a machine when an agent changes code: checking types, running tests and building, around the Git operations Redline already times.
+
+**It measures peak computational throughput, not agent activity.** Steps run back to back. A real agent [waits much of the time](research.md#what-agents-run) for a model or a person, and its machine is idle meanwhile. So:
+
+- Results carry `activity: "continuous"`. Milestone 3 adds a separate activity profile with idle periods, and the two are never merged or compared.
+- A future concurrent result from this workload may say "8 continuously working agents", never just "8 agents".
+- A machine could support many more real agents than continuous ones. By how much is a question for the activity profile.
+
+## Steps
+
+One iteration, in a new worktree:
+
+| # | Step ID | Category | What happens | How it is checked |
+|---|---|---|---|---|
+| 1 | `create-worktree` | `worktree_add` | As in the Git workload | As in the Git workload |
+| 2 | `find-code` | `search` | Find the function to change | Exact output |
+| 3 | `change-type` | `edit` | Change a type other modules use | File changed |
+| 4 | `typecheck-broken` | `typecheck` | **Fails** | Exit status and exact errors |
+| 5 | `fix-type` | `edit` | Fix the type, leaving a logic bug | File changed |
+| 6 | `typecheck-fixed` | `typecheck` | Passes | Exit status and no output |
+| 7 | `test-one-broken` | `test` | One test file **fails** | Exact passing and failing tests |
+| 8 | `fix-logic` | `edit` | Fix the bug | File changed |
+| 9 | `test-one-fixed` | `test` | Passes | As above |
+| 10 | `test-related` | `test` | 60 test files pass | As above |
+| 11 | `build` | `build` | Bundle the project | SHA-256 of the output |
+| 12 | `review-diff` | `diff` | As in the Git workload | The whole patch |
+| 13 | `remove-worktree` | `worktree_remove` | As in the Git workload | As in the Git workload |
+
+Rules for step IDs:
+
+- An ID is unique within a workload. Samples and summaries are kept per ID, so failing and passing type checks are never pooled.
+- An ID never changes meaning and is never reused. Changing what a step does needs a new ID and a new workload version.
+- The category only groups steps for reading. No statistic pools steps by category.
+
+This changes the result format, so the schema becomes `redline.result/2`, with `step` and `category` instead of `operation`. The Git workload's IDs are its present operation names. What it times does not change, so its version stays at 1.
+
+## Where the time goes
+
+*Prototype*, with 2,000 source files, 279,000 lines and 400 test files. The median of five runs of six iterations:
+
+| Step | Median | Share |
+|---|---|---|
+| `test-related` | 2,778 ms | **74%** |
+| Type checks, both | 381 ms | 10% |
+| Worktree, both | 271 ms | 7% |
+| `test-one`, both | 189 ms | 5% |
+| `review-diff`, `build` and `find-code` | 119 ms | 3% |
+| Edits, all three | 1 ms | 0% |
+
+**The total is mostly a measure of running tests, and this distribution is expected to change.** The prototype's code is too easy to type-check. If type checks cost what they do in the reference project (1.36 s each) and nothing else changed, an iteration would take about 6 s: 46% `test-related` and 45% type checks. Tests should also get slower once modules import each other as much as real ones do.
+
+### Why this mix
+
+- **Both narrow and wide test runs appear.** In [the SWE-bench Pro analysis](https://nilenso.github.io/swe-bench-pro-cost-token-time-analysis/reference.html), commands naming a specific test were outnumbered by other test commands for all four models. Those others include both whole suites and single files, so the source does not say how many files agents usually run.
+- **60 files is therefore a compromise, not a measured value.** In the reference project, the median source file is imported directly by one test file and reached indirectly by 694 of 862. One would ignore broad runs. At the prototype's rate, all 400 would take about 18 s and leave little else visible.
+- **One round of failing and passing** sits inside the observed range, from under one to about six rounds of editing and checking per task.
+
+### How the mix will be validated
+
+1. **Per-step results come first.** The total is labeled as the time for this fixed script, never as a score.
+2. **Measure it at 15, 60 and 400 test files** on at least two different machines. If the ratio between two machines' totals moves by more than 10% across the three, the total must not be used to compare machines.
+3. **Compare the cost per test file** with the reference project's own tests. This has not been measured yet, and it is the largest unknown.
+4. **Publish the distribution again** after calibration. If one step still exceeds 60%, review the mix before version 1 is fixed.
+
+## Tools
+
+| Tool | Version | Why |
+|---|---|---|
+| [TypeScript](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) | 7.1.2 | One native program per platform |
+| [Node.js](https://nodejs.org) | 24.24.0 | Long-term support, with a built-in test runner that needs no packages |
+| [esbuild](https://esbuild.github.io) | 0.28.2 | One native program per platform |
+
+All three publish builds for macOS ARM64, Linux x86-64 and Linux ARM64. `make tools` downloads them into `.toolchain` and checks them against hashes stored in this repository, as `make setup` does for Blood. The `redline` program itself never uses the network.
+
+## Parallelism
+
+The primary profile, `default`, passes no parallelism options, because that is how agents run these tools. **One agent can then nearly fill a machine.** *Prototype:*
+
+| Command | Setting | Wall | CPU | CPUs kept busy |
+|---|---|---|---|---|
+| Type-check the reference project | default (4 checkers) | 1.36 s | 7.26 s | 5.3 |
+| | `--checkers 8` | 1.34 s | 10.19 s | 7.6 |
+| | `--checkers 1` | 2.40 s | 5.05 s | 2.1 |
+| | `--singleThreaded` | 2.75 s | 3.64 s | 1.3 |
+| | `GOMAXPROCS=1` | 5.15 s | 5.15 s | 1.0 |
+| 60 test files | default (9 at once) | 2.78 s | 25.75 s | 9.3 |
+| | `--test-concurrency=4` | 3.07 s | 22.59 s | 7.3 |
+| | `--test-concurrency=1` | 8.71 s | 16.32 s | 1.9 |
+
+A later `bounded` profile will limit each tool to a set number of CPUs. The table shows why flags alone cannot do that: one checker, or one test file at a time, still used two CPUs. Runtime settings such as `GOMAXPROCS` can, but one CPU then took almost twice as long as `--singleThreaded`. The profile must confirm its limit by measuring it. Results from different profiles are never compared.
+
+Every result records:
+
+| Field | Source |
+|---|---|
+| `profile` | `default` or, later, `bounded` |
+| Logical, performance and efficiency CPUs | As today |
+| CPUs available to the process | Node's `os.availableParallelism()`, which can be lower than the machine's count |
+| Requested workers per tool | The option passed, or null for the default |
+| Effective workers per tool | The tool's documented rule applied to this machine, marked `derived`: 4 checkers; [one fewer test file at a time](https://nodejs.org/docs/latest-v24.x/api/cli.html#--test-concurrency) than available CPUs |
+| CPUs kept busy per step | CPU time divided by wall time, marked `measured`. Null until [Blood reports CPU time](https://github.com/anomalyco/blood/issues/5068) |
+
+## The project
+
+Its size comes from nine projects used by published agent benchmarks:
+
+| | Median of nine | Fixture |
+|---|---|---|
+| Source files | 2,126 | 2,000 |
+| Source lines | 290,000 | 290,000 |
+| Test files | 391 | 400 |
+
+They range from 31 to 15,424 source files, so 250-file and 8,000-file versions should follow. The generator is written in Blood, with a fixed seed and an expected commit ID, like the Git fixture.
+
+<details><summary>The nine projects, measured 2026-12-24</summary>
+
+| Project | Source files | Source lines | Test files | Imports per file |
+|---|---|---|---|---|
+| coder/code-server | 31 | 5,205 | 57 | 5.1 |
+| tailwindlabs/tailwindcss | 200 | 45,039 | 130 | 3.7 |
+| darkreader/darkreader | 228 | 25,639 | 45 | 3.9 |
+| tutao/tutanota | 1,570 | 379,285 | 372 | 9.7 |
+| element-hq/element-web | 2,126 | 289,913 | 1,274 | 6.4 |
+| mui/material-ui | 3,660 | 203,022 | 391 | 3.6 |
+| angular/angular | 3,764 | 531,125 | 2,096 | 3.5 |
+| microsoft/vscode | 10,601 | 3,193,575 | 5,353 | 12.2 |
+| ProtonMail/WebClients | 15,424 | 1,469,559 | 4,393 | 7.1 |
+
+Counts cover `.ts`, `.tsx`, `.mts` and `.cts` files in the whole repository, without `.d.ts` files. Test files are recognized by name, so the split is approximate. The benchmarks are SWE-bench Pro, SWE-PolyBench and Multi-SWE-bench.
+
+</details>
+
+## Calibration
+
+Matching file and line counts is not enough. The prototype roughly did, and was still far too simple. CPU times are medians of five:
+
+| | Generated (*prototype*) | element-web | Playwright |
+|---|---|---|---|
+| **Type complexity** | | | |
+| Lines checked, libraries included | 338,901 | 938,183 | 593,263 |
+| Types per 1,000 lines | 511 | 1,127 | 996 |
+| Type instantiations per 1,000 lines | 372 | **5,886** | 1,761 |
+| CPU time to check | 1.17 s | **7.26 s** | 2.28 s |
+| Compiler memory | 261 MiB | 1,067 MiB | 498 MiB |
+| **Dependency topology** | | | |
+| Imports per source file, median / 99th percentile | 6 / 9 | 3 / 32 | 3 / 28 |
+| Files importing a source file, median / 99th percentile | 4 / 22 | 2 / 85 | 2 / 46 |
+| Files in import cycles | 0% | 32% | 34% |
+| Longest dependency chain | 11 | 20 | 36 |
+| Files affected by changing one, median | 12 of 2,001 | **1,660 of 2,358** | 94 of 715 |
+
+Real projects have a few very widely imported files, large import cycles and heavy generic types. The generator needs all three.
+
+### References
+
+| | Project | Version | Commit |
+|---|---|---|---|
+| Primary | [element-web](https://github.com/element-hq/element-web) | v1.12.38 | `61a61fea4fe40a2286908069f552eba017a25519` |
+| Second opinion | [Playwright](https://github.com/microsoft/playwright) | v1.66.1 | `4222ebe7f99e30789ee65f29b14ac9f29f7ff9bd` |
+
+element-web is the median project above by source files and lines, and is used by SWE-bench Pro. Playwright is one of the projects Microsoft uses to benchmark TypeScript 7. The generator is tuned to element-web only. Playwright shows whether it has been fitted too closely to one project.
+
+### Procedure
+
+`make calibrate` will do this. It needs the network, so it is never part of a benchmark run or of `make verify`.
+
+1. Fetch each reference at its exact commit, into a directory that Git ignores. Nothing from them is copied into Redline.
+2. Install packages from the project's own lockfile, with a pinned package manager and **install scripts disabled**.
+3. Check types with the pinned TypeScript, using a Redline configuration file that points element-web's sibling packages at their source. Without it they would need building first.
+4. Require the exact known list of errors: 124 for element-web and 13 for Playwright in the prototype. They come from files the projects generate and from the newer compiler. A different list means a different setup, and stops the comparison.
+5. Collect type counts from `tsc --extendedDiagnostics`, the import graph from `tsc --explainFiles`, and CPU time and wall time as medians of five runs after one warmup.
+6. Write one report covering all three projects, with versions, commits and the machine.
+
+### What must match
+
+The generator passes when, against element-web on the same machine:
+
+- types and instantiations per 1,000 lines, CPU time to check and compiler memory are each within a factor of 1.5;
+- the median, 90th and 99th percentiles of imports and importers are each within a factor of 1.5, or within 2 files;
+- the share of files in cycles is within 10 percentage points;
+- the median share of files affected by a change is within 15 percentage points.
+
+The same figures against Playwright are published, but do not decide the result. If the generator cannot meet a limit, the design comes back for review. The limit is not quietly relaxed.
+
+## Repeatability
+
+For five runs *r*, each with *n* = 20 measured iterations *i*, let *x(r,i,s)* be the time of step *s*. The total counts as a step.
+
+- Run median: *m(r,s)* = median over *i* of *x(r,i,s)*
+- Center: *c(s)* = median over *r* of *m(r,s)*
+- **Spread: *D(s)* = (max over *r* of *m(r,s)* − min over *r* of *m(r,s)*) / *c(s)***
+
+The workload is repeatable on a machine when *D(s)* ≤ 0.05 for the total **and** for every step with *c(s)* ≥ 100 ms. Shorter steps have *D(s)* published and are marked unsuitable for comparing machines when it exceeds 0.05. The spread within a run is reported as the median absolute deviation, as today.
+
+*Prototype*, with *n* = 6, on a machine in normal use, so not following the protocol below: the total had *D* = 1.2% and `test-related` 1.1%. **The two type checks had 6.5% and 6.4%, and would fail.** They took 190 ms each, and should become longer and steadier after calibration. If they do not, the limit has done its job.
+
+### Protocol
+
+1. Use a physical machine on mains power, with no other work running. Shared CI machines do not count.
+2. Before each run, wait until the one-minute load average is below a quarter of the logical CPUs. Stop if that takes over 10 minutes.
+3. Start five separate `redline run` processes one after another, each creating its own fixture and doing 3 warmup and 20 measured iterations.
+4. Keep every run. If one fails or is interrupted, the set is void: say so, and start a new set of five.
+5. Do not repeat sets until one passes. Publish every set attempted, with its run medians in order, so that drift from heat shows.
+6. Do this once on macOS and once on Linux.
+
+This shows that one machine agrees with itself. It does not show how large a difference between two machines must be to matter.
+
+## Changes to Redline
+
+- `redline run --workload git|typescript`. Git stays the default until this workload is validated.
+- Steps belong to a workload, instead of one fixed list.
+- `redline.exec` accepts an expected nonzero exit status.
+- `doctor` reports whether the tools are installed and match their hashes.
+
+## Limits
+
+- **One language.** In TraceLab's sessions, mostly Python, TypeScript tools hardly appear. TypeScript comes first because its tools can be pinned identically on every platform, not because agents use it most.
+- **No package installation** until milestone 2.2, though a new worktree has no `node_modules` and installing them could cost more than anything here.
+- **Node's test runner**, not Vitest or Jest, which many projects use.
+- **Synthetic code**, however well calibrated.
+
+## Done when
+
+1. The generator passes [calibration](#what-must-match).
+2. The workload passes [repeatability](#repeatability) on macOS and on Linux.
+3. The [mix](#how-the-mix-will-be-validated) has been validated and its distribution published.
+4. All three platforms produce the same type errors, test results and bundle.
+5. Every check has a test in which the tool gives a wrong answer and Redline notices.
+
+## Implementation, in small pull requests
+
+| PR | Contents | Why in this order |
+|---|---|---|
+| 1 | Step IDs and categories, and schema 2, for the Git workload only | Changes the format before a second workload depends on it |
+| 2 | `make tools`, tool checks in `doctor`, expected exit statuses | Small, and needed by everything after |
+| 3 | `make calibrate` and a report on the two references | Fixes the target before there is a generator to favor |
+| 4 | The project generator, until it passes calibration | The riskiest part. If it fails, little has been built on it |
+| 5 | The workload, `--workload`, parallelism metadata, and tests with tools that lie | Needs all of the above |
+| 6 | Repeatability and mix results on macOS and Linux | Decides whether version 1 is fixed |
+
+Milestone 2.2, offline package installation, gets its own design afterwards.
