@@ -9,7 +9,7 @@ pub struct Report {
     pub host: redline.platform.Host
     pub storage: redline.platform.Storage
     pub git: Option<redline.platform.Git>
-    /// The pinned tools for development workloads. No workload uses them yet, so `ready` ignores them.
+    /// The pinned tools for development workloads. Only the experimental one uses them, so `ready` ignores them.
     pub tools: Vec<redline.toolchain.Tool>
     pub problems: Vec<str>
 }
@@ -82,7 +82,7 @@ pub fn tools_text(tools: [redline.toolchain.Tool]) -> str {
         }
     }
     if missing || !modified.is_empty() || !unusable.is_empty() { out.push("\n") }
-    if missing { out.push("  note: run `make tools`, then `redline doctor` from the repository's root. No workload needs these tools yet.\n") }
+    if missing { out.push("  note: run `make tools`, then `redline doctor` from the repository's root. Only `redline run --workload typescript` needs these tools.\n") }
     if !modified.is_empty() { out.push("  note: run `make repair-tools` to replace $modified. Do not use the files there now.\n") }
     if !unusable.is_empty() { out.push("  note: run `make repair-tools` in case $unusable lost permission to run. If that changes nothing, this system cannot run it.\n") }
     out

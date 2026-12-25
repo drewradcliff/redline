@@ -13,7 +13,7 @@ pub const VERSION: u64 = 1
 /// category, so no statistic may be computed over one.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Category { WorktreeAdd, Search, Edit, Diff, WorktreeRemove }
+pub enum Category { WorktreeAdd, Search, Edit, Typecheck, Diff, WorktreeRemove }
 
 /// One step of a workload. `id` is unique within the workload and permanent: a step that changes
 /// what it does gets a new ID, and an old ID is never used again.
@@ -67,19 +67,22 @@ pub struct Iteration {
 /// happens, the worktree is gone afterwards or the iteration reports why it is not.
 pub fn run(f: redline.fixture.Fixture, slot: str, stop: () -> bool) -> Iteration needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let tree = std.path.join(std.path.join(f.root, "worktrees"), slot)
+    iterate(STEPS, stop, { (id: str) -> Result<u64, redline.exec.Failed> => try { .Ok(perform(f, tree, id)?) } catch { e => .Err(e) } }, { => discard(f.git, f.repo, tree) })
+}
+
+/// Performs `steps` in order until one fails or `stop` says to. `perform` answers how long a step
+/// took, once its result has been checked. `clean` removes what an unfinished iteration left.
+pub fn iterate(steps: [Step], stop: () -> bool, perform: (str) -> Result<u64, redline.exec.Failed>, clean: () -> Option<Failure>) -> Iteration {
     let samples: Vec<Sample> = []
-    for step in STEPS {
-        if stop() {
-            return Iteration { outcome: .Interrupted, samples, failure: discard(f, tree) }
-        }
-        let failed: Option<redline.exec.Failed> = try {
-            samples.push(Sample { step: step.id.clone(), category: step.category, duration_ns: perform(f, tree, step.id)? })
-            .None
-        } catch { e => .Some(e) }
-        if failed is .Some(e) {
-            let _ = discard(f, tree)
-            let failure = Failure { step: step.id.clone(), category: .Some(step.category), reason: e.reason.code(), detail: e.detail.clone() }
-            return Iteration { outcome: .Failed, samples, failure: .Some(failure), said: e.said.clone() }
+    for step in steps {
+        if stop() { return Iteration { outcome: .Interrupted, samples, failure: clean() } }
+        match perform(step.id) {
+            .Ok(duration_ns) => samples.push(Sample { step: step.id.clone(), category: step.category, duration_ns }),
+            .Err(e) => {
+                let _ = clean()
+                let failure = Failure { step: step.id.clone(), category: .Some(step.category), reason: e.reason.code(), detail: e.detail.clone() }
+                return Iteration { outcome: .Failed, samples, failure: .Some(failure), said: e.said.clone() }
+            },
         }
     }
     Iteration { outcome: .Completed, samples }
@@ -87,17 +90,18 @@ pub fn run(f: redline.fixture.Fixture, slot: str, stop: () -> bool) -> Iteration
 
 /// Performs and times the step `id`, then checks its result outside the timed region.
 priv fn perform(f: redline.fixture.Fixture, tree: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
-    if id == "worktree_add" { return add(f, tree)? }
+    if id == "worktree_add" { return add(f.git, f.repo, f.commit, tree)? }
     if id == "search" { return search(f, tree)? }
     if id == "edit" { return edit(f, tree)? }
     if id == "diff" { return diff(f, tree)? }
-    remove(f, tree)?
+    remove(f.git, f.repo, tree)?
 }
 
-priv fn add(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
-    let done = f.git.run(f.repo, ["worktree", "add", "--quiet", "--detach", tree.clone(), f.commit.clone()])?
+/// Creates the worktree `tree` of `repo` at `commit`.
+pub fn add(git: redline.exec.Tool, repo: str, commit: str, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = git.run(repo, ["worktree", "add", "--quiet", "--detach", tree.clone(), commit.clone()])?
     require(exists(std.path.join(tree, ".git"))?, "the worktree was not created")?
-    settle(f, tree)?
+    settle(repo, tree)?
     done.elapsed_ns
 }
 
@@ -106,9 +110,9 @@ priv fn add(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, st
 /// checkout `diff` would take up to three times longer depending on where in a second the checkout
 /// fell. Dating the index two seconds ahead gives the state any later index refresh leaves behind.
 /// Edits still show, because each one changes its file's size.
-priv fn settle(f: redline.fixture.Fixture, tree: str) needs { std.sys.Fs, std.sys.Clock } fails { redline.exec.Failed } {
+priv fn settle(repo: str, tree: str) needs { std.sys.Fs, std.sys.Clock } fails { redline.exec.Failed } {
     let slot = std.path.file_name_in(std.path.host_flavor(), tree) ?? ""
-    let index = std.path.join(f.repo, ".git/worktrees/$slot/index")
+    let index = std.path.join(repo, ".git/worktrees/$slot/index")
     let ahead = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 2_000_000_000 }
     try { std.sys.Fs.set_times(index, .Omit, .At(ahead))? } catch {
         std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "dating the worktree's index: $kind" },
@@ -149,8 +153,8 @@ priv fn diff(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Proce
     done.elapsed_ns
 }
 
-priv fn remove(f: redline.fixture.Fixture, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
-    let done = f.git.run(f.repo, ["worktree", "remove", "--force", tree.clone()])?
+pub fn remove(git: redline.exec.Tool, repo: str, tree: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = git.run(repo, ["worktree", "remove", "--force", tree.clone()])?
     require(!exists(tree)?, "the worktree directory is still there")?
     done.elapsed_ns
 }
@@ -181,10 +185,10 @@ priv fn index_matches(got: str, want: str) -> bool {
 }
 
 /// Removes a worktree an unfinished iteration left, untimed. Answers why it could not.
-priv fn discard(f: redline.fixture.Fixture, tree: str) -> Option<Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn discard(git: redline.exec.Tool, repo: str, tree: str) -> Option<Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     try {
         std.sys.Fs.remove_tree(tree)?
-        let _ = f.git.run(f.repo, ["worktree", "prune", "--expire=now"])?
+        let _ = git.run(repo, ["worktree", "prune", "--expire=now"])?
         .None
     } catch {
         std.sys.IoError { kind, .. } => .Some(Failure { step: "cleanup", category: .None, reason: "io_error", detail: "removing the worktree: $kind" }),
@@ -198,6 +202,6 @@ priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { redline.exec.Fail
     }
 }
 
-priv fn require(ok: bool, detail: str) fails { redline.exec.Failed } {
+pub fn require(ok: bool, detail: str) fails { redline.exec.Failed } {
     if !ok { fail redline.exec.Failed { reason: .Incorrect, detail: detail.clone() } }
 }

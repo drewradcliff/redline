@@ -3,11 +3,13 @@
 Redline is one Blood package with no third-party dependencies and no native helper.
 
 ```
-main ─ cli ─┬─ doctor ─ toolchain ─┐
-            └─ runner ─┬─ worktree ─┼─ exec ─ Git and system tools
-                       ├─ fixture ──┤
-                       ├─ platform ─┘
-                       └─ report ─ stats
+main ─ cli ─┬─ doctor ─ toolchain ────┐
+            └─ runner ─┬─ worktree ───┼─ exec ─ Git, pinned and system tools
+                       ├─ typescript ─┤
+                       ├─ fixture ────┤
+                       ├─ project ────┤
+                       ├─ platform ───┘
+                       └─ report, typescript_report ─ stats
 ```
 
 | Module in `src/` | Responsibility |
@@ -17,9 +19,11 @@ main ─ cli ─┬─ doctor ─ toolchain ─┐
 | `doctor` | Describes the machine and names anything that would stop a run |
 | `runner` | Owns the workspace, signals and the order of a run |
 | `fixture` | Generates the repository and the answers the workload must produce |
-| `project/` | Generates the TypeScript project: its import graph, modules, tests and packages. No workload uses it yet |
+| `project/` | Generates the TypeScript project: its import graph, modules, tests and packages. The TypeScript workload uses it |
 | `generate` | A second program, `build/generate-project`, that writes that project to a new directory for `make calibrate` |
-| `worktree` | The workload: five steps, each timed and then checked |
+| `worktree` | The Git workload: five steps, each timed and then checked. Also the loop over steps that both workloads use |
+| `typescript` | The experimental TypeScript workload: seven steps, the edit they make and the errors it must cause |
+| `typescript_report` | That workload's own result document |
 | `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
 | `stats` | Median, minimum, maximum and median absolute deviation |
@@ -50,4 +54,9 @@ main ─ cli ─┬─ doctor ─ toolchain ─┐
 
 `worktree.run(fixture, slot, stop)` changes nothing but its own worktree directory, returns its samples and holds no global state. Running several agents means calling it with different slots from Blood tasks. Three things still need work: Git locks parts of the shared repository while adding and removing worktrees, `stop` consumes a signal so only one caller may poll it, and samples will need start times.
 
-No general workload interface exists yet. The second workload should decide its shape.
+## Two workloads
+
+`runner` calls each workload by name. There is no general workload interface: the two share functions, and nothing is registered or looked up.
+
+- **Shared:** the workspace, signals and the order of a run (`runner`); stopping, failing and cleaning up between steps (`worktree.iterate`); creating and removing worktrees; summaries.
+- **Separate:** the steps and their checks, the fixture, and the result document. The TypeScript workload is unfinished, so its document has its own schema and the Git workload's could stay exactly as it was.

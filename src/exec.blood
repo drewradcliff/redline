@@ -45,10 +45,12 @@ pub fn Reason.code(r: Reason) -> str {
     }
 }
 
-/// The wall time from just before the spawn to just after the reap, and the child's stdout.
+/// The wall time from just before the spawn to just after the reap, and what the child printed.
 pub struct Timed {
     pub elapsed_ns: u64
     pub stdout: str
+    /// Like [[Failed.said]], it can hold anything, so never put it in a result.
+    pub stderr: str
 }
 
 /// How children run: the program, its whole environment, and its time limit.
@@ -91,7 +93,7 @@ pub fn Tool.run_expecting(tool: Tool, cwd: str, args: [str], status: u8) -> Time
         if status == 0 { fail Failed { reason: .Exit, detail: "$what: ${out.status}", said: first_line(out.stderr) } }
         fail Failed { reason: .Unexpected, detail: "$what: ${out.status}, expected code($status)", said: first_line(out.stderr) }
     }
-    Timed { elapsed_ns, stdout: out.stdout }
+    Timed { elapsed_ns, stdout: out.stdout, stderr: out.stderr }
 }
 
 /// The tool's name and first two arguments: enough to identify a step in an error message.

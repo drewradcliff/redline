@@ -12,6 +12,7 @@ make tools     # once: the pinned TypeScript, Node.js and esbuild, into .toolcha
 make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
+make check-typescript  # after changing src/typescript.blood: the workload with the pinned tools
 make check-project  # after changing src/project: types, tests and bundling of the generated project
 make calibrate      # after changing src/project: compares it with two real projects (downloads them once)
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
@@ -32,7 +33,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 2. Check every operation's result. A failure is reported as a failure and never becomes a sample.
 3. Keep every raw sample in the JSON, and never drop outliers.
 4. An unknown fact is null, never zero or a guess.
-5. Changing the fixture, the steps, their order or what is timed needs a new `VERSION` in `src/worktree.blood`. Results from different versions are not comparable. A step ID is never reused or given a new meaning, and no statistic is computed over a category.
+5. Changing the fixture, the steps, their order or what is timed needs a new `VERSION` in `src/worktree.blood`. The experimental TypeScript workload has no version yet. Results from different versions are not comparable. A step ID is never reused or given a new meaning, and no statistic is computed over a category.
 6. Say what was observed. A slow operation does not show why it was slow.
 7. Do not run benchmarks while anything else is running, tests included.
 8. Never write a benchmark number that did not come from a real run.

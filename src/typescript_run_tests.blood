@@ -1,0 +1,148 @@
+/// Whole runs of the TypeScript workload, with installed tools that are scripts.
+namespace redline.typescript_run_tests
+
+/// Installs `pin` in `dir` as a script that runs `body`, and returns the pin for those files.
+priv fn installed(dir: str, pin: redline.toolchain.Pin) -> redline.toolchain.Pin needs { std.sys.Fs } {
+    let sum = redline.toolchain.digest(std.path.join(dir, "${pin.name}-${pin.version}")) ?? ""
+    redline.toolchain.Pin { macos_arm64: sum.clone(), linux_x86_64: sum.clone(), linux_arm64: sum.clone(), ..pin.clone() }
+}
+
+/// A quick run in `dir`, whose tools are in `tools` and whose compiler first runs `body`.
+priv fn small(dir: str, tools: str, body: str) -> redline.runner.TypeScript needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pins = redline.toolchain.PINS
+    std.sys.Fs.make_dir_all(std.path.join(tools, "typescript-7.1.2/lib"))?
+    std.sys.Fs.make_dir_all(std.path.join(tools, "node-24.24.0/bin"))?
+    redline.testing.fake_compiler(redline.toolchain.program(tools, pins, "typescript"), body)?
+    redline.testing.write_program(redline.toolchain.program(tools, pins, "node"), "if [ \"$$1\" = --version ]; then echo v24.24.0; else echo 6; fi\n")?
+    redline.runner.TypeScript {
+        iterations: 2,
+        warmup: 1,
+        workdir: dir.clone(),
+        toolchain: tools.clone(),
+        pins: [installed(tools, pins[0]), installed(tools, pins[1]), pins[2].clone()],
+        shape: redline.testing.SMALL_PROJECT,
+        commit: "",
+        packages_sha256: "",
+        diagnostics: redline.testing.ERRORS,
+    }
+}
+
+/// The result, or why there is none.
+priv fn outcome(c: redline.runner.TypeScript) -> Result<redline.typescript_report.Result, str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio } {
+    try { .Ok(redline.runner.run_typescript(c)?) } catch { redline.runner.Unready { message } => .Err(message) }
+}
+
+test "a run is marked experimental and keeps each step's samples apart" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let .Ok(r) = outcome(small(dir.path(), tools.path(), "")?) else { assert false; return }
+        assert r.status is .Completed && r.iterations.len() == 3 && r.iterations[0].warmup
+        assert r.workload.experimental && r.workload.version is .None && r.warnings[0] == redline.typescript_report.EXPERIMENTAL
+        assert r.setup.fixture_ns > 0 && r.fixture.commit.len() == 40 && r.fixture.packages_sha256.len() == 64
+        assert r.parallelism.available_parallelism == .Some(6)
+        let rows: Vec<str> = [row.step.clone() for row in r.summary]
+        assert rows == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "remove-worktree", "total"]
+        for row in r.summary { assert row.statistics.samples == 2 }
+        // The two type checks share a category and are never pooled.
+        assert r.summary[3].category == r.summary[5].category
+        assert r.resources.len() == 2 && r.resources[0].step == "typecheck-broken" && r.resources[1].step == "typecheck-fixed"
+        for unknown in r.resources { assert unknown.cpu_time_ns is .None && unknown.cpus_kept_busy is .None && unknown.peak_rss_bytes is .None }
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+
+        let json = redline.typescript_report.to_json(r)?
+        assert std.json.decode<redline.typescript_report.Result>(json)? == r
+        for part in ["\"schema\": \"redline.experimental.typescript/0\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
+        for text in [json, redline.typescript_report.to_text(r)] { assert !text.contains(dir.path()) && !text.contains(tools.path()) }
+        assert redline.typescript_report.to_text(r).contains("EXPERIMENTAL")
+    }
+}
+
+test "a failure in a warmup fails the run and stops it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let .Ok(r) = outcome(small(dir.path(), tools.path(), "exit 0")?) else { assert false; return }
+        assert r.status is .Failed && r.iterations.len() == 1 && r.summary.len() == 0
+        assert r.iterations[0].warmup && r.iterations[0].status is .Failed && r.iterations[0].total_ns is .None
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a compiler that changes the packages fails the run" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let .Ok(r) = outcome(small(dir.path(), tools.path(), ": >../../node_modules/cache")?) else { assert false; return }
+        assert r.status is .Failed && r.iterations.len() == 3
+        assert r.warnings.any { w => w == "the project or its packages changed during the run" }
+    }
+}
+
+test "a tool that is missing or changed is never started" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let c = small(dir.path(), tools.path(), "")?
+        let started = std.path.join(tools.path(), "started")
+        redline.testing.write_program(redline.toolchain.program(tools.path(), c.pins, "typescript"), ": >'$started'\n")?
+        let .Err(changed) = outcome(c) else { assert false; return }
+        assert changed.contains("typescript 7.1.2") && changed.contains("make repair-tools") && !std.sys.Fs.exists(started)?
+        c.toolchain = std.path.join(tools.path(), "none")
+        let .Err(missing) = outcome(c) else { assert false; return }
+        assert missing.contains("not installed") && missing.contains("make tools")
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+test "a project that is not the expected one is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let c = small(dir.path(), tools.path(), "")?
+        c.commit = redline.project.COMMIT
+        let .Err(commit) = outcome(c) else { assert false; return }
+        assert commit.contains("the project is commit") && commit.contains("not the expected")
+        c.commit = ""
+        c.packages_sha256 = redline.project.PACKAGES_SHA256
+        let .Err(packages) = outcome(c) else { assert false; return }
+        assert packages.contains("the project's packages are") && packages.contains("not the expected")
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}
+
+/// The user presses Ctrl-C while the second type check of the first iteration runs.
+priv layer PressedOnce(move sign: str): std.sys.Signals needs { std.sys.Signals, std.sys.Fs } {
+    fn try_recv(_w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } {
+        if std.sys.Fs.exists(sign)? { .Some(.Int) } else { .None }
+    }
+    ..
+}
+
+test "an interrupt during a step ends the run as interrupted and cleans up" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Stdio.Null, std.sys.Signals.Test } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let sign = std.path.join(tools.path(), "pressed")
+        let c = small(dir.path(), tools.path(), "if [ $$stage = fixed ]; then : >'$sign'; fi")?
+        provide { PressedOnce(sign.clone()) } {
+            let .Ok(r) = outcome(c) else { assert false; return }
+            // The step in progress finishes, and nothing starts after it.
+            assert r.status is .Interrupted && r.iterations.len() == 1 && r.iterations[0].steps.len() == 6
+            assert r.iterations[0].failure is .None && r.summary.len() == 0
+        }
+        assert std.sys.Fs.list(dir.path())?.len() == 0
+    }
+}

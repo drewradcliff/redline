@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools, calibration, and the project generator.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools, calibration, the project generator, and [seven of the thirteen steps](#the-edit), which are experimental.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -50,6 +50,27 @@ Rules for step IDs:
 - The category only groups steps for reading. No statistic pools steps by category.
 
 This changes the result format, so the schema becomes `redline.result/2`, with `step` and `category` instead of `operation`. The Git workload's IDs are its present operation names. What it times does not change, so its version stays at 1.
+
+### The edit
+
+`src/typescript.blood`. The agent changes `costOfImportedAlbum` in `src/shared/album/imported-album.ts`, which the generator already makes. **The calibrated project did not change.**
+
+| Step | Change | Effect |
+|---|---|---|
+| `change-type` | Adds a required parameter, `tagWeight: number`, and multiplies the number of tags by it | 18 errors in 16 files, all TS2554: `Expected 3 arguments, but got 2.` or `1.` |
+| `fix-type` | Makes it optional: `tagWeight = 0` | No errors. But existing calls now ignore tags |
+| `fix-logic`, later | `tagWeight = 1` | Existing calls give their old results |
+
+- **Why this module:** 16 files import it, and 86 of the 401 test files load it when they run, enough for the comparisons with 1 to 60 test files. Only two other modules with a test of their own and 6 to 40 importers reach 60 test files. The 400-file run is the whole suite, not only related tests.
+- **The logic defect is real.** The module's own test has 44 cases, and 8 of them fail after `fix-type`. `make check-typescript` shows this with the pinned Node.js. No test runs in the workload yet.
+- **The 18 errors are stored in the source,** and the output must match them byte for byte. Three runs with the default four checkers and one with `--singleThreaded` printed the same.
+- **The search must print 33 exact lines,** worked out from the generated files without Git.
+
+After each edit the file must hold exactly the expected text, and Git must report no other change. After the last iteration the repository and the packages must still have their IDs.
+
+### Experimental results
+
+`redline run --workload typescript` writes `redline.experimental.typescript/0`, not `redline.result/2`, with a null version. Nothing can take it for a finished benchmark, and the Git workload's results stay as they are. The format may change without notice until version 1.
 
 ## Where the time goes
 
@@ -118,7 +139,8 @@ Every result records:
 | Logical, performance and efficiency CPUs | As today |
 | CPUs available to the process | Node's `os.availableParallelism()`, which can be lower than the machine's count |
 | Requested workers per tool | The option passed, or null for the default |
-| Effective workers per tool | The tool's documented rule applied to this machine, marked `derived`: 4 checkers; [one fewer test file at a time](https://nodejs.org/docs/latest-v24.x/api/cli.html#--test-concurrency) than available CPUs |
+| Most workers per tool | The tool's documented rule applied to this machine, marked `derived`: 4 checkers; [one fewer test file at a time](https://nodejs.org/docs/latest-v24.x/api/cli.html#--test-concurrency) than available CPUs |
+| Workers seen running | Null. Nothing measures it yet, and the documented rule is not an observation |
 | CPUs kept busy per step | CPU time divided by wall time, marked `measured`. Null until [Blood reports CPU time](https://github.com/anomalyco/blood/issues/5068) |
 
 ## The project
@@ -326,7 +348,8 @@ This shows that one machine agrees with itself. It does not show how large a dif
 | 2 | `make tools`, tool checks in `doctor`, expected exit statuses | Small, and needed by everything after |
 | 3 | `make calibrate`, a report on the two references, and what their errors cost | Fixes the target before there is a generator to favor |
 | 4 | [The project generator](#the-generator), until it passes both parts of calibration | The riskiest part. If it fails, little has been built on it |
-| 5 | The workload, `--workload`, parallelism metadata, and tests with tools that lie | Needs all of the above |
+| 5a | `--workload`, the steps up to `typecheck-fixed`, parallelism metadata, and tests with tools that lie | The first complete slice, small enough to review |
+| 5b | The test, repair, build and diff steps | Needs 5a |
 | 6 | Repeatability and mix results on macOS and Linux | Decides whether version 1 is fixed |
 
 Milestone 2.2, offline package installation, gets its own design afterwards.

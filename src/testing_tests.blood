@@ -9,12 +9,36 @@ pub const SEARCH_PATH: str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
 /// Writes a `git` that runs `body` for the subcommand `command` and real Git otherwise.
 pub fn fake_git(dir: str, command: str, body: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = std.path.join(dir, "git-$command")
+    write_program(path, "if [ \"$$1\" = \"$command\" ]; then $body; fi\nexec git \"$$@\"\n")?
+    path
+}
+
+/// Writes a shell script that can be run.
+pub fn write_program(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 493)?
-    let text = "#!/bin/sh\nif [ \"$$1\" = \"$command\" ]; then $body; fi\nexec git \"$$@\"\n"
-    let wrote: bool = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+    let wrote: bool = try { std.sys.Fs.write_all(fd, std.bytes.of_str("#!/bin/sh\n$body"))?; true } catch { std.sys.IoError { .. } => false }
     std.sys.Fs.close(move fd)?
     if !wrote { fail std.sys.io(std.sys.IoKind.Invalid, path) }
-    path
+}
+
+/// The smallest project that has the module the TypeScript workload edits.
+pub const SMALL_PROJECT: redline.project.Shape = redline.project.Shape { sources: 300, tests: 6, packages: 12, declaration_lines: 400, library_modules: 2, seed: 7 }
+
+/// What the compiler below prints for broken code.
+pub const ERRORS: str = "src/a.ts(1,2): error TS1: one\nsrc/b.ts(3,4): error TS2: two\n"
+
+/// Writes a compiler that behaves like the real one on the edited module, except that it first runs
+/// `body`, where `$$stage` is `broken` or `fixed` and `errors` prints [[ERRORS]].
+pub fn fake_compiler(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_program(path, """
+        if [ "$$1" = --version ]; then echo "Version 7.1.2"; exit 0; fi
+        errors() { printf '$ERRORS'; }
+        stage=fixed
+        if grep -q 'tagWeight: number' ${redline.typescript.PATH}; then stage=broken; fi
+        $body
+        if [ $$stage = broken ]; then errors; exit 2; fi
+
+        """)?
 }
 
 /// `f` with its Git replaced by `program`.

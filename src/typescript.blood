@@ -1,0 +1,238 @@
+/// The experimental TypeScript workload: an agent changes a function that other modules call, sees
+/// the type errors, and repairs them. Its later steps are in `docs/design-typescript-workload.md`.
+///
+/// It is unfinished, so it has no version, and results from different builds are not comparable.
+namespace redline.typescript
+
+pub const NAME: str = "typescript-edit-and-verify"
+
+/// The steps of one iteration, in order.
+pub const STEPS: [redline.worktree.Step; 7] = [
+    redline.worktree.Step { id: "create-worktree", category: .WorktreeAdd },
+    redline.worktree.Step { id: "find-code", category: .Search },
+    redline.worktree.Step { id: "change-type", category: .Edit },
+    redline.worktree.Step { id: "typecheck-broken", category: .Typecheck },
+    redline.worktree.Step { id: "fix-type", category: .Edit },
+    redline.worktree.Step { id: "typecheck-fixed", category: .Typecheck },
+    redline.worktree.Step { id: "remove-worktree", category: .WorktreeRemove },
+]
+
+/// The module the agent edits. 16 files import it, and 86 of the project's test files load it.
+pub const PATH: str = "src/shared/album/imported-album.ts"
+/// The function it looks for and changes.
+pub const FUNCTION: str = "costOfImportedAlbum"
+
+/// The two lines the first edit changes: what they are, and what they become. The new parameter has
+/// no default, so every call is now a type error.
+priv const SIGNATURE: (str, str) = ("(item: ImportedAlbum, depth = 1): number {", "(item: ImportedAlbum, depth = 1, tagWeight: number): number {")
+priv const COST: (str, str) = ("let cost = item.tags.length + ", "let cost = item.tags.length * tagWeight + ")
+/// The repair. Every call is valid again, but the default of 0 ignores tags, where 1 would keep the
+/// old results. The module's own tests notice that, and the type checker cannot.
+priv const REPAIR: (str, str) = ("tagWeight: number)", "tagWeight = 0)")
+
+/// Exactly what the type check must print after the first edit.
+pub const DIAGNOSTICS: str = """
+    src/features/profile/daily-profile.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
+    src/features/record/filtered-record.ts(88,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/document/external-document.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/notice/featured-notice.ts(67,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/album/imported-album.ts(200,36): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/album/imported-album.ts(256,36): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/cached-alert.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/invited-alert.ts(49,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/grouped-badge.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/linked-badge.ts(70,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/archived-budget.ts(54,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/assigned-budget.ts(78,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/calendar/local-calendar.ts(55,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/campaign/grouped-campaign.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/card/global-card.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(31,12): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(32,12): error TS2554: Expected 3 arguments, but got 1.
+    test/shared/album/imported-album.test.ts(39,12): error TS2554: Expected 3 arguments, but got 1.
+
+    """
+
+/// Type-checks the whole project, as `tsc -p .` does for an agent. No option limits how much it does
+/// at once. `--pretty false` is what it does anyway when its output is not a terminal.
+priv const CHECK: [str; 4] = ["-p", ".", "--pretty", "false"]
+
+/// What the steps must find and produce, worked out from the generated files without any tool.
+pub struct Task {
+    /// Exactly what `git grep -n` must print.
+    pub search_output: str
+    /// The whole text of [[PATH]] at each stage.
+    pub original: str
+    pub broken: str
+    pub fixed: str
+    pub diagnostics: str = DIAGNOSTICS
+}
+
+/// The task for a project holding `files`. `.None` when they do not have the code it changes.
+pub fn task(files: [redline.project.packages.File]) -> Option<Task> {
+    let found: Vec<(str, str)> = []
+    let original = ""
+    for f in files {
+        if f.path == PATH { original = f.text.clone() }
+        let lines = ""
+        let number: u64 = 0
+        for line in f.text.lines() {
+            number += 1
+            if line.contains(FUNCTION) { lines.push("${f.path}:$number:$line\n") }
+        }
+        if !lines.is_empty() { found.push((f.path.clone(), lines)) }
+    }
+    // Git goes through files in the order of their paths.
+    found.sort_by { (a: (str, str), b: (str, str)) -> Ordering => a.0.cmp(b.0) }
+    let search_output = std.text.join([lines.clone() for (_, lines) in found], "")
+    let .Some(signature) = replaced(original, SIGNATURE) else { return .None }
+    let .Some(broken) = replaced(signature, COST) else { return .None }
+    let .Some(fixed) = replaced(broken, REPAIR) else { return .None }
+    .Some(Task { search_output, original, broken, fixed })
+}
+
+/// `text` with the only occurrence of `change.0` made `change.1`. `.None` unless there is just one.
+priv fn replaced(text: str, change: (str, str)) -> Option<str> {
+    if text.split(change.0).len() == 2 { .Some(text.replace(change.0, change.1)) } else { .None }
+}
+
+/// A prepared project and everything the steps need.
+pub struct Setup {
+    pub root: str
+    pub project: redline.project.Project
+    pub task: Task
+    pub compiler: redline.exec.Tool
+}
+
+/// The pinned program at `program`, to run for the project under `root`. This is its whole
+/// environment: a setting of the caller's, such as `GOMAXPROCS` or `NODE_OPTIONS`, could change what
+/// is measured.
+pub fn tool(root: str, name: str, program: str) -> redline.exec.Tool {
+    redline.exec.Tool {
+        program: program.clone(),
+        name: name.clone(),
+        env: ["PATH=/usr/bin:/bin", "HOME=${std.path.join(root, "home")}", "TMPDIR=$root", "LC_ALL=C", "TZ=UTC"],
+    }
+}
+
+/// Runs one iteration in a worktree named `slot`, like [[redline.worktree.run]].
+pub fn run(s: Setup, slot: str, stop: () -> bool) -> redline.worktree.Iteration needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let tree = std.path.join(std.path.join(s.root, "worktrees"), slot)
+    redline.worktree.iterate(
+        STEPS,
+        stop,
+        { (id: str) -> Result<u64, redline.exec.Failed> => try { .Ok(perform(s, tree, id)?) } catch { e => .Err(e) } },
+        { => redline.worktree.discard(s.project.git, s.project.repo, tree) },
+    )
+}
+
+/// Performs and times the step `id`, then checks its result outside the timed region.
+priv fn perform(s: Setup, tree: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    if id == "create-worktree" { return redline.worktree.add(s.project.git, s.project.repo, s.project.commit, tree)? }
+    if id == "find-code" { return find(s, tree)? }
+    if id == "change-type" { return edit(s, tree, [SIGNATURE, COST], s.task.broken)? }
+    if id == "typecheck-broken" { return typecheck(s, tree, 2, s.task.diagnostics)? }
+    if id == "fix-type" { return edit(s, tree, [REPAIR], s.task.fixed)? }
+    if id == "typecheck-fixed" { return typecheck(s, tree, 0, "")? }
+    redline.worktree.remove(s.project.git, s.project.repo, tree)?
+}
+
+priv fn find(s: Setup, tree: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = s.project.git.run(tree, ["grep", "-n", "--no-color", "--fixed-strings", FUNCTION])?
+    redline.worktree.require(done.stdout == s.task.search_output, "the search did not find exactly the expected lines")?
+    done.elapsed_ns
+}
+
+/// Reads, changes and rewrites the module in this process, as an agent's edit tool does. Afterwards
+/// it must be exactly `want`, and the only file that differs from the commit.
+priv fn edit(s: Setup, tree: str, changes: [(str, str)], want: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let full = std.path.join(tree, PATH)
+    let started = std.sys.Clock.now()
+    let text = read(full)?
+    for change in changes { text = text.replace(change.0, change.1) }
+    try { redline.fixture.write_plain(full, text)? } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "editing a file: $kind" },
+    }
+    let elapsed_ns = std.sys.Clock.now() - started
+    redline.worktree.require(read(full)? == want, "the edit did not make exactly the expected change")?
+    // Without the option, Git would rewrite the index and undo what `redline.worktree.add` did to it.
+    let changed = s.project.git.run(tree, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"])?.stdout
+    redline.worktree.require(changed == " M $PATH\n", "the edited file is not the only one that changed")?
+    elapsed_ns
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { redline.exec.Failed } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "reading the edited file: $kind" },
+        std.Malformed { .. } => fail redline.exec.Failed { reason: .Incorrect, detail: "the edited file is not UTF-8" },
+    }
+}
+
+/// The compiler must exit with `status` and also print exactly `want`: neither shows the other. What
+/// it prints when it is wrong goes to the terminal only.
+priv fn typecheck(s: Setup, tree: str, status: u8, want: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+    let done = s.compiler.run_expecting(tree, CHECK, status)?
+    if !done.stderr.is_empty() || done.stdout != want {
+        fail redline.exec.Failed { reason: .Incorrect, detail: "the type check did not print exactly the expected diagnostics", said: unexpected(done, want) }
+    }
+    done.elapsed_ns
+}
+
+/// The first line that should not be there, or else the first that is missing.
+priv fn unexpected(done: redline.exec.Timed, want: str) -> str {
+    if !done.stderr.is_empty() { return done.stderr.lines()[0].clone() }
+    let (got, expected) = (done.stdout.split("\n"), want.split("\n"))
+    for i in 0..got.len() {
+        if i >= expected.len() || !got[i].is_empty() && got[i] != expected[i] { return "unexpected or out of order: ${got[i]}" }
+        if got[i] != expected[i] { return "missing: ${expected[i]}" }
+    }
+    "missing: ${expected[got.len()]}"
+}
+
+/// How much each tool may do at once. A limit that follows from a tool's documentation is not an
+/// observation: nothing here says how many workers really ran.
+@derive(Eq, Show, std.Json)
+pub struct Parallelism {
+    /// `default`: no option limits any tool.
+    pub profile: str
+    pub logical_cpus: Option<u64>
+    pub performance_cpus: Option<u64>
+    pub efficiency_cpus: Option<u64>
+    /// Node.js's `os.availableParallelism()`: the CPUs this process may use.
+    pub available_parallelism: Option<u64>
+    pub tools: Vec<Workers>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Workers {
+    pub tool: str
+    /// The option passed to the tool. `.None` leaves it to the tool's default.
+    pub requested: Option<u64>
+    /// The most the tool's documented rule gives.
+    pub documented_limit: Option<u64>
+    pub limit_basis: str
+    /// How many were seen to run. `.None`: nothing measures it yet.
+    pub observed: Option<u64>
+}
+
+/// TypeScript 7 uses four type-checking workers, whatever the machine, unless `--checkers` says otherwise.
+priv const DEFAULT_CHECKERS: u64 = 4
+
+pub fn parallelism(host: redline.platform.Host, available: Option<u64>) -> Parallelism {
+    Parallelism {
+        profile: "default",
+        logical_cpus: host.logical_cpus,
+        performance_cpus: host.performance_cpus,
+        efficiency_cpus: host.efficiency_cpus,
+        available_parallelism: available,
+        tools: [Workers { tool: "typescript", requested: .None, documented_limit: .Some(DEFAULT_CHECKERS), limit_basis: "derived", observed: .None }],
+    }
+}
+
+/// Asks the pinned Node.js for `os.availableParallelism()`. `.None` when the answer is not a count.
+pub fn available_parallelism(node: redline.exec.Tool) -> Option<u64> needs { std.sys.Process, std.sys.Clock } {
+    let done: Option<redline.exec.Timed> = (try { node.run("", ["--print", "os.availableParallelism()"])? }).ok()
+    let .Some(t) = done else { return .None }
+    let count: u64 = try { std.num.parse_u64(t.stdout.trim())? } catch { std.Malformed { .. } | std.Overflow => 0 }
+    if count > 0 { .Some(count) } else { .None }
+}

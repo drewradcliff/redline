@@ -1,0 +1,150 @@
+/// The result document of the experimental TypeScript workload. It has its own schema, so that nothing
+/// takes it for a result of a finished workload, and the Git workload's document stays as it is.
+namespace redline.typescript_report
+
+/// The number after the slash stays 0 while the format may still change without notice.
+pub const SCHEMA: str = "redline.experimental.typescript/0"
+
+@derive(Eq, Show, std.Json)
+pub struct Result {
+    pub schema: str
+    pub redline_version: str
+    pub status: redline.report.Status
+    pub started_at: str
+    pub workload: Workload
+    pub configuration: redline.report.Configuration
+    pub fixture: Fixture
+    /// Time spent before the first iteration, which no step includes.
+    pub setup: Setup
+    pub parallelism: redline.typescript.Parallelism
+    pub environment: redline.report.Environment
+    /// The pinned tools the steps ran, whose files were checked first.
+    pub tools: Vec<redline.toolchain.Tool>
+    pub git_start: redline.report.GitStart
+    pub iterations: Vec<redline.report.Record>
+    /// Measured iterations that completed; no warmups, no failures.
+    pub summary: Vec<redline.report.StepSummary>
+    /// One row for each step that runs a pinned tool.
+    pub resources: Vec<Resources>
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Workload {
+    pub name: str
+    pub experimental: bool
+    /// `.None` until the workload is finished and validated.
+    pub version: Option<u64>
+    /// `continuous`: steps run back to back, which real agents do not do.
+    pub activity: str
+}
+
+/// What identifies the generated project and the edit made to it.
+@derive(Eq, Show, std.Json)
+pub struct Fixture {
+    pub commit: str
+    pub packages_sha256: str
+    pub shape: redline.project.Shape
+    pub files: u64
+    pub bytes: u64
+    pub edited_file: str
+    /// Git's IDs for the edited file after `change-type` and after `fix-type`.
+    pub broken_blob: str
+    pub fixed_blob: str
+    pub search_matches: u64
+    pub expected_diagnostics: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Setup {
+    /// Generating the project, writing and committing it, and checking both of its IDs.
+    pub fixture_ns: u64
+}
+
+/// Blood cannot report a child's CPU time or memory yet (anomalyco/blood#5068), so all of these are
+/// `.None`. A peak would be of one process, never of all of a step's processes together.
+@derive(Eq, Show, std.Json)
+pub struct Resources {
+    pub step: str
+    pub cpu_time_ns: Option<u64> = .None
+    pub cpus_kept_busy: Option<f64> = .None
+    pub peak_rss_bytes: Option<u64> = .None
+}
+
+pub const EXPERIMENTAL: str = "this workload is experimental and unfinished: do not compare or publish its timings"
+
+pub struct Inputs {
+    pub status: redline.report.Status
+    pub started_at: str
+    pub config: redline.report.Configuration
+    pub fixture: Fixture
+    pub setup: Setup
+    pub available_parallelism: Option<u64>
+    pub host: redline.platform.Host
+    pub storage: redline.platform.Storage
+    pub git: redline.platform.Git
+    pub tools: Vec<redline.toolchain.Tool>
+    pub load_before: Option<f64>
+    pub load_after: Option<f64>
+    pub git_starts: Vec<u64>
+    pub iterations: Vec<redline.report.Record>
+    pub warnings: Vec<str>
+}
+
+pub fn fixture(p: redline.project.Project, shape: redline.project.Shape, t: redline.typescript.Task) -> Fixture {
+    Fixture {
+        commit: p.commit.clone(),
+        packages_sha256: p.packages_sha256.clone(),
+        shape,
+        files: p.files,
+        bytes: p.bytes,
+        edited_file: redline.typescript.PATH,
+        broken_blob: redline.fixture.blob_id(t.broken),
+        fixed_blob: redline.fixture.blob_id(t.fixed),
+        search_matches: t.search_output.lines().len(),
+        expected_diagnostics: t.diagnostics.lines().len(),
+    }
+}
+
+pub fn assemble(move i: Inputs) -> Result {
+    let summary = redline.report.summarize(redline.typescript.STEPS, i.iterations)
+    let warnings: Vec<str> = [EXPERIMENTAL]
+    for w in i.warnings { warnings.push(w.clone()) }
+    for w in redline.report.cautions(i.host, i.storage, i.git, i.load_before, i.config, summary) { warnings.push(w.clone()) }
+    Result {
+        schema: SCHEMA,
+        redline_version: redline.report.REDLINE_VERSION,
+        status: i.status,
+        started_at: i.started_at.clone(),
+        workload: Workload { name: redline.typescript.NAME, experimental: true, version: .None, activity: "continuous" },
+        configuration: i.config.clone(),
+        fixture: i.fixture.clone(),
+        setup: i.setup,
+        parallelism: redline.typescript.parallelism(i.host, i.available_parallelism),
+        environment: redline.report.Environment { host: i.host.clone(), storage: i.storage.clone(), git: redline.report.public_git(i.git), load_average_before: i.load_before, load_average_after: i.load_after },
+        tools: i.tools.clone(),
+        git_start: redline.report.git_start(i.git_starts),
+        iterations: i.iterations.clone(),
+        summary,
+        resources: [Resources { step: step.id.clone() } for step in redline.typescript.STEPS if step.category is .Typecheck],
+        warnings,
+    }
+}
+
+pub fn to_json(r: Result) -> str fails { std.json.Bad } {
+    let text = std.json.format_pretty(std.json.encode(r))?
+    text.push("\n")
+    text
+}
+
+pub fn to_text(r: Result) -> str {
+    let out = "\nRedline ${r.redline_version}  ${r.workload.name} (EXPERIMENTAL)\n\n"
+    out.push(redline.report.host_text(r.environment.host))
+    out.push(redline.report.git_text(r.environment.git))
+    out.push(redline.report.storage_text(r.environment.storage))
+    out.push(redline.report.row("Fixture", "${r.fixture.files} files, ${r.fixture.bytes / 1000} kB, commit ${r.fixture.commit[0..std.num.min<u64>(12, r.fixture.commit.len())]}, ready in ${redline.report.ms(r.setup.fixture_ns)} ms"))
+    let count = if r.parallelism.available_parallelism is .Some(n) { "$n" } else { "an unknown number of" }
+    out.push(redline.report.row("Parallelism", "each tool's default, with $count CPUs available"))
+    out.push(redline.report.outcome_text(r.status, r.configuration, r.git_start, r.iterations, r.summary, r.warnings))
+    out
+}
