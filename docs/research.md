@@ -18,10 +18,10 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 | Tests | Works | Property tests, replaceable services and cached results |
 | CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset` and `/proc` |
 | Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either. Requested in [#5068](https://github.com/anomalyco/blood/issues/5068) |
-| Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for the next milestone |
-| Building on Linux | Works | ARM64: all checks passed in an Ubuntu 24.04 container. x86-64: reported by a user |
+| Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for milestone 3 |
+| Building on Linux | Works | All checks pass on Ubuntu 24.04, x86-64 and ARM64. A user also reported x86-64 working with Clang 19 |
 | Building for Linux on a Mac | Partial | Both architectures compiled, but linking failed because Apple's linker cannot produce Linux programs |
-| CI | Read | Prebuilt compilers exist for macOS ARM64, Linux x86-64 and Linux ARM64 |
+| CI | Works | Prebuilt compilers run on GitHub's macOS ARM64, Linux x86-64 and Linux ARM64 machines |
 
 ### Limitations
 
@@ -53,6 +53,15 @@ No tool was found that compares ordinary machines, across operating systems, on 
 Blood's own `bbench` also compares commands, with careful statistics. Its interleaved ordering is a good model for `redline compare`.
 
 [fio](https://github.com/axboe/fio), [fs_mark](https://github.com/josefbacik/fs_mark) and [mdtest](https://github.com/hpc/ior) measure storage and metadata directly. They could help explain a Redline result, but they do not replace real work.
+
+### What agents run
+
+Two sources, which disagree in useful ways:
+
+- **[TraceLab](https://github.com/uw-syfi/TraceLab)** records 51 people's real sessions. In its v0.0.2 data, 3.3% of tool calls took over a minute and made up 83% of tool time. **That time is mostly not builds:** 35% of it was waiting for a person to answer a question or approve a plan, and about 2% was calls that included a recognizable build, test or lint tool. Such calls were 3.4% of shell calls and 4.6% of shell time. Tests started through a plain `python` command or a script are not recognized, so these are low estimates. The projects are mostly Python; TypeScript tools hardly appear.
+- **[An analysis of SWE-bench Pro runs](https://nilenso.github.io/swe-bench-pro-cost-token-time-analysis/reference.html)** covers four models working alone on set tasks. Running tests, compiling or otherwise checking work was 30%, 26%, 8% and 5% of their steps.
+
+So long calls are not evidence that builds dominate agents' time. Builds and tests matter to Redline because they load the machine, while waiting does not.
 
 ### macOS and Linux
 
