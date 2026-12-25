@@ -250,7 +250,7 @@ Bold is outside a limit. **The last trial met all twelve limits:** 3 / 11 / 33 i
 5. **An entry point** imports every feature, for the bundling step.
 6. **Two IDs identify it:** the commit for the repository, and a digest for the packages, which are outside Git. The generator recomputes both from what is on disk.
 
-`make check-project` type-checks it, packages included, runs every test in a Git worktree, and bundles and runs it. CI does this on all three platforms and requires the same IDs, compiler counts and import graph.
+`make check-project` type-checks it, packages included, runs every test in a Git worktree, and bundles and runs it. It requires exactly 7,792 tests, all passing, in 401 suites, with none skipped, cancelled or left to do. Then it does all of this again for a caller whose environment points Git at an unrelated repository, which must stay unchanged. CI does this on all three platforms and requires the same IDs, compiler counts and import graph.
 
 Changing the generator needs new IDs and a new calibration.
 

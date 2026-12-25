@@ -106,7 +106,7 @@ In the first three the generated project is between the two or close to element-
 
 ### Remaining differences
 
-- **It needs 26% more compiler memory than element-web, and 2% to 9% less CPU time.** Its views accept about 130 properties each, for every type of item, which the compiler keeps track of. In a trial with one event per view instead of 126, it had 2.0 million symbols instead of 3.6 million, and needed 1,046 MiB. element-web has 2.0 million. For capacity this errs on the safe side: it makes a machine look able to run fewer agents, not more.
+- **It needs 26% more compiler memory than element-web, and 2% to 9% less CPU time.** Its views accept about 130 properties each, for every type of item, which the compiler keeps track of. In a trial with one event per view instead of 126, it had 2.0 million symbols instead of 3.6 million, and needed 1,046 MiB. element-web has 2.0 million. For compiler memory on its own this may err on the safe side. **It does not show that the whole workload does.** How many agents fit also depends on testing, bundling, Git, peak rather than live memory, and what runs at the same time, and none of that has been compared with a real project.
 - **It has 24% fewer types and 22% fewer instantiations per 1,000 lines.** Closing that would have meant code whose only purpose is to be slow to check.
 - **It has about half as many test lines,** because the number of test files comes from the median of nine projects, and element-web has twice as many.
 - **Its code is more uniform than real code.** Modules are built from eleven kinds of operation, with different names, fields and numbers. Anything that gains from repetition, such as compression, may gain more here.

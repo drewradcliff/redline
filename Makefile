@@ -46,10 +46,12 @@ calibrate-errors: build
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
 
-# Checks the generated TypeScript project with the pinned tools: types, tests and bundling.
+# Checks the generated TypeScript project with the pinned tools: types, tests and bundling. Then
+# does it again for a caller whose environment points Git at another repository.
 .PHONY: check-project
 check-project: build
 	./scripts/project.sh build/generate-project
+	./scripts/project_isolation.sh build/generate-project
 
 clean:
 	rm -rf build .blood

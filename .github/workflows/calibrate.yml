@@ -11,6 +11,8 @@ on:
       - src/generate.blood
       - src/fixture.blood
       - scripts/project.sh
+      - scripts/project_isolation.sh
+      - Makefile
       - scripts/tools.sh
       - src/toolchain.blood
       - .github/workflows/calibrate.yml
