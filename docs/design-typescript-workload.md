@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools and calibration of the two references.** The [calibration limits](#what-must-match) and the [approach for the generator](#approach-for-the-generator) were revised after calibration and await review. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -10,7 +10,7 @@
 | Package installation | Milestone 2.2, before concurrent agents |
 | Tool parallelism | Each tool's defaults. A bounded profile comes later and is [designed for now](#parallelism) |
 | Step names | Every step has a [stable ID](#steps), separate from its category |
-| Fixture realism | [Calibrated](#calibration) against a pinned real project, not only sized like one |
+| Fixture realism | [Calibrated](#calibration) against a pinned real project, on complexity **and** on total CPU time and memory |
 | Repeatability | A [defined limit](#repeatability) of 5% over five runs |
 
 ## What it measures
@@ -64,7 +64,7 @@ This changes the result format, so the schema becomes `redline.result/2`, with `
 | `review-diff`, `build` and `find-code` | 119 ms | 3% |
 | Edits, all three | 1 ms | 0% |
 
-**The total is mostly a measure of running tests, and this distribution is expected to change.** The prototype's code is too easy to type-check. If type checks cost what they do in the reference project (1.36 s each) and nothing else changed, an iteration would take about 6 s: 46% `test-related` and 45% type checks. Tests should also get slower once modules import each other as much as real ones do.
+**The total is mostly a measure of running tests, and this distribution is expected to change.** The prototype's code is too easy to type-check. If type checks cost what they do in the reference project (1.36 s each) and nothing else changed, an iteration would take about 6 s: 46% `test-related` and 45% type checks. Tests should also get slower once modules import each other as much as real ones do. **[Trials since then](#not-settled) confirm that:** the test step took 7.0 s.
 
 ### Why this mix
 
@@ -127,6 +127,17 @@ Its size comes from nine projects used by published agent benchmarks:
 | Source lines | 290,000 | 290,000 |
 | Test files | 391 | 400 |
 
+A type check reads much more than that. So the fixture also has what the reference project has around its source, [measured by calibration](calibration.md#results):
+
+| Lines type-checked | element-web | Fixture | Why |
+|---|---|---|---|
+| Application source | 254,000 | 290,000 | The median of nine, above |
+| Tests | 171,000 | 80,000 | 400 files of 200 lines, element-web's average |
+| Dependency declarations (`.d.ts`) | 346,000 | 345,000 | As element-web |
+| Dependency source | 80,000 | 80,000 | As element-web |
+| TypeScript's standard library | 73,000 | about 58,000 | Whatever the pinned compiler reads |
+| **Total, with element-web's other files** | **938,000** | **about 850,000** | |
+
 They range from 31 to 15,424 source files, so 250-file and 8,000-file versions should follow. The generator is written in Blood, with a fixed seed and an expected commit ID, like the Git fixture.
 
 <details><summary>The nine projects, measured 2026-12-24</summary>
@@ -149,26 +160,16 @@ Counts cover `.ts`, `.tsx`, `.mts` and `.cts` files in the whole repository, wit
 
 ## Calibration
 
-Matching file and line counts is not enough. The prototype roughly did, and was still far too simple. CPU times are medians of five.
+Matching file and line counts is not enough. The prototype roughly did, and its type check took 1.17 s of CPU time where element-web takes about 7 s. Real projects have a few very widely imported files, large import cycles, heavy generic types, and hundreds of packages. [Calibration](calibration.md) has the measured figures, which replace the prototype's.
 
-**These prototype figures are superseded by [the reproducible ones](calibration.md#results)**, which correct element-web's graph. Calibration also raised [questions about the limits](calibration.md#questions-for-the-design) that need a decision before the generator is built.
+### Two separate requirements
 
-| | Generated (*prototype*) | element-web | Playwright |
-|---|---|---|---|
-| **Type complexity** | | | |
-| Lines checked, libraries included | 338,901 | 938,183 | 593,263 |
-| Types per 1,000 lines | 511 | 1,127 | 996 |
-| Type instantiations per 1,000 lines | 372 | **5,886** | 1,761 |
-| CPU time to check | 1.17 s | **7.26 s** | 2.28 s |
-| Compiler memory | 261 MiB | 1,067 MiB | 498 MiB |
-| **Dependency topology** | | | |
-| Imports per source file, median / 99th percentile | 6 / 9 | 3 / 32 | 3 / 28 |
-| Files importing a source file, median / 99th percentile | 4 / 22 | 2 / 85 | 2 / 46 |
-| Files in import cycles | 0% | 32% | 34% |
-| Longest dependency chain | 11 | 20 | 36 |
-| Files affected by changing one, median | 12 of 2,001 | **1,660 of 2,358** | 94 of 715 |
+The generated project must meet both. Neither stands in for the other.
 
-Real projects have a few very widely imported files, large import cycles and heavy generic types. The generator needs all three.
+- **A. Complexity and topology:** is each line as hard to check, and are the files connected in the same way? These are rates and shapes, whatever the size.
+- **B. Total resources:** does the whole check need as much CPU time and memory as a real project's? **This decides how many agents fit on a machine.** A fixture with realistic lines but a third of the memory would let Redline claim far more agents than a machine can really run.
+
+CPU time and memory per 1,000 lines are published too, as diagnostics without a limit. They show whether a project reaches its totals through size or through complexity.
 
 ### References
 
@@ -186,20 +187,72 @@ element-web is the median project above by source files and lines, and is used b
 1. Fetch each reference at its exact commit, into a directory that Git ignores. Nothing from them is copied into Redline.
 2. Install packages from the project's own lockfile, with a pinned package manager and **install scripts disabled**.
 3. Check types with the pinned TypeScript, using a Redline configuration file that points element-web's sibling packages at their source. Without it they would need building first.
-4. Require the exact known list of errors: 124 for element-web and 13 for Playwright in the prototype. They come from files the projects generate and from the newer compiler. A different list means a different setup, and stops the comparison.
+4. Require the exact known list of errors: 124 for element-web and 13 for Playwright. A different list means a different setup, and stops the comparison. [What they cost](calibration.md#what-the-known-errors-cost) has been measured: they make element-web look somewhat cheaper than it is, because the compiler then skips a check. The fixture leaves that check off, so that both do the same work.
 5. Collect type counts from `tsc --extendedDiagnostics`, the import graph from `tsc --explainFiles`, and CPU time and wall time as medians of five runs after one warmup.
 6. Write one report covering all three projects, with versions, commits and the machine.
 
 ### What must match
 
-The generator passes when, against element-web on the same machine:
+The generator passes when every line below holds, against element-web on the same machine. These are the limits approved in the first review, unchanged and now sorted by purpose.
 
-- types and instantiations per 1,000 lines, CPU time to check and compiler memory are each within a factor of 1.5;
+**A. Complexity and topology**
+
+- types and instantiations per 1,000 lines are each within a factor of 1.5;
 - the median, 90th and 99th percentiles of imports and importers are each within a factor of 1.5, or within 2 files;
 - the share of files in cycles is within 10 percentage points;
 - the median share of files affected by a change is within 15 percentage points.
 
+**B. Total resources**
+
+- CPU time to check is within a factor of 1.5;
+- compiler memory is within a factor of 1.5.
+
+**Published without a limit:** CPU time and memory per 1,000 lines, peak resident memory, wall time, and lines by origin.
+
 The same figures against Playwright are published, but do not decide the result. If the generator cannot meet a limit, the design comes back for review. The limit is not quietly relaxed.
+
+**A factor of 1.5 still allows a fixture with two thirds of element-web's memory,** which would overestimate capacity by up to half. So the generator should aim for element-web's totals or slightly more, and any shortfall is stated next to every result about capacity.
+
+### Can the gap be closed?
+
+**Yes, in a trial.** A throwaway script added one ingredient at a time. *Trial figures*, on the machine used for calibration, medians of four or five runs:
+
+| | Lines | Types per 1,000 | Instantiations per 1,000 | CPU time | Compiler memory |
+|---|---|---|---|---|---|
+| *Must be within* | | *751–1,690* | *3,924–8,828* | *4.6–10.3 s* | *713–1,603 MiB* |
+| Source only, like the prototype | 352,000 | **487** | **359** | **1.10 s** | **269 MiB** |
+| + tests, type-checked | 433,000 | 1,085 | **1,601** | **2.27 s** | **558 MiB** |
+| + 300 packages of plain declarations | 755,000 | **650** | **1,107** | **3.21 s** | 786 MiB |
+| + generic interfaces, used across packages | 759,000 | 1,236 | **2,715** | 5.42 s | 1,180 MiB |
+| + dependency source | 840,000 | 1,296 | **2,654** | 6.09 s | 1,341 MiB |
+| + element-web's import graph and generic component properties | 840,000 | 1,325 | 4,756 | 6.88 s | 1,439 MiB |
+| *element-web, same session* | *938,000* | *1,127* | *5,886* | *6.87 s* | *1,069 MiB* |
+
+Bold is outside a limit. **The last trial met all twelve limits:** 3 / 11 / 33 imports, 2 / 8 / 64 importers, 28% of files in cycles and 65% affected.
+
+- **Declarations alone do not close it.** They add memory, but plain ones are easy to check, so the figures per 1,000 lines fall. They help once the project's own code uses their generic types.
+- **Two sources of cost were simply missing.** The prototype did not type-check its tests, and had no packages.
+- **Instantiations came from one pattern:** components whose properties include 120 generic event handlers, as in React, whose types declare 168.
+- **It was tuned by hand to one project.** That shows the limits can be met together, not that the result is realistic in ways nobody measured. Its peak memory was 1.3 times element-web's.
+
+### Approach for the generator
+
+Implementation PR 4, in Blood and with a fixed seed:
+
+1. **Packages:** 300, a few large and most small, some importing others. Mostly declarations, with plain and generic interfaces. The few that tests load also have small JavaScript files. They go in `node_modules` **next to** the repository and its worktrees, where both TypeScript and Node find them. So no worktree has to copy or install them, which stays the subject of milestone 2.2.
+2. **Import graph first, then code.** About 35% of source files are a foundation, 34% form one import cycle, and the rest use both. The number of imports per file is drawn from element-web's measured distribution, and a few files are much more popular than the others. No code or name from element-web is used.
+3. **Source** mixes plain functions, generic containers, data pipelines, asynchronous loading and components. Tests are type-checked, as in both references.
+4. **A development command** writes the project to a directory, and `make calibrate` measures it as a third column. It stops with an error when a limit is missed.
+5. **Everything must also run,** because the same project is tested and built. Node does not run TypeScript inside `node_modules`, so the dependency source is only ever type-checked.
+
+If tuning meets the limits only through unrealistic code, that comes back for review too.
+
+### Not settled
+
+1. **Tests will take most of the time.** In the last trial, 60 test files took 7.0 s and 62 s of CPU time, against 2.1 s before it had a realistic import graph: a typical test file now loads 1,340 modules. The type check took 1.1 s. That puts `test-related` above the 60% that [calls for a review of the mix](#how-the-mix-will-be-validated) before version 1 is fixed.
+2. **The memory of the test step is compared with nothing.** Part B covers the type check only. In a trial with the same graph, the largest test process reached 203 MiB, and nine run at once here. element-web's own tests need Vitest and a simulated browser, so they are not a like-for-like reference.
+   *Suggestion:* record this step's total memory in milestone 4, and make no claim about capacity before then.
+3. **Should peak memory have a limit too?** Compiler memory is what remains after garbage collection. The peak is what other programs have to do without. It would be an additional limit, for example the same factor of 1.5. It is only published for now.
 
 ## Repeatability
 
@@ -252,8 +305,8 @@ This shows that one machine agrees with itself. It does not show how large a dif
 |---|---|---|
 | 1 | Step IDs and categories, and schema 2, for the Git workload only | Changes the format before a second workload depends on it |
 | 2 | `make tools`, tool checks in `doctor`, expected exit statuses | Small, and needed by everything after |
-| 3 | `make calibrate` and a report on the two references | Fixes the target before there is a generator to favor |
-| 4 | The project generator, until it passes calibration | The riskiest part. If it fails, little has been built on it |
+| 3 | `make calibrate`, a report on the two references, and what their errors cost | Fixes the target before there is a generator to favor |
+| 4 | [The project generator](#approach-for-the-generator), until it passes both parts of calibration | The riskiest part. If it fails, little has been built on it |
 | 5 | The workload, `--workload`, parallelism metadata, and tests with tools that lie | Needs all of the above |
 | 6 | Repeatability and mix results on macOS and Linux | Decides whether version 1 is fixed |
 

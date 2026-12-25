@@ -33,10 +33,14 @@ verify: check test e2e
 # Measures the reference projects that the TypeScript fixture must resemble. Never part of a
 # benchmark. Downloads them the first time; see docs/calibration.md. CALIBRATE=--allow-busy
 # measures without waiting for a quiet machine.
-.PHONY: calibrate test-calibrate
+.PHONY: calibrate calibrate-errors test-calibrate
 calibrate: build
 	python3 -I calibration/calibrate.py fetch
 	python3 -I calibration/calibrate.py measure $(CALIBRATE)
+
+# How much the references' known compiler errors change the result. Run `make calibrate` first.
+calibrate-errors: build
+	python3 -B calibration/known_errors.py $(CALIBRATE)
 
 test-calibrate:
 	python3 -B calibration/test_calibrate.py

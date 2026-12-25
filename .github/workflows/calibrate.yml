@@ -41,3 +41,4 @@ jobs:
       - run: make setup tools
       - run: make test-calibrate
       - run: make calibrate CALIBRATE=--allow-busy
+      - run: make calibrate-errors CALIBRATE=--allow-busy

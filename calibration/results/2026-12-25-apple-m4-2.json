@@ -18,7 +18,7 @@
   "node": "24.24.0",
   "python": "3.9.6",
   "runs_per_kind": 5,
-  "load_average_at_start": 2.46923828125,
+  "load_average_at_start": 2.42724609375,
   "warnings": [],
   "projects": [
     {
@@ -90,55 +90,60 @@
       "cost": {
         "cpu_ns": {
           "count": 5,
-          "median": 6729680000.0,
-          "min": 6452725000,
-          "max": 7052400000,
-          "mad": 263848000.0
+          "median": 7210602000.0,
+          "min": 6671996000,
+          "max": 7392358000,
+          "mad": 181756000.0
         },
         "wall_ns": {
           "count": 5,
-          "median": 1306469625.0,
-          "min": 1282703875,
-          "max": 1320725417,
-          "mad": 10882125.0
+          "median": 1378513584.0,
+          "min": 1370525292,
+          "max": 1415511542,
+          "mad": 7988292.0
         },
         "peak_rss_bytes": {
           "count": 5,
-          "median": 1438646272.0,
-          "min": 1411104768,
-          "max": 1508360192,
-          "mad": 27541504.0
+          "median": 1453260800.0,
+          "min": 1405714432,
+          "max": 1507983360,
+          "mad": 42270720.0
         },
         "live_heap_bytes": {
           "count": 5,
-          "median": 1120837632.0,
-          "min": 1120276480,
-          "max": 1121489920,
-          "mad": 111616.0
+          "median": 1120815104.0,
+          "min": 1120770048,
+          "max": 1122289664,
+          "mad": 45056.0
         },
         "check_ns": {
           "count": 5,
-          "median": 1063000000.0,
-          "min": 1052000000,
-          "max": 1097000000,
-          "mad": 11000000.0
+          "median": 1142000000.0,
+          "min": 1108000000,
+          "max": 1151000000,
+          "mad": 6000000.0
+        },
+        "median_per_1000_lines": {
+          "cpu_ns": 7685709.504435702,
+          "live_heap_bytes": 1194665.7571070888,
+          "peak_rss_bytes": 1549016.343293366
         }
       },
-      "load_average_before": 2.46923828125,
-      "load_average_after": 3.95068359375,
+      "load_average_before": 2.712890625,
+      "load_average_after": 7.76708984375,
       "runs": [
-        { "kind": "plain", "warmup": true, "wall_ns": 1284287667, "user_cpu_ns": 5811132000, "system_cpu_ns": 560876000, "peak_rss_bytes": 1517240320, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 1306469625, "user_cpu_ns": 6177510000, "system_cpu_ns": 552170000, "peak_rss_bytes": 1438646272, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 1282703875, "user_cpu_ns": 5903184000, "system_cpu_ns": 562648000, "peak_rss_bytes": 1508360192, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 1295587500, "user_cpu_ns": 5897440000, "system_cpu_ns": 555285000, "peak_rss_bytes": 1498185728, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 1313848292, "user_cpu_ns": 6401802000, "system_cpu_ns": 555513000, "peak_rss_bytes": 1411104768, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 1320725417, "user_cpu_ns": 6501342000, "system_cpu_ns": 551058000, "peak_rss_bytes": 1412071424, "exit_status": 2 },
-        { "kind": "diagnostics", "warmup": true, "wall_ns": 1535189833, "user_cpu_ns": 7501968000, "system_cpu_ns": 615467000, "peak_rss_bytes": 1508655104, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120969728, "parse_ns": 154000000, "bind_ns": 54000000, "check_ns": 1060000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 1535675250, "user_cpu_ns": 7872932000, "system_cpu_ns": 562739000, "peak_rss_bytes": 1425915904, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120949248, "parse_ns": 158000000, "bind_ns": 32000000, "check_ns": 1089000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 1526179042, "user_cpu_ns": 7473623000, "system_cpu_ns": 596707000, "peak_rss_bytes": 1504690176, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120276480, "parse_ns": 156000000, "bind_ns": 40000000, "check_ns": 1055000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 1517912625, "user_cpu_ns": 7492191000, "system_cpu_ns": 591320000, "peak_rss_bytes": 1512996864, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120837632, "parse_ns": 148000000, "bind_ns": 51000000, "check_ns": 1052000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 1530965125, "user_cpu_ns": 7423373000, "system_cpu_ns": 591380000, "peak_rss_bytes": 1510703104, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120806912, "parse_ns": 151000000, "bind_ns": 50000000, "check_ns": 1063000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 1546296000, "user_cpu_ns": 7846832000, "system_cpu_ns": 585994000, "peak_rss_bytes": 1435205632, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1121489920, "parse_ns": 156000000, "bind_ns": 33000000, "check_ns": 1097000000 }
+        { "kind": "plain", "warmup": true, "wall_ns": 1455380084, "user_cpu_ns": 6315965000, "system_cpu_ns": 693405000, "peak_rss_bytes": 1508311040, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 1390340000, "user_cpu_ns": 6580107000, "system_cpu_ns": 630495000, "peak_rss_bytes": 1453260800, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 1378199042, "user_cpu_ns": 6782331000, "system_cpu_ns": 594872000, "peak_rss_bytes": 1405714432, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 1378513584, "user_cpu_ns": 6323879000, "system_cpu_ns": 615887000, "peak_rss_bytes": 1479294976, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 1370525292, "user_cpu_ns": 6089327000, "system_cpu_ns": 582669000, "peak_rss_bytes": 1507983360, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 1415511542, "user_cpu_ns": 6753492000, "system_cpu_ns": 638866000, "peak_rss_bytes": 1410990080, "exit_status": 2 },
+        { "kind": "diagnostics", "warmup": true, "wall_ns": 1597185208, "user_cpu_ns": 7910776000, "system_cpu_ns": 669233000, "peak_rss_bytes": 1509343232, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120923648, "parse_ns": 163000000, "bind_ns": 55000000, "check_ns": 1088000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 1647565125, "user_cpu_ns": 8420021000, "system_cpu_ns": 643077000, "peak_rss_bytes": 1427390464, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120770048, "parse_ns": 179000000, "bind_ns": 34000000, "check_ns": 1148000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 1654435084, "user_cpu_ns": 8694413000, "system_cpu_ns": 706860000, "peak_rss_bytes": 1412284416, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1122289664, "parse_ns": 191000000, "bind_ns": 34000000, "check_ns": 1142000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 1617263167, "user_cpu_ns": 7889806000, "system_cpu_ns": 669348000, "peak_rss_bytes": 1507688448, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120815104, "parse_ns": 164000000, "bind_ns": 52000000, "check_ns": 1108000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 1629791250, "user_cpu_ns": 8614258000, "system_cpu_ns": 609971000, "peak_rss_bytes": 1406517248, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1121485824, "parse_ns": 171000000, "bind_ns": 34000000, "check_ns": 1141000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 1643065542, "user_cpu_ns": 8291793000, "system_cpu_ns": 607036000, "peak_rss_bytes": 1440628736, "exit_status": 2, "files": 5270, "lines": 938183, "symbols": 1972989, "types": 1057061, "instantiations": 5521696, "live_heap_bytes": 1120780288, "parse_ns": 171000000, "bind_ns": 34000000, "check_ns": 1151000000 }
       ]
     },
     {
@@ -208,61 +213,67 @@
       "cost": {
         "cpu_ns": {
           "count": 5,
-          "median": 2192048000.0,
-          "min": 2146843000,
-          "max": 2414789000,
-          "mad": 45205000.0
+          "median": 2316741000.0,
+          "min": 2244344000,
+          "max": 2340828000,
+          "mad": 24087000.0
         },
         "wall_ns": {
           "count": 5,
-          "median": 398277958.0,
-          "min": 394577417,
-          "max": 414680750,
-          "mad": 3700541.0
+          "median": 420827042.0,
+          "min": 416783208,
+          "max": 424724666,
+          "mad": 3524792.0
         },
         "peak_rss_bytes": {
           "count": 5,
-          "median": 669253632.0,
-          "min": 654589952,
-          "max": 686784512,
-          "mad": 10338304.0
+          "median": 665092096.0,
+          "min": 653983744,
+          "max": 670433280,
+          "mad": 5341184.0
         },
         "live_heap_bytes": {
           "count": 5,
-          "median": 522750976.0,
-          "min": 522334208,
-          "max": 523003904,
-          "mad": 252928.0
+          "median": 522782720.0,
+          "min": 522583040,
+          "max": 523165696,
+          "mad": 156672.0
         },
         "check_ns": {
           "count": 5,
-          "median": 304000000.0,
-          "min": 294000000,
-          "max": 311000000,
-          "mad": 5000000.0
+          "median": 321000000.0,
+          "min": 314000000,
+          "max": 330000000,
+          "mad": 3000000.0
+        },
+        "median_per_1000_lines": {
+          "cpu_ns": 3905082.568776411,
+          "live_heap_bytes": 881198.9286370463,
+          "peak_rss_bytes": 1121074.6262618771
         }
       },
-      "load_average_before": 3.95068359375,
-      "load_average_after": 3.95458984375,
+      "load_average_before": 7.76708984375,
+      "load_average_after": 7.107421875,
       "runs": [
-        { "kind": "plain", "warmup": true, "wall_ns": 391493833, "user_cpu_ns": 2028846000, "system_cpu_ns": 175892000, "peak_rss_bytes": 662339584, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 398277958, "user_cpu_ns": 2000559000, "system_cpu_ns": 175418000, "peak_rss_bytes": 669253632, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 394577417, "user_cpu_ns": 2023408000, "system_cpu_ns": 168640000, "peak_rss_bytes": 658915328, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 397791542, "user_cpu_ns": 1975662000, "system_cpu_ns": 171181000, "peak_rss_bytes": 670236672, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 406453333, "user_cpu_ns": 2237049000, "system_cpu_ns": 177740000, "peak_rss_bytes": 686784512, "exit_status": 2 },
-        { "kind": "plain", "warmup": false, "wall_ns": 414680750, "user_cpu_ns": 2202659000, "system_cpu_ns": 178780000, "peak_rss_bytes": 654589952, "exit_status": 2 },
-        { "kind": "diagnostics", "warmup": true, "wall_ns": 518691166, "user_cpu_ns": 2956366000, "system_cpu_ns": 187669000, "peak_rss_bytes": 684359680, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522712064, "parse_ns": 64000000, "bind_ns": 14000000, "check_ns": 314000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 497340583, "user_cpu_ns": 2641636000, "system_cpu_ns": 192801000, "peak_rss_bytes": 672923648, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522842112, "parse_ns": 68000000, "bind_ns": 14000000, "check_ns": 294000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 518548708, "user_cpu_ns": 2887209000, "system_cpu_ns": 190601000, "peak_rss_bytes": 654786560, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522472448, "parse_ns": 63000000, "bind_ns": 23000000, "check_ns": 309000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 500554208, "user_cpu_ns": 2698217000, "system_cpu_ns": 187100000, "peak_rss_bytes": 663207936, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 523003904, "parse_ns": 65000000, "bind_ns": 15000000, "check_ns": 299000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 504298208, "user_cpu_ns": 2734743000, "system_cpu_ns": 188400000, "peak_rss_bytes": 660045824, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522750976, "parse_ns": 64000000, "bind_ns": 15000000, "check_ns": 304000000 },
-        { "kind": "diagnostics", "warmup": false, "wall_ns": 522030000, "user_cpu_ns": 2926759000, "system_cpu_ns": 193172000, "peak_rss_bytes": 672186368, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522334208, "parse_ns": 64000000, "bind_ns": 23000000, "check_ns": 311000000 }
+        { "kind": "plain", "warmup": true, "wall_ns": 438679292, "user_cpu_ns": 2353027000, "system_cpu_ns": 196720000, "peak_rss_bytes": 678576128, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 417302250, "user_cpu_ns": 2089592000, "system_cpu_ns": 188531000, "peak_rss_bytes": 667713536, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 424724666, "user_cpu_ns": 2149300000, "system_cpu_ns": 191528000, "peak_rss_bytes": 653983744, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 416783208, "user_cpu_ns": 2052363000, "system_cpu_ns": 191981000, "peak_rss_bytes": 670433280, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 420827042, "user_cpu_ns": 2127324000, "system_cpu_ns": 189417000, "peak_rss_bytes": 665092096, "exit_status": 2 },
+        { "kind": "plain", "warmup": false, "wall_ns": 421442791, "user_cpu_ns": 2135018000, "system_cpu_ns": 183117000, "peak_rss_bytes": 655753216, "exit_status": 2 },
+        { "kind": "diagnostics", "warmup": true, "wall_ns": 535804208, "user_cpu_ns": 2793458000, "system_cpu_ns": 202468000, "peak_rss_bytes": 663011328, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 523257856, "parse_ns": 74000000, "bind_ns": 15000000, "check_ns": 312000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 536903375, "user_cpu_ns": 2831037000, "system_cpu_ns": 205951000, "peak_rss_bytes": 658702336, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522782720, "parse_ns": 70000000, "bind_ns": 16000000, "check_ns": 319000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 557199500, "user_cpu_ns": 3122388000, "system_cpu_ns": 200262000, "peak_rss_bytes": 675184640, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522644480, "parse_ns": 66000000, "bind_ns": 21000000, "check_ns": 324000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 542549084, "user_cpu_ns": 2880038000, "system_cpu_ns": 206589000, "peak_rss_bytes": 660160512, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522939392, "parse_ns": 73000000, "bind_ns": 16000000, "check_ns": 321000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 530020292, "user_cpu_ns": 2827968000, "system_cpu_ns": 199813000, "peak_rss_bytes": 656146432, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 522583040, "parse_ns": 68000000, "bind_ns": 15000000, "check_ns": 314000000 },
+        { "kind": "diagnostics", "warmup": false, "wall_ns": 549448375, "user_cpu_ns": 2998845000, "system_cpu_ns": 207291000, "peak_rss_bytes": 653262848, "exit_status": 2, "files": 1542, "lines": 593263, "symbols": 842343, "types": 591129, "instantiations": 1044563, "live_heap_bytes": 523165696, "parse_ns": 66000000, "bind_ns": 20000000, "check_ns": 330000000 }
       ]
     }
   ],
   "against_primary": {
     "playwright": [
       {
+        "part": "A",
         "measure": "Types per 1,000 lines",
         "value": 996.4029443939703,
         "primary": 1126.7108868952007,
@@ -270,6 +281,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Instantiations per 1,000 lines",
         "value": 1760.708151359515,
         "primary": 5885.521268238713,
@@ -277,20 +289,7 @@
         "within": false
       },
       {
-        "measure": "CPU time to check",
-        "value": 2192048000.0,
-        "primary": 6729680000.0,
-        "limit": "factor of 1.5",
-        "within": false
-      },
-      {
-        "measure": "Compiler memory",
-        "value": 522750976.0,
-        "primary": 1120837632.0,
-        "limit": "factor of 1.5",
-        "within": false
-      },
-      {
+        "part": "A",
         "measure": "Imports, median",
         "value": 3,
         "primary": 3,
@@ -298,6 +297,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Imports, 90th percentile",
         "value": 12,
         "primary": 11,
@@ -305,6 +305,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Imports, 99th percentile",
         "value": 28,
         "primary": 32,
@@ -312,6 +313,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Importers, median",
         "value": 2,
         "primary": 2,
@@ -319,6 +321,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Importers, 90th percentile",
         "value": 10,
         "primary": 10,
@@ -326,6 +329,7 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Importers, 99th percentile",
         "value": 46,
         "primary": 80,
@@ -333,6 +337,7 @@
         "within": false
       },
       {
+        "part": "A",
         "measure": "Files in cycles",
         "value": 33.56643356643357,
         "primary": 29.581151832460733,
@@ -340,10 +345,27 @@
         "within": true
       },
       {
+        "part": "A",
         "measure": "Files affected, median",
         "value": 13.706293706293707,
         "primary": 62.07928197456993,
         "limit": "15 points",
+        "within": false
+      },
+      {
+        "part": "B",
+        "measure": "CPU time to check",
+        "value": 2316741000.0,
+        "primary": 7210602000.0,
+        "limit": "factor of 1.5",
+        "within": false
+      },
+      {
+        "part": "B",
+        "measure": "Compiler memory",
+        "value": 522782720.0,
+        "primary": 1120815104.0,
+        "limit": "factor of 1.5",
         "within": false
       }
     ]

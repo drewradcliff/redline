@@ -1,0 +1,195 @@
+{
+  "schema": "redline.known-errors/1",
+  "host": {
+    "os": "macos",
+    "os_version": "27.2.1",
+    "kernel_version": "27.2.0",
+    "architecture": "arm64",
+    "cpu_model": "Apple M4",
+    "logical_cpus": 10,
+    "performance_cpus": 4,
+    "efficiency_cpus": 6,
+    "memory_bytes": 17179869184,
+    "power_mode": "normal",
+    "power_source": "ac"
+  },
+  "typescript": "7.1.2",
+  "load_average_at_start": 2.2529296875,
+  "allowed_busy": false,
+  "projects": [
+    {
+      "name": "element-web",
+      "versions": [
+        {
+          "kind": "as calibrated",
+          "errors": 124,
+          "lines": 938183,
+          "types": 1057061,
+          "instantiations": 5521696,
+          "live_heap_bytes": 1121378304,
+          "cpu_ns": {
+            "count": 8,
+            "median": 6523373500.0,
+            "min": 6383877000,
+            "max": 7109826000,
+            "mad": 124326500.0
+          },
+          "cpu_ns_declaration_off": {
+            "count": 8,
+            "median": 6903583500.0,
+            "min": 6563935000,
+            "max": 7105504000,
+            "mad": 61432500.0
+          }
+        },
+        {
+          "kind": "corrected",
+          "errors": 0,
+          "lines": 938527,
+          "types": 1058370,
+          "instantiations": 5552047,
+          "live_heap_bytes": 1127067648,
+          "cpu_ns": {
+            "count": 8,
+            "median": 7394397000.0,
+            "min": 6964767000,
+            "max": 7630261000,
+            "mad": 158788500.0
+          },
+          "cpu_ns_declaration_off": {
+            "count": 8,
+            "median": 6833993500.0,
+            "min": 6453037000,
+            "max": 7031224000,
+            "mad": 149627000.0
+          }
+        }
+      ],
+      "runs": [
+        { "kind": "corrected", "declaration_off": false, "warmup": true, "wall_ns": 1344687917, "user_cpu_ns": 6708386000, "system_cpu_ns": 595692000, "peak_rss_bytes": 1495302144, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": true, "wall_ns": 1304632792, "user_cpu_ns": 6530298000, "system_cpu_ns": 550545000, "peak_rss_bytes": 1421115392, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": true, "wall_ns": 1320841584, "user_cpu_ns": 6182276000, "system_cpu_ns": 564399000, "peak_rss_bytes": 1450934272, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": true, "wall_ns": 1320737958, "user_cpu_ns": 6247652000, "system_cpu_ns": 559768000, "peak_rss_bytes": 1425784832, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1332401000, "user_cpu_ns": 6493428000, "system_cpu_ns": 616398000, "peak_rss_bytes": 1415380992, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1333191000, "user_cpu_ns": 6410240000, "system_cpu_ns": 555877000, "peak_rss_bytes": 1410613248, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1353660416, "user_cpu_ns": 6730275000, "system_cpu_ns": 594049000, "peak_rss_bytes": 1527021568, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1294609917, "user_cpu_ns": 6301430000, "system_cpu_ns": 664166000, "peak_rss_bytes": 1435811840, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1368561125, "user_cpu_ns": 6583123000, "system_cpu_ns": 609268000, "peak_rss_bytes": 1635385344, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1300741417, "user_cpu_ns": 6339355000, "system_cpu_ns": 566612000, "peak_rss_bytes": 1402060800, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1307903500, "user_cpu_ns": 5947805000, "system_cpu_ns": 594930000, "peak_rss_bytes": 1518747648, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1323170708, "user_cpu_ns": 6323211000, "system_cpu_ns": 546215000, "peak_rss_bytes": 1417117696, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1296129833, "user_cpu_ns": 5819542000, "system_cpu_ns": 564335000, "peak_rss_bytes": 1503051776, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1334176792, "user_cpu_ns": 6291726000, "system_cpu_ns": 551526000, "peak_rss_bytes": 1421869056, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1356276208, "user_cpu_ns": 6880668000, "system_cpu_ns": 629300000, "peak_rss_bytes": 1505132544, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1274918125, "user_cpu_ns": 6387913000, "system_cpu_ns": 546586000, "peak_rss_bytes": 1402994688, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1362360125, "user_cpu_ns": 6888918000, "system_cpu_ns": 610918000, "peak_rss_bytes": 1504395264, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1266588750, "user_cpu_ns": 5885868000, "system_cpu_ns": 567169000, "peak_rss_bytes": 1491812352, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1300012834, "user_cpu_ns": 5861726000, "system_cpu_ns": 552491000, "peak_rss_bytes": 1509031936, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1333103417, "user_cpu_ns": 6312884000, "system_cpu_ns": 635302000, "peak_rss_bytes": 1449984000, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1330373083, "user_cpu_ns": 6484072000, "system_cpu_ns": 552429000, "peak_rss_bytes": 1402748928, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1437152417, "user_cpu_ns": 6532415000, "system_cpu_ns": 573089000, "peak_rss_bytes": 1415036928, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1355614417, "user_cpu_ns": 6862383000, "system_cpu_ns": 602087000, "peak_rss_bytes": 1505247232, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1288211417, "user_cpu_ns": 6485483000, "system_cpu_ns": 545741000, "peak_rss_bytes": 1415299072, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1348035917, "user_cpu_ns": 6320769000, "system_cpu_ns": 643998000, "peak_rss_bytes": 1601617920, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1270619625, "user_cpu_ns": 6211947000, "system_cpu_ns": 550073000, "peak_rss_bytes": 1435992064, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1298637417, "user_cpu_ns": 5913586000, "system_cpu_ns": 590426000, "peak_rss_bytes": 1508147200, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1339681625, "user_cpu_ns": 6375487000, "system_cpu_ns": 562254000, "peak_rss_bytes": 1417822208, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1327833000, "user_cpu_ns": 6483026000, "system_cpu_ns": 549059000, "peak_rss_bytes": 1408221184, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1328557625, "user_cpu_ns": 6266252000, "system_cpu_ns": 548146000, "peak_rss_bytes": 1413840896, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1332654417, "user_cpu_ns": 6483644000, "system_cpu_ns": 630268000, "peak_rss_bytes": 1572175872, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1248486084, "user_cpu_ns": 6100916000, "system_cpu_ns": 565426000, "peak_rss_bytes": 1455144960, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 1375365666, "user_cpu_ns": 6992439000, "system_cpu_ns": 637822000, "peak_rss_bytes": 1516732416, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 1256649042, "user_cpu_ns": 5916785000, "system_cpu_ns": 568497000, "peak_rss_bytes": 1487208448, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 1291740833, "user_cpu_ns": 5885803000, "system_cpu_ns": 575583000, "peak_rss_bytes": 1512144896, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 1313967458, "user_cpu_ns": 5944953000, "system_cpu_ns": 618982000, "peak_rss_bytes": 1513406464, "exit_status": 2 }
+      ]
+    },
+    {
+      "name": "playwright",
+      "versions": [
+        {
+          "kind": "as calibrated",
+          "errors": 13,
+          "lines": 593263,
+          "types": 591129,
+          "instantiations": 1044563,
+          "live_heap_bytes": 523067392,
+          "cpu_ns": {
+            "count": 8,
+            "median": 2193873000.0,
+            "min": 2173991000,
+            "max": 2394024000,
+            "mad": 16305500.0
+          },
+          "cpu_ns_declaration_off": {
+            "count": 8,
+            "median": 2202450500.0,
+            "min": 2158122000,
+            "max": 2381679000,
+            "mad": 34680000.0
+          }
+        },
+        {
+          "kind": "corrected",
+          "errors": 0,
+          "lines": 593289,
+          "types": 590678,
+          "instantiations": 1037293,
+          "live_heap_bytes": 521008128,
+          "cpu_ns": {
+            "count": 8,
+            "median": 2216935000.0,
+            "min": 2086325000,
+            "max": 2386765000,
+            "mad": 80609000.0
+          },
+          "cpu_ns_declaration_off": {
+            "count": 8,
+            "median": 2211286000.0,
+            "min": 2079325000,
+            "max": 2386747000,
+            "mad": 53348000.0
+          }
+        }
+      ],
+      "runs": [
+        { "kind": "corrected", "declaration_off": false, "warmup": true, "wall_ns": 436920333, "user_cpu_ns": 1977803000, "system_cpu_ns": 170183000, "peak_rss_bytes": 658489344, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": true, "wall_ns": 447214250, "user_cpu_ns": 2190901000, "system_cpu_ns": 193932000, "peak_rss_bytes": 665518080, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": true, "wall_ns": 392781417, "user_cpu_ns": 2007762000, "system_cpu_ns": 172747000, "peak_rss_bytes": 667680768, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": true, "wall_ns": 396388500, "user_cpu_ns": 2012646000, "system_cpu_ns": 169362000, "peak_rss_bytes": 656965632, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 423262083, "user_cpu_ns": 2212519000, "system_cpu_ns": 175464000, "peak_rss_bytes": 662487040, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 408204708, "user_cpu_ns": 2005894000, "system_cpu_ns": 174655000, "peak_rss_bytes": 658325504, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 432859375, "user_cpu_ns": 2043400000, "system_cpu_ns": 171914000, "peak_rss_bytes": 657391616, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 431522334, "user_cpu_ns": 1978661000, "system_cpu_ns": 164833000, "peak_rss_bytes": 657375232, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 428817834, "user_cpu_ns": 1972265000, "system_cpu_ns": 173081000, "peak_rss_bytes": 670416896, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 440849166, "user_cpu_ns": 2210396000, "system_cpu_ns": 176351000, "peak_rss_bytes": 676315136, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 400385917, "user_cpu_ns": 2023608000, "system_cpu_ns": 170452000, "peak_rss_bytes": 659111936, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 401178708, "user_cpu_ns": 2020470000, "system_cpu_ns": 176040000, "peak_rss_bytes": 662552576, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 403063667, "user_cpu_ns": 2018006000, "system_cpu_ns": 175680000, "peak_rss_bytes": 658128896, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 400096125, "user_cpu_ns": 2062760000, "system_cpu_ns": 176620000, "peak_rss_bytes": 661176320, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 447141375, "user_cpu_ns": 2201705000, "system_cpu_ns": 174022000, "peak_rss_bytes": 660914176, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 448770167, "user_cpu_ns": 2207632000, "system_cpu_ns": 174028000, "peak_rss_bytes": 667615232, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 436185292, "user_cpu_ns": 2206019000, "system_cpu_ns": 180746000, "peak_rss_bytes": 679903232, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 420752625, "user_cpu_ns": 2044410000, "system_cpu_ns": 176705000, "peak_rss_bytes": 658391040, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 402981667, "user_cpu_ns": 2011329000, "system_cpu_ns": 174141000, "peak_rss_bytes": 657915904, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 390068208, "user_cpu_ns": 1981945000, "system_cpu_ns": 176177000, "peak_rss_bytes": 669220864, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 410652666, "user_cpu_ns": 2007488000, "system_cpu_ns": 173656000, "peak_rss_bytes": 661831680, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 399660375, "user_cpu_ns": 1996360000, "system_cpu_ns": 173660000, "peak_rss_bytes": 661356544, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 420085084, "user_cpu_ns": 1918010000, "system_cpu_ns": 168315000, "peak_rss_bytes": 673628160, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 422855958, "user_cpu_ns": 2054331000, "system_cpu_ns": 169395000, "peak_rss_bytes": 653361152, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 435225166, "user_cpu_ns": 1953563000, "system_cpu_ns": 173743000, "peak_rss_bytes": 668008448, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 431228875, "user_cpu_ns": 1997021000, "system_cpu_ns": 175361000, "peak_rss_bytes": 656965632, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 399351417, "user_cpu_ns": 2003498000, "system_cpu_ns": 170493000, "peak_rss_bytes": 660160512, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 402551084, "user_cpu_ns": 2036863000, "system_cpu_ns": 171528000, "peak_rss_bytes": 659947520, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 413989750, "user_cpu_ns": 2219181000, "system_cpu_ns": 174843000, "peak_rss_bytes": 662339584, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 414276375, "user_cpu_ns": 2205122000, "system_cpu_ns": 176557000, "peak_rss_bytes": 660815872, "exit_status": 2 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 430017708, "user_cpu_ns": 2056471000, "system_cpu_ns": 173777000, "peak_rss_bytes": 654557184, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 430374917, "user_cpu_ns": 2030077000, "system_cpu_ns": 171380000, "peak_rss_bytes": 655867904, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": false, "warmup": false, "wall_ns": 425581375, "user_cpu_ns": 2043715000, "system_cpu_ns": 174841000, "peak_rss_bytes": 655048704, "exit_status": 0 },
+        { "kind": "corrected", "declaration_off": true, "warmup": false, "wall_ns": 437262583, "user_cpu_ns": 1908233000, "system_cpu_ns": 171092000, "peak_rss_bytes": 675233792, "exit_status": 0 },
+        { "kind": "as calibrated", "declaration_off": false, "warmup": false, "wall_ns": 396515958, "user_cpu_ns": 2052489000, "system_cpu_ns": 172053000, "peak_rss_bytes": 655065088, "exit_status": 2 },
+        { "kind": "as calibrated", "declaration_off": true, "warmup": false, "wall_ns": 421291417, "user_cpu_ns": 2208385000, "system_cpu_ns": 172946000, "peak_rss_bytes": 660733952, "exit_status": 2 }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calibrate as c
+import known_errors
 
 BURN = "import time\nwhile time.process_time() < %s: pass\n"
 
@@ -188,6 +189,22 @@ class Topology(unittest.TestCase):
 
     def test_percentiles_are_real_values(self):
         self.assertEqual([c.percentile(range(1, 11), p) for p in (0, 50, 90, 99, 100)], [1, 5, 9, 9, 10])
+
+
+class KnownErrors(unittest.TestCase):
+    def test_only_missing_keys_are_added(self):
+        target = {"a": "kept", "b": {"c": 1}}
+        known_errors.add_missing(target, {"a": "other", "b": {"c": 2, "d": 3}, "e": {"f": 4}})
+        self.assertEqual(target, {"a": "kept", "b": {"c": 1, "d": 3}, "e": {"f": 4}})
+
+    def test_a_correction_that_does_not_apply_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.ts")
+            for text in ("nothing", "old old"):
+                known_errors.write(path, text)
+                with self.assertRaisesRegex(c.Stop, "cannot correct a.ts"):
+                    known_errors.replace(path, "old", "new")
+                self.assertEqual(known_errors.read(path), text)
 
 
 class Limits(unittest.TestCase):

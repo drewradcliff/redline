@@ -559,15 +559,20 @@ def compare(project, primary):
 
 # --- Reporting -------------------------------------------------------------------------------------
 
-def measure(allow_busy):
+def wait_until_quiet(allow_busy):
+    """This machine, and its load average once that is low enough to start."""
     host = require_tools()["host"]
-    quiet = host["logical_cpus"] / 4
-    warnings, deadline = [], time.monotonic() + QUIET_WAIT_S
+    quiet, deadline = host["logical_cpus"] / 4, time.monotonic() + QUIET_WAIT_S
     while os.getloadavg()[0] >= quiet and not allow_busy:
         if time.monotonic() > deadline:
             raise Stop("the load average stayed above %.1f for 10 minutes: stop other work, or pass --allow-busy" % quiet)
         time.sleep(5)
-    load_at_start = os.getloadavg()[0]
+    return host, os.getloadavg()[0]
+
+
+def measure(allow_busy):
+    host, load_at_start = wait_until_quiet(allow_busy)
+    warnings = []
     if allow_busy:
         warnings.append("Measured without waiting for the machine to be quiet: do not use these times.")
     if host["power_source"] == "battery" or host["power_mode"] == "low_power":
@@ -579,8 +584,8 @@ def measure(allow_busy):
         "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "warnings": warnings, "projects": projects,
         "against_primary": {p["name"]: compare(p, projects[0]) for p in projects[1:]},
     }
-    os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
     path = os.path.join(ROOT, "results", "calibration.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(to_json(result))
     print(to_markdown(result))
@@ -592,7 +597,7 @@ def to_json(value):
     text = json.dumps(value, indent=2)
     short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
     text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
-    return re.sub(r'\{\s*"kind":[^{}]*\}', short, text) + "\n"
+    return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
 
 def to_markdown(result):
