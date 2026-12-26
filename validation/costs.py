@@ -455,6 +455,12 @@ def to_markdown(r):
     return "\n".join(out)
 
 
+def names_somebody(text, words):
+    """Whether the text holds one of the words, or a path of the machine. Only the machine that made a
+    result knows its own names, so this has to happen before the result is written."""
+    return any(p in text for p in ("/Users", "/home", "/private", "/tmp", "/var")) or any(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), text.lower()) for w in words)
+
+
 def main(args):
     experiments = {"coverage": coverage, "graph": graph, "tests": tests, "bundles": bundles, "processes": processes}
     if len(args) == 2 and args[0] == "show":
@@ -473,9 +479,12 @@ def main(args):
         os.mkdir(os.path.join(work, "home"))
         found = experiments[args[0]](os.path.realpath(work))
     result = {"schema": SCHEMA, "experiment": args[0], "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "source": v.source_facts(), "host": host, "load_average_before": load, "found": found}
+    text = json.dumps(result, indent=1) + "\n"
+    require(not names_somebody(text, v.private_words()), "not written: the result holds a path, or this machine's or user's name")
     path = os.path.join(c.ROOT, "results", "costs-%s.json" % args[0])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(result, indent=1) + "\n")
+        f.write(text)
     print(to_markdown(result))
     print("Wrote results/costs-%s.json" % args[0])
     return 0

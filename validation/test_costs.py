@@ -53,7 +53,7 @@ class Reports(unittest.TestCase):
 
 
 class Published(unittest.TestCase):
-    def test_the_published_results_can_be_shown_and_name_nobody(self):
+    def test_the_published_results_can_be_shown_and_hold_no_path(self):
         home = os.path.join(costs.HERE, "costs")
         names = sorted(os.listdir(home))
         self.assertEqual({n.rsplit("-", 1)[1] for n in names}, {"coverage.json", "graph.json", "tests.json", "bundles.json", "processes.json"})
@@ -63,8 +63,13 @@ class Published(unittest.TestCase):
             result = v.parse(data)
             self.assertEqual((result["schema"], v.mismatch(result["host"], v.HOST)), (costs.SCHEMA, None))
             self.assertTrue(costs.to_markdown(result))
-            for private in ["/Users", "/home", "/private", "/tmp", "/var"] + sorted(v.private_words()):
-                self.assertNotIn(private.encode(), data)
+            # Not the names of whoever runs this test: "runner", CI's user, is also a word in the data.
+            self.assertFalse(costs.names_somebody(data.decode(), set()))
+
+    def test_names_and_paths_are_noticed(self):
+        self.assertTrue(costs.names_somebody('{"a": "by Alice"}', {"alice"}))
+        self.assertTrue(costs.names_somebody('{"a": "/Users/x"}', set()))
+        self.assertFalse(costs.names_somebody('{"a": "malice"}', {"alice"}))
 
     def test_the_coverage_is_the_confirmed_one(self):
         with open(os.path.join(costs.HERE, "costs", "2026-12-26-mac-m4-coverage.json"), "rb") as f:
