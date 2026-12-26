@@ -1,8 +1,10 @@
 #!/bin/sh
 # Checks the experimental TypeScript workload with the pinned tools. The tests in src/ cover tools
-# that misbehave; this covers the real ones: that they give exactly the expected diagnostics, that
-# the caller's environment does not reach them, and that an interrupt leaves nothing behind. It also
-# shows that the project's own tests notice the defect the workload leaves. It times nothing.
+# that misbehave; this covers the real ones: that they give exactly the expected diagnostics, test
+# outcomes and bundle, that the caller's environment does not reach them, and that an interrupt
+# leaves nothing behind. It also repeats the edits without Redline, to show that the project's own
+# tests and the bundle notice the defect, and that the related test files are the ones that load the
+# edited module. It times nothing.
 #
 # usage: typescript.sh REDLINE GENERATE_PROJECT   (needs `make tools`)
 set -eu
@@ -10,6 +12,7 @@ redline=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 generate=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 node=$root/.toolchain/node-24.24.0/bin/node
+esbuild=$root/.toolchain/esbuild-0.28.2/bin/esbuild
 tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL typescript: $1" >&2; exit 1; }
@@ -54,24 +57,47 @@ if grep -q -e "$tmp" -e "$HOME" -e "$root" "$tmp/result"; then fail "a private p
 value() { sed -n "s/^ *\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$tmp/result"; }
 [ "$(value packages_sha256)" = "$(sed -n 's/.*PACKAGES_SHA256: str = "\(.*\)"/\1/p' src/project/project.blood)" ] &&
   [ "$(value commit)" = "$(sed -n 's/.* COMMIT: str = "\(.*\)"/\1/p' src/project/project.blood)" ] || fail "not the recorded project"
-[ "$(value expected_diagnostics)" = 18 ] && [ "$(value available_parallelism)" -gt 0 ] || fail "the result lacks what it should record"
+[ "$(value expected_diagnostics)" = 18 ] && [ "$(value one_cases)" = 44 ] && [ "$(value one_expected_failures)" = 8 ] &&
+  [ "$(value loading_edited_module)" = 60 ] && grep -q "\"sha256\": \"$(sed -n 's/.*BUNDLE_SHA256: str = "\(.*\)"/\1/p' src/typescript.blood)\"" "$tmp/result" &&
+   [ "$(value available_parallelism)" -gt 0 ] || fail "the result lacks what it should record"
 # Both iterations and the summary have each step once.
-for step in create-worktree find-code change-type typecheck-broken fix-type typecheck-fixed remove-worktree; do
-  want=3; case $step in typecheck-*) want=4 ;; esac
+for step in create-worktree find-code change-type typecheck-broken fix-type typecheck-fixed test-one-broken fix-logic test-one-fixed test-related build review-diff remove-worktree; do
+  want=3; case $step in typecheck-*|test-*|build) want=4 ;; esac
   [ "$(grep -c "\"step\": \"$step\"" "$tmp/result")" = $want ] || fail "$step is not there once for each iteration"
 done
-echo "ok   the pinned compiler gives exactly the expected diagnostics, whatever the caller's environment"
+echo "ok   the pinned tools give exactly the expected results, whatever the caller's environment"
 
-"$redline" run --workload typescript -n 1000 --warmup 0 --workdir "$tmp/work" >"$tmp/out" 2>"$tmp/err" & pid=$!
-n=0; until ls "$tmp"/work/.redline*/worktrees/agent-0/src/main.ts >/dev/null 2>&1; do n=$((n+1)); [ $n -lt 600 ] || { kill "$pid"; fail "it never started"; }; sleep 0.1; done
-sleep 0.5; kill -INT "$pid"; status=0; wait "$pid" || status=$?
-[ $status = 130 ] && grep -q Interrupted "$tmp/out" || fail "an interrupt ended with status $status"
-[ -z "$(ls -A "$tmp/work")" ] || fail "an interrupt left files behind"
+# Every number of related test files. The cases were counted in the generated project's source.
+for want in 1:44 5:159 15:473 400:7791; do
+  files=${want%:*}
+  REDLINE_DEV_TEST_FILES=$files "$redline" run --workload typescript -n 1 --warmup 0 --json --workdir "$tmp/work" >"$tmp/result.$files" 2>"$tmp/err" || { cat "$tmp/err" >&2; fail "the workload failed with $files test files"; }
+  grep -q "\"files\": $files,\$" "$tmp/result.$files" && grep -q "\"cases\": ${want#*:},\$" "$tmp/result.$files" || fail "not the expected selection of $files test files"
+done
+status=0; REDLINE_DEV_TEST_FILES=7 "$redline" run --workload typescript --workdir "$tmp/work" >"$tmp/out" 2>"$tmp/err" || status=$?
+[ $status = 2 ] && [ ! -s "$tmp/out" ] && grep -q '1, 5, 15, 60 or 400' "$tmp/err" || fail "an unknown number of test files was accepted"
+echo "ok   it also passes with 1, 5, 15 and 400 related test files"
+
+# interrupt SEEN: as soon as the command SEEN, given the workspace, succeeds.
+interrupt() {
+  "$redline" run --workload typescript -n 1000 --warmup 0 --workdir "$tmp/work" >"$tmp/out" 2>"$tmp/err" & pid=$!
+  n=0; until "$1" "$tmp"/work/.redline* 2>/dev/null; do n=$((n+1)); [ $n -lt 1200 ] || { kill "$pid"; fail "$1 was never seen"; }; sleep 0.05; done
+  kill -INT "$pid"; status=0; wait "$pid" || status=$?
+  [ $status = 130 ] && grep -q Interrupted "$tmp/out" || fail "an interrupt when $1 ended with status $status"
+  [ -z "$(ls -A "$tmp/work")" ] || fail "an interrupt when $1 left files behind"
+}
+created() { [ -e "$1/worktrees/agent-0/src/main.ts" ]; }
+testing() { grep -q 'tagWeight = 1)' "$1/worktrees/agent-0/$(value edited_file)"; }
+built() { [ -e "$1/builds/agent-0/app.mjs" ]; }
+interrupt created
+interrupt testing
+interrupt built
 echo "ok   an interrupt leaves nothing behind"
 
 # The same edits, made here with sed: the blob IDs show that they give the files the workload had.
 isolated "$generate" "$tmp/project" >/dev/null || fail "no project"
-cd "$tmp/project/repo"
+# A worktree where Redline puts its own: the bundle names packages by their path from the source.
+isolated git -C "$tmp/project/repo" worktree add -q --detach "$tmp/project/worktrees/check" || fail "no worktree"
+cd "$tmp/project/worktrees/check"
 file=$(value edited_file)
 blob() { isolated git hash-object "$file"; }
 edit() { sed "$1" "$file" >"$tmp/edited" && cat "$tmp/edited" >"$file"; }
@@ -82,9 +108,26 @@ edit 's/^\(export function costOfImportedAlbum(.*depth = 1\)/\1, tagWeight: numb
 edit 's/tagWeight: number)/tagWeight = 0)/'
 [ "$(blob)" = "$(value fixed_blob)" ] || fail "not the workload's fixed file"
 if tests; then fail "the project's own tests do not notice the defect"; fi
+bundle() {
+  isolated "$esbuild" src/main.ts --bundle --format=esm --platform=neutral --main-fields=main --log-level=warning --outfile="$tmp/app.mjs"
+  isolated "$node" -p 'crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")' "$tmp/app.mjs"
+}
 [ "$(grep -E '^# (tests|pass|fail|cancelled|skipped) ' "$tmp/tests" | tr '\n' ' ')" = '# tests 44 # pass 36 # fail 8 # cancelled 0 # skipped 0 ' ] || { cat "$tmp/tests" >&2; fail "not the expected failing tests"; }
 grep -q '^    not ok 2 - costs what it and its links cost$' "$tmp/tests" || fail "another test noticed the defect"
+broken_bundle=$(bundle)
 edit 's/tagWeight = 0)/tagWeight = 1)/'
+[ "$(blob)" = "$(value corrected_blob)" ] || fail "not the workload's corrected file"
 tests || fail "the tests fail without the defect too"
 [ "$(sed -n 's/^# pass //p' "$tmp/tests")" = 44 ] || fail "not every test ran"
-echo "ok   the project's own tests notice the defect, and only that"
+good_bundle=$(bundle)
+grep -q "\"sha256\": \"$good_bundle\"" "$tmp/result" && [ "$broken_bundle" != "$good_bundle" ] || fail "the bundle does not show whether the defect is there"
+echo "ok   the project's own tests and the bundle notice the defect, and only that"
+
+# The edited module now writes down which test file loaded it. Each test file has its own process.
+printf 'import { appendFileSync } from "node:fs";\nappendFileSync("%s", process.argv[1] + "\\n");\n' "$tmp/loaded" >>"$file"
+isolated "$node" --test --test-reporter=tap $(find test -name '*.test.ts') >"$tmp/tests" || fail "a test fails when the module writes down who loads it"
+sed "s|^$PWD/||" "$tmp/loaded" | sort >"$tmp/loaded.sorted"
+sed -n 's/^ *"\(test\/.*\.test\.ts\)",\{0,1\}$/\1/p' "$tmp/result.400" >"$tmp/paths"
+{ echo test/main.test.ts; head -n "$(sed -n 's/^ *"loading_edited_module": \([0-9]*\),$/\1/p' "$tmp/result.400")" "$tmp/paths"; } | sort >"$tmp/expected"
+[ "$(wc -l <"$tmp/expected" | tr -d ' ')" = 86 ] && cmp -s "$tmp/expected" "$tmp/loaded.sorted" || { diff "$tmp/expected" "$tmp/loaded.sorted" >&2; fail "the related test files are not the ones that load the edited module"; }
+echo "ok   the related test files are exactly those that load the edited module"

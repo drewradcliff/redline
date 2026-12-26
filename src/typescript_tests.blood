@@ -1,24 +1,37 @@
-/// These use real Git and a compiler that misbehaves in one way at a time. `scripts/typescript.sh`
-/// runs the same workload with the pinned compiler.
+/// These use real Git and tools that misbehave in one way at a time. `scripts/typescript.sh`
+/// runs the same workload with the pinned tools.
 namespace redline.typescript_tests
 
-/// A small prepared project in `dir`, with a compiler that first runs `body`.
+/// A small prepared project in `dir`, with three related test files, a compiler that first runs
+/// `body`, and other tools that behave.
 priv fn setup(dir: str, body: str) -> redline.typescript.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { redline.exec.Failed, std.sys.IoError } {
     let files = redline.project.files(redline.testing.SMALL_PROJECT)
-    let .Some(task) = redline.typescript.task(files.repo) else { fail redline.exec.Failed { reason: .Incorrect, detail: "no task" } }
-    task.diagnostics = redline.testing.ERRORS
+    let .Some(task) = redline.typescript.task(files.repo, 3, redline.testing.expected()) else { fail redline.exec.Failed { reason: .Incorrect, detail: "no task" } }
     let project = redline.project.write(dir, move files, "git", redline.testing.SEARCH_PATH)?
     let program = std.path.join(dir, "tsc")
     redline.testing.fake_compiler(program, body)?
-    redline.typescript.Setup { root: dir.clone(), project, task, compiler: redline.typescript.tool(dir, "tsc", program) }
+    let node = std.path.join(dir, "node")
+    redline.testing.fake_node(node, dir, task, "")?
+    let bundler = std.path.join(dir, "esbuild")
+    redline.testing.fake_bundler(bundler, "")?
+    redline.typescript.Setup {
+        root: dir.clone(),
+        project,
+        task,
+        compiler: redline.typescript.tool(dir, "tsc", program),
+        node: redline.typescript.tool(dir, "node", node),
+        bundler: redline.typescript.tool(dir, "esbuild", bundler),
+    }
 }
 
-/// No worktree directory, no leftover registration, and a repository that did not change.
+/// No worktree directory, no leftover registration, no build output, and a repository that did not change.
 priv fn is_clean(s: redline.typescript.Setup) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, redline.exec.Failed } {
     let listed = s.project.git.run(s.project.repo, ["worktree", "list", "--porcelain"])?.stdout
     let count: u64 = 0
     for line in listed.lines() { if line.starts_with("worktree ") { count += 1 } }
     s.project.verify_untouched()?
+    let builds = std.path.join(s.root, "builds")
+    if std.sys.Fs.exists(builds)? && std.sys.Fs.list(builds)?.len() != 0 { return false }
     count == 1 && std.sys.Fs.list(std.path.join(s.root, "worktrees"))?.len() == 0
 }
 
@@ -34,35 +47,121 @@ priv fn fails_in(s: redline.typescript.Setup, step: str, reason: str) -> bool ne
 
 test "the steps have the designed IDs and categories, in order" {
     let seen: Vec<str> = [step.id.clone() for step in redline.typescript.STEPS]
-    assert seen == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "remove-worktree"]
+    assert seen == ["create-worktree", "find-code", "change-type", "typecheck-broken", "fix-type", "typecheck-fixed", "test-one-broken", "fix-logic", "test-one-fixed", "test-related", "build", "review-diff", "remove-worktree"]
     let kinds: Vec<str> = [std.json.format_pretty(std.json.encode(step.category))? for step in redline.typescript.STEPS]
-    assert kinds == ["\"worktree_add\"", "\"search\"", "\"edit\"", "\"typecheck\"", "\"edit\"", "\"typecheck\"", "\"worktree_remove\""]
+    assert kinds == ["\"worktree_add\"", "\"search\"", "\"edit\"", "\"typecheck\"", "\"edit\"", "\"typecheck\"", "\"test\"", "\"edit\"", "\"test\"", "\"test\"", "\"build\"", "\"diff\"", "\"worktree_remove\""]
     for id in seen { assert id != redline.report.TOTAL && id != "cleanup" }
 }
 
 test "the task for the standard project is the approved one" {
     let files = redline.project.files(redline.project.STANDARD)
-    let .Some(task) = redline.typescript.task(files.repo) else { assert false; return }
+    let .Some(task) = redline.typescript.task(files.repo, 60, redline.typescript.Expected {}) else { assert false; return }
     assert redline.fixture.blob_id(task.broken) == "062973f9014cd3530cf1fd3aed01361a7da07e88"
     assert redline.fixture.blob_id(task.fixed) == "5a0db14965ae27a394adb1f74cb6569c4c55adad"
-    assert task.search_output.lines().len() == 33 && task.diagnostics.lines().len() == 18
+    assert redline.fixture.blob_id(task.corrected) == "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c"
+    assert task.search_output.lines().len() == 33 && task.expected.diagnostics.lines().len() == 18
+    let files_with_errors: Vec<str> = []
     // Every expected error is at a call that the search found.
-    for line in task.diagnostics.lines() {
+    for line in task.expected.diagnostics.lines() {
         let place = line.split("): error TS2554: Expected 3 arguments, but got ")
         assert place.len() == 2
         let at = place[0].split("(")
         assert task.search_output.contains("${at[0]}:${at[1].split(",")[0]}:")
+        if !files_with_errors.contains(at[0]) { files_with_errors.push(at[0].clone()) }
+    }
+    assert files_with_errors.len() == 15
+    // The whole approved patch. The rest of these tests never spell it out.
+    assert task.diff_output == """
+        diff --git a/src/shared/album/imported-album.ts b/src/shared/album/imported-album.ts
+        index 391047c8ca94830deee46ad2c916362ff073c535..fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c 100644
+        --- a/src/shared/album/imported-album.ts
+        +++ b/src/shared/album/imported-album.ts
+        @@ -45,8 +45,8 @@ export function createImportedAlbum(id: number, changes: Partial<ImportedAlbum>
+         }
+         
+         /** The work it stands for. `depth` limits how far links are followed, because they can form a circle. */
+        -export function costOfImportedAlbum(item: ImportedAlbum, depth = 1): number {
+        -  let cost = item.tags.length + 6;
+        +export function costOfImportedAlbum(item: ImportedAlbum, depth = 1, tagWeight = 1): number {
+        +  let cost = item.tags.length * tagWeight + 6;
+           if (depth > 0) {
+             cost += costOfExpiredAccount(item.links?.expiredAccount ?? createExpiredAccount(item.id + 1), depth - 1);
+             cost += costOfDefaultAgenda(item.links?.defaultAgenda ?? createDefaultAgenda(item.id + 2), depth - 1);
+
+        """
+    assert std.text.count(task.one_fixed, "\npass ") == 44 && !task.one_fixed.contains("\nfail ")
+    assert std.text.count(task.one_broken, "\npass ") == 36 && std.text.count(task.one_broken, "\nfail ") == 8
+}
+
+test "selections of related test files are nested, and the same every time" {
+    let files = redline.project.files(redline.project.STANDARD).repo
+    let (order, loading) = redline.typescript.related_tests(files)
+    // `make check-typescript` checks with the pinned Node.js that these 85 are the ones.
+    assert order.len() == 400 && loading == 85
+    assert order[0] == redline.typescript.TEST && !order.contains("test/main.test.ts")
+    let seen = order.clone()
+    seen.sort()
+    for i in 1..seen.len() { assert seen[i] != seen[i - 1] }
+    let want: Vec<(u64, u64)> = [(1, 44), (5, 159), (15, 473), (60, 1434), (400, 7791)]
+    for (count, cases) in want {
+        let .Some(task) = redline.typescript.task(files, count, redline.typescript.Expected {}) else { assert false; return }
+        for i in 0..count { assert task.related[i] == order[i] }
+        let shown = redline.typescript_report.tests(task).related
+        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 85)
+        if count == 60 { assert shown.sha256 == "219ed8024d1eb7794302612a2da4b65b5e55c9f5afb0f8d38c05171ab4e4dbc6" }
+    }
+    assert redline.typescript.task(files, 0, redline.typescript.Expected {}) is .None
+    assert redline.typescript.task(files, 401, redline.typescript.Expected {}) is .None
+}
+
+test "a type-only import does not make a test file related" {
+    let files: Vec<redline.project.packages.File> = [
+        redline.project.packages.File { path: redline.typescript.PATH, text: "" },
+        redline.project.packages.File { path: "src/shared/album/a.ts", text: "import type { X } from \"./imported-album.ts\";\n" },
+        redline.project.packages.File { path: "src/shared/album/b.ts", text: "import {\n  x,\n} from \"./imported-album.ts\";\n" },
+        redline.project.packages.File { path: "src/features/c/c.ts", text: "export * from \"../../shared/album/b.ts\";\n" },
+        redline.project.packages.File { path: "test/a.test.ts", text: "import { a } from \"../src/shared/album/a.ts\";\n" },
+        redline.project.packages.File { path: "test/c.test.ts", text: "import { c } from \"../src/features/c/c.ts\";\n" },
+        redline.project.packages.File { path: "test/z.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
+        redline.project.packages.File { path: "test/main.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
+        redline.project.packages.File { path: redline.typescript.TEST, text: "import { x } from \"../../../src/shared/album/imported-album.ts\";\n" },
+    ]
+    let (order, loading) = redline.typescript.related_tests(files)
+    assert order == [redline.typescript.TEST, "test/z.test.ts", "test/c.test.ts", "test/a.test.ts"] && loading == 3
+}
+
+test "the expected patch is the one Git prints" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let git = redline.fixture.open_git(dir.path(), "git", redline.testing.SEARCH_PATH)?
+        let repo = std.path.join(dir.path(), "repo")
+        std.sys.Fs.make_dir_all(repo)?
+        let before = "one\n  two\n\n  three\n$$four is a long line that Git will have to cut because it has more than eighty bytes in it, as here\n  five\n  six\n  seven\n  eight\n  nine\n"
+        let file = std.path.join(repo, "a.ts")
+        redline.fixture.write_plain(file, before)?
+        let _ = redline.fixture.commit_all(git, repo)?
+        for (from, to) in [("one", "1"), ("  two", "  2"), ("  five", "  5"), ("  eight", "  8"), ("  nine", "  9"), ("  six\n  seven", "  6\n  7")] {
+            let after = before.replace(from, to)
+            redline.fixture.write_plain(file, after)?
+            let printed = git.run(repo, ["diff", "--no-color", "HEAD"])?.stdout
+            assert redline.worktree.diff_matches(printed, redline.typescript.patch("a.ts", before, after)) && !printed.is_empty()
+        }
+        assert redline.typescript.patch("a.ts", before, before) == "" && redline.typescript.patch("a.ts", before, "${before}ten\n") == ""
     }
 }
 
 test "there is no task for files without exactly the code it changes" {
     let files = redline.project.files(redline.testing.SMALL_PROJECT).repo
-    assert redline.typescript.task(files) is .Some(_)
+    let want = redline.testing.expected()
+    assert redline.typescript.task(files, 3, want) is .Some(_)
+    want.failures = "no such case: testCodeFailure ERR_ASSERTION, expected 1, got 2\n"
+    assert redline.typescript.task(files, 3, want) is .None
     for i in 0..files.len() {
         if files[i].path == redline.typescript.PATH { files[i].text = files[i].text.replace("depth = 1", "depth = 2") }
     }
-    assert redline.typescript.task(files) is .None
-    assert redline.typescript.task([]) is .None
+    assert redline.typescript.task(files, 3, redline.testing.expected()) is .None
+    assert redline.typescript.task([], 3, redline.testing.expected()) is .None
 }
 
 test "an iteration runs every step in order, in a new worktree each time" {
@@ -73,7 +172,7 @@ test "an iteration runs every step in order, in a new worktree each time" {
         for _ in 0..2u64 {
             let it = redline.typescript.run(s, "a", { => false })
             assert it.outcome is .Completed && it.failure is .None
-            assert it.samples.len() == 7
+            assert it.samples.len() == 13
             for i in 0..it.samples.len() {
                 assert it.samples[i].step == redline.typescript.STEPS[i].id && it.samples[i].category == redline.typescript.STEPS[i].category
                 assert it.samples[i].duration_ns > 0
@@ -224,7 +323,7 @@ test "an interrupt before any step removes the worktree" {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let s = setup(dir.path(), "")?
-        for done in 0..7u64 {
+        for done in 0..13u64 {
             let asked: u64 = 0
             let it = redline.typescript.run(s, "a", { => asked += 1; asked > done })
             assert it.outcome is .Interrupted && it.failure is .None && it.samples.len() == done
@@ -243,6 +342,190 @@ test "an interrupted iteration says when its worktree could not be removed" {
         let it = redline.typescript.run(s, "a", { => asked += 1; asked > 4 })
         let .Some(why) = it.failure else { assert false; return }
         assert it.outcome is .Interrupted && why.step == "cleanup" && why.category is .None && why.reason == "nonzero_exit"
+    }
+}
+
+test "a failure keeps its reason when cleaning up fails too" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "exit 7")?
+        s.project.git.program = redline.testing.fake_git(dir.path(), "worktree", "if [ $$2 = prune ]; then exit 3; fi")?
+        let it = redline.typescript.run(s, "a", { => false })
+        let (.Some(why), .Some(also)) = (it.failure, it.cleanup) else { assert false; return }
+        assert it.outcome is .Failed && why.step == "typecheck-broken" && why.reason == "unexpected_exit"
+        assert also.step == "cleanup" && also.category is .None && also.detail == "git worktree prune: code(3)"
+    }
+}
+
+/// `outcomes` with the lines `from` and `to` swapped.
+priv fn swapped(outcomes: str, from: u64, to: u64) -> str {
+    let lines = outcomes.lines()
+    let out = ""
+    for i in 0..lines.len() { out.push("${lines[if i == from { to } else if i == to { from } else { i }]}\n") }
+    out
+}
+
+test "tests must report exactly the expected outcomes with the expected status" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        // Reports that are complete and add up, but are not the expected ones.
+        let t = s.task.clone()
+        let fail_line = "fail costs what it and its links cost: testCodeFailure ERR_ASSERTION, expected 7, got 6\n"
+        let lies: Vec<(str, str)> = [
+            ("broken", t.one_fixed.clone()),
+            ("broken", t.one_broken.replace(fail_line, "")),
+            ("broken", t.one_broken.replace(fail_line, "$fail_line$fail_line")),
+            ("broken", t.one_broken.replace("got 6", "got 5")),
+            ("broken", t.one_broken.replace("testCodeFailure", "testTimeoutFailure")),
+            ("broken", t.one_broken.replace("ERR_ASSERTION", "ERR_MODULE_NOT_FOUND")),
+            ("broken", swapped(t.one_broken, 1, 2)),
+            ("broken", t.one_broken.replace("pass keeps what it is linked to", "fail keeps what it is linked to: testCodeFailure ERR_ASSERTION, expected 22, got 21")),
+            ("fixed", t.one_broken.clone()),
+            ("fixed", t.one_fixed.replace("pass keeps what it is linked to\n", "")),
+            ("fixed", t.one_fixed.replace("keeps what", "keeps all")),
+            ("related", t.one_fixed.clone()),
+            ("related", "${t.all_related}${t.one_fixed}"),
+            ("related", swapped(t.all_related, 1, 2)),
+        ]
+        let real = std.path.join(dir.path(), "lie")
+        for (step, lie) in lies {
+            redline.fixture.write_plain(real, redline.testing.tap_of(lie))?
+            redline.testing.fake_node(s.node.program, dir.path(), t, "if [ $$step = $step ]; then report='$real'; fi")?
+            assert fails_in(s, if step == "related" { "test-related" } else { "test-one-$step" }, "incorrect_result")?
+        }
+    }
+}
+
+test "a test report that is damaged, or has the wrong status, fails the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        for (step, status, wrong) in [("broken", "1", "unexpected_exit"), ("fixed", "0", "nonzero_exit"), ("related", "0", "nonzero_exit")] {
+            let cases: Vec<(str, str)> = [
+                ("exit $status", "incorrect_result"),
+                ("report | head -n 9; exit $status", "incorrect_result"),
+                ("report | sed '$$d'; exit $status", "incorrect_result"),
+                ("report | sed 's/^\\(    ok 1 - .*\\)/\\1 # SKIP/'; exit $status", "incorrect_result"),
+                ("report | sed 's/^\\(    ok 1 - .*\\)/\\1 # TODO/'; exit $status", "incorrect_result"),
+                ("report | sed 's/^# cancelled 0/# cancelled 1/'; exit $status", "incorrect_result"),
+                ("report; echo extra; exit $status", "incorrect_result"),
+                ("report; echo warning >&2; exit $status", "incorrect_result"),
+                ("report; report; exit $status", "incorrect_result"),
+                ("report; exit 7", wrong.clone()),
+                ("report; kill -9 $$$$", wrong.clone()),
+                ("report; exit ${if status == "1" { "0" } else { "1" }}", wrong.clone()),
+            ]
+            for (body, reason) in cases {
+                redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = $step ]; then $body; fi")?
+                assert fails_in(s, if step == "related" { "test-related" } else { "test-one-$step" }, reason)?
+            }
+        }
+    }
+}
+
+test "a build must succeed in silence and make exactly the expected bundle" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let cases: Vec<(str, str)> = [
+            ("exit 0", "incorrect_result"),
+            ("bundle; exit 1", "nonzero_exit"),
+            ("bundle; kill -11 $$$$", "nonzero_exit"),
+            ("bundle; echo done; exit 0", "incorrect_result"),
+            ("bundle; echo 'warning in /srv/acme' >&2; exit 0", "incorrect_result"),
+            ("bundle; echo >>\"$$output\"; exit 0", "incorrect_result"),
+            ("bundle; : >\"$$output\"; exit 0", "incorrect_result"),
+            ("bundle; : >\"$$output.map\"; exit 0", "incorrect_result"),
+            ("bundle; mv \"$$output\" \"$$output.js\"; exit 0", "incorrect_result"),
+            ("mkdir -p \"$$output\"; exit 0", "incorrect_result"),
+        ]
+        for (body, reason) in cases {
+            redline.testing.fake_bundler(s.bundler.program, body)?
+            assert fails_in(s, "build", reason)?
+        }
+    }
+}
+
+test "a bundle from before the build is refused, even the right one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let stale = std.path.join(dir.path(), "builds/a")
+        std.sys.Fs.make_dir_all(stale)?
+        redline.fixture.write_plain(std.path.join(stale, "app.mjs"), redline.testing.BUNDLE)?
+        redline.testing.fake_bundler(s.bundler.program, "exit 0")?
+        assert fails_in(s, "build", "incorrect_result")?
+        // Nothing is left of it afterwards, so the next iteration is not affected.
+        redline.testing.fake_bundler(s.bundler.program, "")?
+        assert redline.typescript.run(s, "a", { => false }).outcome is .Completed
+    }
+}
+
+test "a diff that lies, and a change it does not show, fail the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        let real = s.project.git.clone()
+        let path = redline.typescript.PATH
+        let cases: Vec<(str, str)> = [
+            ("exit 0", "incorrect_result"),
+            ("git \"$$@\"; exit 1", "nonzero_exit"),
+            ("git \"$$@\"; kill -9 $$$$", "nonzero_exit"),
+            ("git \"$$@\" | sed 's/tagWeight = 1/tagWeight = 2/'; exit 0", "incorrect_result"),
+            ("git \"$$@\" | sed '$$d'; exit 0", "incorrect_result"),
+            ("git \"$$@\"; echo '+more'; exit 0", "incorrect_result"),
+            ("git \"$$@\"; git \"$$@\"; exit 0", "incorrect_result"),
+            // The output is right for these, and the worktree is not.
+            ("git add $path; git \"$$@\"; exit 0", "incorrect_result"),
+            ("git \"$$@\"; : >new.ts; exit 0", "incorrect_result"),
+            ("git \"$$@\"; echo >>package.json; exit 0", "incorrect_result"),
+        ]
+        for (body, reason) in cases {
+            s.project.git = real.clone()
+            s.project.git.program = redline.testing.fake_git(dir.path(), "diff", body)?
+            let it = redline.typescript.run(s, "a", { => false })
+            s.project.git = real.clone()
+            let .Some(why) = it.failure else { assert false; return }
+            assert it.outcome is .Failed && why.step == "review-diff" && why.reason == reason && it.samples.len() == 11
+            assert is_clean(s)?
+        }
+    }
+}
+
+test "files that a test or build leaves in the worktree fail the iteration" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = broken ]; then : >snapshot; fi")?
+        assert fails_in(s, "fix-logic", "incorrect_result")?
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = related ]; then : >snapshot; fi")?
+        assert fails_in(s, "review-diff", "incorrect_result")?
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "")?
+        redline.testing.fake_bundler(s.bundler.program, ": >stats.json")?
+        assert fails_in(s, "review-diff", "incorrect_result")?
+    }
+}
+
+test "a test run or build that hangs is killed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        s.node.timeout_ns = 1_000_000_000
+        s.bundler.timeout_ns = 1_000_000_000
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = related ]; then report; sleep 60; fi")?
+        assert fails_in(s, "test-related", "timed_out")?
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "")?
+        redline.testing.fake_bundler(s.bundler.program, "bundle; sleep 60")?
+        assert fails_in(s, "build", "timed_out")?
     }
 }
 
@@ -274,10 +557,23 @@ test "a count of CPUs is a positive number or unknown" {
     }
 }
 
+test "Node.js runs no more test files at once than there are" {
+    let cases: Vec<(Option<u64>, u64, Option<u64>)> = [
+        (.Some(10), 1, .Some(1)), (.None, 1, .Some(1)), (.Some(10), 5, .Some(5)), (.Some(10), 60, .Some(9)),
+        (.Some(2), 60, .Some(1)), (.Some(1), 60, .Some(1)), (.None, 60, .None),
+    ]
+    for (available, files, want) in cases { assert redline.typescript.files_at_once(available, files) == want }
+}
+
 test "a documented limit is never presented as an observation" {
-    let p = redline.typescript.parallelism(redline.platform.Host { os: "linux", logical_cpus: .Some(8) }, .None)
+    let p = redline.typescript.parallelism(redline.platform.Host { os: "linux", logical_cpus: .Some(8) }, .None, 60)
     assert p.profile == "default" && p.logical_cpus == .Some(8)
     assert p.performance_cpus is .None && p.efficiency_cpus is .None && p.available_parallelism is .None
-    assert p.tools.len() == 1 && p.tools[0].requested is .None && p.tools[0].observed is .None
-    assert p.tools[0].documented_limit == .Some(4) && p.tools[0].limit_basis == "derived"
+    for row in p.tools { assert row.requested is .None && row.observed is .None && (row.documented_limit is .None) == (row.limit_basis == "unknown") }
+    let limits: Vec<(str, Option<u64>)> = [(row.tool.clone(), row.documented_limit) for row in p.tools]
+    assert limits == [("typescript", .Some(4)), ("node", .Some(1)), ("node", .None), ("esbuild", .None)]
+    // Every step that runs a pinned tool is there once.
+    let steps: Vec<str> = []
+    for row in p.tools { for id in row.steps { steps.push(id.clone()) } }
+    assert steps == ["typecheck-broken", "typecheck-fixed", "test-one-broken", "test-one-fixed", "test-related", "build"]
 }

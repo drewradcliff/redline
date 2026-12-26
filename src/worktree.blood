@@ -13,7 +13,7 @@ pub const VERSION: u64 = 1
 /// category, so no statistic may be computed over one.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
-pub enum Category { WorktreeAdd, Search, Edit, Typecheck, Diff, WorktreeRemove }
+pub enum Category { WorktreeAdd, Search, Edit, Typecheck, Test, Build, Diff, WorktreeRemove }
 
 /// One step of a workload. `id` is unique within the workload and permanent: a step that changes
 /// what it does gets a new ID, and an old ID is never used again.
@@ -59,6 +59,8 @@ pub struct Iteration {
     pub outcome: Outcome
     pub samples: Vec<Sample>
     pub failure: Option<Failure> = .None
+    /// Why the worktree could not be removed after `failure`. It never replaces the failure itself.
+    pub cleanup: Option<Failure> = .None
     /// What the failed program wrote to stderr: see [[redline.exec.Failed]].
     pub said: str = ""
 }
@@ -79,9 +81,9 @@ pub fn iterate(steps: [Step], stop: () -> bool, perform: (str) -> Result<u64, re
         match perform(step.id) {
             .Ok(duration_ns) => samples.push(Sample { step: step.id.clone(), category: step.category, duration_ns }),
             .Err(e) => {
-                let _ = clean()
+                let cleanup = clean()
                 let failure = Failure { step: step.id.clone(), category: .Some(step.category), reason: e.reason.code(), detail: e.detail.clone() }
-                return Iteration { outcome: .Failed, samples, failure: .Some(failure), said: e.said.clone() }
+                return Iteration { outcome: .Failed, samples, failure: .Some(failure), cleanup, said: e.said.clone() }
             },
         }
     }
@@ -196,7 +198,7 @@ pub fn discard(git: redline.exec.Tool, repo: str, tree: str) -> Option<Failure> 
     }
 }
 
-priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { redline.exec.Failed } {
+pub fn exists(path: str) -> bool needs { std.sys.Fs } fails { redline.exec.Failed } {
     try { std.sys.Fs.exists(path)? } catch {
         std.sys.IoError { kind, .. } => fail redline.exec.Failed { reason: .Io, detail: "checking a path: $kind" },
     }

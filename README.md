@@ -2,7 +2,7 @@
 
 An open-source benchmark for how well a machine runs the development work coding agents do.
 
-**Status: early.** Redline has one finished workload, runs one simulated agent at a time and is developed on macOS on Apple silicon. A second workload, which edits and type-checks TypeScript, is experimental. Redline does not yet run tests or builds, or say how many agents a machine can handle.
+**Status: early.** Redline has one finished workload, runs one simulated agent at a time and is developed on macOS on Apple silicon. A second workload, which edits, type-checks, tests and builds a TypeScript project, is experimental. Redline does not yet say how many agents a machine can handle.
 
 Redline needs no API key, account or network access to run, and it never uploads anything.
 
@@ -29,7 +29,7 @@ build/redline run --json > result.json
 
 | `run` option | Meaning |
 |---|---|
-| `--workload NAME` | `git` (the default), or `typescript`, which is **experimental and unfinished: do not compare or publish its timings**. It needs `make tools`, and must be started from the repository's root |
+| `--workload NAME` | `git` (the default), or `typescript`, which is **experimental and not validated: do not compare or publish its timings**. It needs `make tools`, and must be started from the repository's root |
 | `-n`, `--iterations N` | Measured iterations, 1 to 1000 (default 20) |
 | `--warmup N` | Unmeasured iterations first, 0 to 100 (default 3) |
 | `--workdir DIR` | Where the temporary workspace goes. This chooses the disk and file system being measured |

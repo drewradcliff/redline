@@ -35,6 +35,22 @@ test "a failing step fails the run, stops it and cleans up" {
     }
 }
 
+test "the Git workload says in a warning that cleaning up failed too" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tools = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move tools)
+        let c = small(dir.path())
+        c.git = std.path.join(tools.path(), "git")
+        redline.testing.write_program(c.git, "case \"$$1 $$2\" in 'grep -n') exit 4 ;; 'worktree prune') exit 3 ;; esac\nexec git \"$$@\"\n")?
+        let r = try { redline.runner.run(c)? } catch { redline.runner.Unready { message } => { assert message == ""; return } }
+        let .Some(why) = r.iterations[0].failure else { assert false; return }
+        assert r.status is .Failed && why.step == "search" && why.detail == "git grep -n: code(4)"
+        assert r.warnings.any { w => w == "after iteration 0 failed, cleaning up failed too (nonzero_exit): git worktree prune: code(3)" }
+    }
+}
+
 /// The user presses Ctrl-C as soon as anything looks.
 priv layer Pressed: std.sys.Signals needs { std.sys.Signals } {
     fn try_recv(_w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } { .Some(.Int) }

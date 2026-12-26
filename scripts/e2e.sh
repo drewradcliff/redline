@@ -71,6 +71,7 @@ relative() {
 # interrupt NAME SIGNAL: sent once iterations are under way.
 interrupt() {
   begin "$1"
+  : >err # The loop below may read it before the shell in the background has created it.
   "$bin" run -n 1000 --workdir "$tmp/$1/work" >out 2>err & pid=$!
   n=0; until grep -q measured err; do n=$((n+1)); [ $n -gt 300 ] && { kill "$pid"; echo "FAIL $1: never started"; return 1; }; sleep 0.1; done
   sleep 0.5; kill "-$2" "$pid"; wait "$pid"; rc=$?

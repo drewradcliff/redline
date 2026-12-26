@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools, calibration, the project generator, and [seven of the thirteen steps](#the-edit), which are experimental.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools, calibration, the project generator, and [all thirteen steps](#the-edit), which are experimental until they are [validated](#repeatability).** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -38,7 +38,7 @@ One iteration, in a new worktree:
 | 7 | `test-one-broken` | `test` | One test file **fails** | Exact passing and failing tests |
 | 8 | `fix-logic` | `edit` | Fix the bug | File changed |
 | 9 | `test-one-fixed` | `test` | Passes | As above |
-| 10 | `test-related` | `test` | 60 test files pass | As above |
+| 10 | `test-related` | `test` | [60 test files](#which-tests-are-related) pass | As above |
 | 11 | `build` | `build` | Bundle the project | SHA-256 of the output |
 | 12 | `review-diff` | `diff` | As in the Git workload | The whole patch |
 | 13 | `remove-worktree` | `worktree_remove` | As in the Git workload | As in the Git workload |
@@ -57,16 +57,45 @@ This changes the result format, so the schema becomes `redline.result/2`, with `
 
 | Step | Change | Effect |
 |---|---|---|
-| `change-type` | Adds a required parameter, `tagWeight: number`, and multiplies the number of tags by it | 18 errors in 16 files, all TS2554: `Expected 3 arguments, but got 2.` or `1.` |
+| `change-type` | Adds a required parameter, `tagWeight: number`, and multiplies the number of tags by it | 18 errors in 15 files, all TS2554: `Expected 3 arguments, but got 2.` or `1.` |
 | `fix-type` | Makes it optional: `tagWeight = 0` | No errors. But existing calls now ignore tags |
-| `fix-logic`, later | `tagWeight = 1` | Existing calls give their old results |
+| `fix-logic` | `tagWeight = 1` | Existing calls give their old results |
 
-- **Why this module:** 16 files import it, and 86 of the 401 test files load it when they run, enough for the comparisons with 1 to 60 test files. Only two other modules with a test of their own and 6 to 40 importers reach 60 test files. The 400-file run is the whole suite, not only related tests.
-- **The logic defect is real.** The module's own test has 44 cases, and 8 of them fail after `fix-type`. `make check-typescript` shows this with the pinned Node.js. No test runs in the workload yet.
+- **Why this module:** 16 files import it, and 86 of the 401 test files load it when they run, enough for the comparisons with 1 to 60 test files. Only two other modules with a test of their own and 6 to 40 importers reach 60 test files. The 400-file run goes [beyond the related tests](#which-tests-are-related).
+- **The logic defect is real.** The module's own test has 44 cases, and 8 of them fail after `fix-type`. `make check-typescript` also shows this without Redline.
 - **The 18 errors are stored in the source,** and the output must match them byte for byte. Three runs with the default four checkers and one with `--singleThreaded` printed the same.
 - **The search must print 33 exact lines,** worked out from the generated files without Git.
 
 After each edit the file must hold exactly the expected text, and Git must report no other change. After the last iteration the repository and the packages must still have their IDs.
+
+### Test outcomes
+
+Node.js prints its report as TAP, and `src/tap.blood` accepts only the exact form Node.js 24 gives. Every suite and case must be there once, in order, with its expected outcome. The expected names come from the generated source, not from a run. The 8 failures are stored in the source with what each expected and got. So a missing, repeated, skipped, unfinished or canceled test fails the step, and so does a test that fails for another reason. Durations, file locations and stack traces are ignored, because they vary.
+
+### Which tests are related
+
+Redline follows the `import` and `export … from` lines of the generated source, without `import type`, which is gone when the code runs. A test file is related when they lead from it to the edited module. The order is the module's own test, then the fewest imports in between, then the path. **A selection is the first N, so each one contains the smaller ones.**
+
+- **85 test files about modules are related,** and so is `test/main.test.ts`, which tests the entry point and is never selected. `make check-typescript` makes the module write down who loads it, runs all 401 files with the pinned Node.js, and requires exactly these 86.
+- **Loading is not testing.** Only 4 of the 85 call a function of the edited module, and only those 4 fail while the defect is there. They are at positions 1, 2, 3 and 8. The others load the module as part of a larger one, as an agent running "everything that depends on this file" would.
+- **400 is every test file about a module:** the 85, then the other 315 by path. It is not the whole suite, which has 401.
+
+| Files | 1 | 5 | 15 | 60 | 400 |
+|---|---|---|---|---|---|
+| Cases | 44 | 159 | 473 | 1,434 | 7,791 |
+
+60 is the default only so that there is one. For investigation, `REDLINE_DEV_TEST_FILES` accepts these five numbers and no others. It is not an option of `redline run`, and it will go when the number is decided. The result records the number of files and cases, every path, and a digest of the paths.
+
+### The build
+
+esbuild bundles `src/main.ts`, which reaches every feature. The bundle must have one SHA-256 on every platform, stored in the source. It shows the repair too: with `tagWeight = 0` the digest differs.
+
+- The bundle goes to a directory outside the worktree that must not exist before the step, so an old bundle cannot pass and Git does not see the new one. That directory must hold nothing else, and esbuild must print nothing.
+- Comments in the bundle name each package by its path from the worktree, so the digest also depends on where worktrees are inside the workspace. It does not depend on where the workspace is.
+
+### The review
+
+The patch is compared with the original commit, not with the index. Redline works out the expected one from the two versions of the file, without Git, and a test holds it in full. Then `git status` must show that one unstaged change and nothing else, because a diff does not show staged or new files as such.
 
 ### Experimental results
 
@@ -139,7 +168,7 @@ Every result records:
 | Logical, performance and efficiency CPUs | As today |
 | CPUs available to the process | Node's `os.availableParallelism()`, which can be lower than the machine's count |
 | Requested workers per tool | The option passed, or null for the default |
-| Most workers per tool | The tool's documented rule applied to this machine, marked `derived`: 4 checkers; [one fewer test file at a time](https://nodejs.org/docs/latest-v24.x/api/cli.html#--test-concurrency) than available CPUs |
+| Most workers per tool | The tool's documented rule applied to this machine, marked `derived`: 4 checkers; [one fewer test file at a time](https://nodejs.org/docs/latest-v24.x/api/cli.html#--test-concurrency) than available CPUs, and never more than there are files. Null for esbuild, which says it uses every CPU it can but gives no number |
 | Workers seen running | Null. Nothing measures it yet, and the documented rule is not an observation |
 | CPUs kept busy per step | CPU time divided by wall time, marked `measured`. Null until [Blood reports CPU time](https://github.com/anomalyco/blood/issues/5068) |
 

@@ -5,7 +5,7 @@ Redline is one Blood package with no third-party dependencies and no native help
 ```
 main ─ cli ─┬─ doctor ─ toolchain ────┐
             └─ runner ─┬─ worktree ───┼─ exec ─ Git, pinned and system tools
-                       ├─ typescript ─┤
+                       ├─ typescript ─┤  (with tap, which reads test reports)
                        ├─ fixture ────┤
                        ├─ project ────┤
                        ├─ platform ───┘
@@ -22,7 +22,8 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 | `project/` | Generates the TypeScript project: its import graph, modules, tests and packages. The TypeScript workload uses it |
 | `generate` | A second program, `build/generate-project`, that writes that project to a new directory for `make calibrate` |
 | `worktree` | The Git workload: five steps, each timed and then checked. Also the loop over steps that both workloads use |
-| `typescript` | The experimental TypeScript workload: seven steps, the edit they make and the errors it must cause |
+| `typescript` | The experimental TypeScript workload: thirteen steps, the edits they make, which tests are related, and what every tool must give |
+| `tap` | Reads the pinned Node.js's test report, and refuses anything but its exact form |
 | `typescript_report` | That workload's own result document |
 | `exec` | Starts one program with a fixed environment and time limit, and times it |
 | `platform` | Every operating system difference: hardware, power, file system, Git |
@@ -46,7 +47,7 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 
 **System facts come from standard tools and `/proc`,** not foreign function calls. This keeps the package free of unsafe code, and the parsers are tested on both systems' output from either one.
 
-**Failure stops the run.** The workload is deterministic, so a failure means something is broken; continuing would only produce more suspect samples.
+**Failure stops the run.** The workload is deterministic, so a failure means something is broken; continuing would only produce more suspect samples. If cleaning up then fails too, the result says so in a warning, and the first failure stays the reason.
 
 **Calibration is a separate program.** `make calibrate` downloads and measures two real projects for the [TypeScript fixture](calibration.md) to resemble. It is a Python script because Blood [cannot yet report](https://github.com/anomalyco/blood/issues/5068) a child's CPU time. It shares only `doctor` and the pinned tools with Redline, and nothing in `src/` refers to it.
 
@@ -59,4 +60,4 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 `runner` calls each workload by name. There is no general workload interface: the two share functions, and nothing is registered or looked up.
 
 - **Shared:** the workspace, signals and the order of a run (`runner`); stopping, failing and cleaning up between steps (`worktree.iterate`); creating and removing worktrees; summaries.
-- **Separate:** the steps and their checks, the fixture, and the result document. The TypeScript workload is unfinished, so its document has its own schema and the Git workload's could stay exactly as it was.
+- **Separate:** the steps and their checks, the fixture, and the result document. The TypeScript workload is not validated, so its document has its own schema and the Git workload's could stay exactly as it was.

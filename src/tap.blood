@@ -1,0 +1,145 @@
+/// Reads the report that Node.js's test runner prints with `--test-reporter=tap`, for files that each
+/// hold one suite of plain cases. It accepts exactly the form that Node.js 24 gives such files. So a
+/// report that is cut short, repeats a case, adds a directive such as `# SKIP`, prints anything else
+/// or miscounts has no outcomes at all.
+namespace redline.tap
+
+/// Where reading has got to.
+struct Reader {
+    lines: Vec<str>
+    at: u64
+}
+
+/// How many of each kind the report says there are, in the order it says so.
+priv const TOTALS: [str; 7] = ["tests", "suites", "pass", "fail", "cancelled", "skipped", "todo"]
+
+/// What happened to every case, as one line for each suite and case, in the report's order:
+///
+/// `suite NAME`, then `pass NAME` or `fail NAME: TYPE CODE, expected VALUE, got VALUE`.
+///
+/// Durations, places and stack traces are left out: they differ from run to run. `.Err` says which
+/// line is not as it should be. It can hold anything, so it is for the terminal only.
+pub fn outcomes(report: str) -> Result<str, str> {
+    let r = Reader { lines: report.split("\n"), at: 0 }
+    let out = ""
+    let (suites, passed, failed): (u64, u64, u64) = (0, 0, 0)
+    if !r.take("TAP version 13") { return r.wrong() }
+    while r.next().starts_with("# Subtest: ") {
+        let suite = r.next()[11..r.next().len()].clone()
+        r.at += 1
+        suites += 1
+        out.push("suite $suite\n")
+        let (cases, failures): (u64, u64) = (0, 0)
+        while r.next().starts_with("    # Subtest: ") {
+            let name = r.next()[15..r.next().len()].clone()
+            r.at += 1
+            cases += 1
+            if r.take("    ok $cases - $name") {
+                let .Some(fields) = r.block("      ") else { return r.wrong() }
+                if names_of(fields) != "duration_ms type" || value(fields, "type") != "'test'" { return r.wrong() }
+                out.push("pass $name\n")
+            } else if r.take("    not ok $cases - $name") {
+                let .Some(fields) = r.block("      ") else { return r.wrong() }
+                if names_of(fields) != "duration_ms type location failureType error code name expected actual operator stack" || value(fields, "type") != "'test'" { return r.wrong() }
+                failures += 1
+                out.push("fail $name: ${plain(value(fields, "failureType"))} ${plain(value(fields, "code"))}, expected ${value(fields, "expected")}, got ${value(fields, "actual")}\n")
+            } else {
+                return r.wrong()
+            }
+        }
+        if cases == 0 || !r.take("    1..$cases") { return r.wrong() }
+        if !r.take(if failures == 0 { "ok $suites - $suite" } else { "not ok $suites - $suite" }) { return r.wrong() }
+        let .Some(fields) = r.block("  ") else { return r.wrong() }
+        if names_of(fields) != (if failures == 0 { "duration_ms type" } else { "duration_ms type location failureType error code" }) || value(fields, "type") != "'suite'" { return r.wrong() }
+        // A suite may fail only because its cases did.
+        if failures > 0 && (value(fields, "failureType") != "'subtestsFailed'" || value(fields, "code") != "'ERR_TEST_FAILURE'") { return r.wrong() }
+        passed += cases - failures
+        failed += failures
+    }
+    if suites == 0 || !r.take("1..$suites") { return r.wrong() }
+    let counts: [u64; 7] = [passed + failed, suites, passed, failed, 0, 0, 0]
+    for i in 0..TOTALS.len() { if !r.take("# ${TOTALS[i]} ${counts[i]}") { return r.wrong() } }
+    if !r.next().starts_with("# duration_ms ") || !is_number(r.next()[14..r.next().len()]) { return r.wrong() }
+    r.at += 1
+    // The last line ends with a newline and nothing follows it.
+    if !r.next().is_empty() || r.at + 1 != r.lines.len() { return r.wrong() }
+    .Ok(out)
+}
+
+/// The line to read next. Empty at the end.
+priv fn Reader.next(r: Reader) -> str { if r.at < r.lines.len() { r.lines[r.at].clone() } else { "" } }
+
+/// Moves past the next line if it is `line`.
+priv fn Reader.take(mut r: Reader, line: str) -> bool {
+    if r.at >= r.lines.len() || r.lines[r.at] != line { return false }
+    r.at += 1
+    true
+}
+
+priv fn Reader.wrong(r: Reader) -> Result<str, str> {
+    .Err(if r.at < r.lines.len() - 1 { "line ${r.at + 1} of the test report: ${r.next()}" } else { "the test report ends early" })
+}
+
+/// Reads the details after a result: the fields between `---` and `...`, all indented by `indent`.
+/// Lines indented further belong to the field before them, whatever they hold.
+priv fn Reader.block(mut r: Reader, indent: str) -> Option<Vec<(str, str)>> {
+    if !r.take("$indent---") { return .None }
+    let out: Vec<(str, str)> = []
+    while !r.take("$indent...") {
+        let line = r.next()
+        if r.at >= r.lines.len() || !line.starts_with(indent) { return .None }
+        if !line.starts_with("$indent ") {
+            let colon: u64 = line.find(": ") ?? return .None
+            out.push((line[indent.len()..colon].clone(), line[colon + 2..line.len()].clone()))
+        }
+        r.at += 1
+    }
+    if !is_number(value(out, "duration_ms")) { return .None }
+    .Some(out)
+}
+
+priv fn names_of(fields: Vec<(str, str)>) -> str { std.text.join([name.clone() for (name, _) in fields], " ") }
+
+/// Empty when there is no such field.
+priv fn value(fields: Vec<(str, str)>, name: str) -> str {
+    for (key, text) in fields { if key == name { return text.clone() } }
+    ""
+}
+
+/// `text` without the quotes around it.
+priv fn plain(text: str) -> str { text.replace("'", "") }
+
+priv fn is_number(text: str) -> bool {
+    let n: f64 = std.num.parse_f64(text) ?? return false
+    n >= 0.0
+}
+
+/// The suite and cases in the source of a test file, as [[outcomes]] would show them if every case
+/// passed. Only the text is read, so this does not depend on Node.js. `.None` unless the file has the
+/// form the generator gives it: one suite, whose cases start at one level of indentation.
+pub fn planned(source: str) -> Option<str> {
+    let out = ""
+    let cases: u64 = 0
+    for line in source.lines() {
+        if line.starts_with("describe(") {
+            if !out.is_empty() { return .None }
+            let name = quoted(line, "describe(\"") ?? return .None
+            out.push("suite $name\n")
+        }
+        if line.starts_with("  it(") {
+            let name = quoted(line, "  it(\"") ?? return .None
+            if out.is_empty() { return .None }
+            out.push("pass $name\n")
+            cases += 1
+        }
+    }
+    if cases == 0 { .None } else { .Some(out) }
+}
+
+/// The text between `before`, which starts `line`, and the next quote. `.None` if Node.js would have
+/// to escape it.
+priv fn quoted(line: str, before: str) -> Option<str> {
+    let parts = line.split("\"")
+    if !line.starts_with(before) || parts.len() < 3 || parts[1].contains("\\") || parts[1].contains("#") { return .None }
+    .Some(parts[1].clone())
+}
