@@ -1,0 +1,119 @@
+{
+ "schema": "redline.validation-costs/1",
+ "experiment": "coverage",
+ "date": "2026-12-26",
+ "source": {
+  "commit": "d1dcde4fed2d96f8eb1d5d3f426b985b7dd6d11a",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": false,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "host": {
+  "os": "macos",
+  "os_version": "27.2.1",
+  "kernel_version": "27.2.0",
+  "architecture": "arm64",
+  "cpu_model": "Apple M4",
+  "logical_cpus": 10,
+  "performance_cpus": 4,
+  "efficiency_cpus": 6,
+  "memory_bytes": 17179869184,
+  "power_mode": "normal",
+  "power_source": "ac"
+ },
+ "load_average_before": 7.2763671875,
+ "found": {
+  "selections": [
+   {
+    "test_files": 1,
+    "cases": 44,
+    "load_edited_module": 1,
+    "call_its_functions": 1
+   },
+   {
+    "test_files": 5,
+    "cases": 159,
+    "load_edited_module": 5,
+    "call_its_functions": 3
+   },
+   {
+    "test_files": 15,
+    "cases": 473,
+    "load_edited_module": 15,
+    "call_its_functions": 4
+   },
+   {
+    "test_files": 60,
+    "cases": 1434,
+    "load_edited_module": 60,
+    "call_its_functions": 4
+   },
+   {
+    "test_files": 400,
+    "cases": 7791,
+    "load_edited_module": 85,
+    "call_its_functions": 4
+   }
+  ],
+  "entry_test": {
+   "loads": true,
+   "calls": false
+  },
+  "calling": [
+   {
+    "position": 1,
+    "test_file": "test/shared/album/imported-album.test.ts",
+    "functions": [
+     "<instance_members_initializer>",
+     "ImportedAlbumBillingCard",
+     "compareImportedAlbumForCheckout",
+     "compareImportedAlbumForSharing",
+     "costOfImportedAlbum",
+     "createImportedAlbum",
+     "describeImportedAlbumForExport",
+     "get size",
+     "items.filter.slice.map.id.id",
+     "listImportedAlbumForBilling",
+     "onClick",
+     "parseImportedAlbumForInsights",
+     "parseImportedAlbumForRenewal",
+     "parseImportedAlbumForToolbar",
+     "pluck",
+     "put",
+     "showImportedAlbumForBilling",
+     "spreadImportedAlbumForImport",
+     "spreadImportedAlbumForRanking",
+     "summarizeImportedAlbumForRestore",
+     "summarizeImportedAlbumForSummary",
+     "summarizeImportedAlbumForWidget",
+     "watch"
+    ]
+   },
+   {
+    "position": 2,
+    "test_file": "test/services/notice/featured-notice.test.ts",
+    "functions": [
+     "costOfImportedAlbum",
+     "createImportedAlbum"
+    ]
+   },
+   {
+    "position": 3,
+    "test_file": "test/shared/alert/invited-alert.test.ts",
+    "functions": [
+     "costOfImportedAlbum",
+     "createImportedAlbum"
+    ]
+   },
+   {
+    "position": 8,
+    "test_file": "test/shared/badge/linked-badge.test.ts",
+    "functions": [
+     "costOfImportedAlbum",
+     "createImportedAlbum"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Runs the experiments in docs/validation.md on one physical machine, and analyses them.
+
+usage: validate.py run mix --machine LABEL [--note TEXT] [--mains] [--rehearsal]
+       validate.py run repeat --files N --machine LABEL [--note TEXT] [--mains] [--rehearsal]
+       validate.py check SET...           is each set whole, unchanged and safe to publish?
+       validate.py import SET             check a set, then copy it to validation/results
+       validate.py report SET...          the analysis as Markdown (--json for all of it)
+       validate.py compare MIX_A MIX_B    how much a comparison depends on the number of test files
+
+LABEL is a name you make up for the machine, such as `mac-m4`. It is published, so do not use the
+machine's real name. --mains states that the machine is on mains power, where it cannot tell.
+--rehearsal tries the tooling with two short runs, without waiting. Its times mean nothing.
+
+This is a development tool. `redline` never runs it. It uses only Python's standard library.
+"""
+import argparse
+import collections
+import ctypes
+import ctypes.util
+import datetime
+import getpass
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from fractions import Fraction
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PUBLISHED = os.path.join(HERE, "results")
+LOCAL = os.path.join(ROOT, "results", "validation")
+BINARY = os.path.join(ROOT, "build", "redline")
+SCHEMA = "redline.validation/1"
+
+# The protocol. docs/validation.md declares every number here, and a test compares the two.
+SIZES = (1, 5, 15, 60, 400)
+MIX = {"rounds": 5, "warmup": 2, "iterations": 6}
+REPEAT = {"runs": 5, "warmup": 3, "iterations": 20}
+REHEARSAL = {"runs": 2, "warmup": 1, "iterations": 1}
+# Every size once in every round and once in every position.
+FIRST_ROUND = (0, 1, 4, 2, 3)
+QUIET_WAIT_S = 600
+SPREAD_LIMIT = Fraction(5, 100)
+JUDGED_FROM_NS = 100_000_000
+SHARE_LIMIT = Fraction(60, 100)
+SENSITIVITY_LIMIT = Fraction(10, 100)
+
+# What the workload must be. Files: cases, files that load the edited module, digest of the paths.
+SELECTIONS = {
+    1: (44, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
+    5: (159, 5, "927753183bcb15515373abccbd7c985e5db21be7590673c50635708da88d74ab"),
+    15: (473, 15, "881da895f26f55fff580c99d2b0b220d6e2077b92d223018db69beeda79033ec"),
+    60: (1434, 60, "219ed8024d1eb7794302612a2da4b65b5e55c9f5afb0f8d38c05171ab4e4dbc6"),
+    400: (7791, 85, "640e6ce36634791f60b83ed0ce1030529b3820e33926a52f3d7534b0231908f8"),
+}
+COMMIT = "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e"
+PACKAGES = "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09"
+BUNDLE = "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+TOOLS = {"typescript": "7.1.2", "node": "24.24.0", "esbuild": "0.28.2"}
+STEPS = [("create-worktree", "worktree_add"), ("find-code", "search"), ("change-type", "edit"), ("typecheck-broken", "typecheck"), ("fix-type", "edit"),
+         ("typecheck-fixed", "typecheck"), ("test-one-broken", "test"), ("fix-logic", "edit"), ("test-one-fixed", "test"), ("test-related", "test"),
+         ("build", "build"), ("review-diff", "diff"), ("remove-worktree", "worktree_remove")]
+MEASURES = [step for step, _ in STEPS] + ["total"]
+
+
+class Stop(Exception):
+    """Something that makes a figure untrustworthy, or a set impossible to start."""
+
+
+# --- What a document may hold -----------------------------------------------------------------------
+# A set may come from somebody else and is published, so every key and every text must be a known one.
+
+class Maybe:
+    def __init__(self, spec):
+        self.spec = spec
+
+
+WHOLE, NUMBER, BOOLEAN = object(), object(), object()
+# No slash, so no path; and short.
+WORDS = re.compile(r"[A-Za-z0-9 .,:;()@+_%'*=-]{0,160}")
+# Redline's own sentences may name Apple's Git.
+SENTENCE = re.compile(r"(?:[A-Za-z0-9 .,:;()@+_%'\"*=>-]|/usr/bin/git|-?/-?(?=\s))*")
+SHA256, GIT_ID = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
+LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
+SET_ID = re.compile(r"\d{4}-\d\d-\d\d-[a-z0-9][a-z0-9-]{0,60}")
+TEST_PATH = re.compile(r"test(/[a-z0-9-]+)+\.test\.ts")
+STATISTICS = {"samples": WHOLE, "median_ns": WHOLE, "min_ns": WHOLE, "max_ns": WHOLE, "mad_ns": WHOLE}
+HOST = {"os": re.compile("macos|linux"), "os_version": Maybe(WORDS), "kernel_version": Maybe(WORDS), "architecture": Maybe(WORDS), "cpu_model": Maybe(WORDS),
+        "logical_cpus": Maybe(WHOLE), "performance_cpus": Maybe(WHOLE), "efficiency_cpus": Maybe(WHOLE), "memory_bytes": Maybe(WHOLE),
+        "power_mode": Maybe(WORDS), "power_source": Maybe(re.compile("ac|battery"))}
+RESULT = {
+    "schema": re.compile(r"redline\.experimental\.typescript/0"), "redline_version": WORDS, "status": re.compile("completed|failed|interrupted"), "started_at": TIME,
+    "workload": {"name": WORDS, "experimental": BOOLEAN, "version": Maybe(WHOLE), "activity": WORDS},
+    "configuration": {"iterations": WHOLE, "warmup_iterations": WHOLE, "concurrency": WHOLE, "cache_state": WORDS, "command_timeout_ms": WHOLE},
+    "fixture": {"commit": GIT_ID, "packages_sha256": SHA256, "shape": {k: WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
+                "files": WHOLE, "bytes": WHOLE, "edited_file": re.compile(r"src(/[a-z0-9-]+)+\.ts"), "broken_blob": GIT_ID, "fixed_blob": GIT_ID, "corrected_blob": GIT_ID,
+                "search_matches": WHOLE, "expected_diagnostics": WHOLE},
+    "tests": {"one_file": TEST_PATH, "one_cases": WHOLE, "one_expected_failures": WHOLE,
+              "related": {"files": WHOLE, "loading_edited_module": WHOLE, "cases": WHOLE, "sha256": SHA256, "paths": [TEST_PATH]}},
+    "bundle": {"entry": re.compile(r"src/main\.ts"), "sha256": SHA256}, "setup": {"fixture_ns": WHOLE},
+    "parallelism": {"profile": WORDS, "logical_cpus": Maybe(WHOLE), "performance_cpus": Maybe(WHOLE), "efficiency_cpus": Maybe(WHOLE), "available_parallelism": Maybe(WHOLE),
+                    "tools": [{"tool": WORDS, "steps": [WORDS], "requested": Maybe(WHOLE), "documented_limit": Maybe(WHOLE), "limit_basis": WORDS, "observed": Maybe(WHOLE)}]},
+    "environment": {"host": HOST, "storage": {"filesystem": Maybe(WORDS), "free_bytes": Maybe(WHOLE)},
+                    "git": {"program": re.compile(r"/usr/bin/git|/usr/local/bin/git|/opt/homebrew/bin/git|/bin/git|<custom>"), "version": WORDS, "apple_launcher": BOOLEAN},
+                    "load_average_before": Maybe(NUMBER), "load_average_after": Maybe(NUMBER)},
+    "tools": [{"name": WORDS, "version": WORDS, "state": WORDS}],
+    "git_start": Maybe({"samples_ns": [WHOLE], "summary": STATISTICS}),
+    "iterations": [{"index": WHOLE, "warmup": BOOLEAN, "status": re.compile("completed|failed|interrupted"),
+                    "steps": [{"step": WORDS, "category": WORDS, "duration_ns": WHOLE}], "total_ns": Maybe(WHOLE),
+                    "failure": Maybe({"step": WORDS, "category": Maybe(WORDS), "reason": WORDS, "detail": SENTENCE})}],
+    "summary": [{"step": WORDS, "category": Maybe(WORDS), "statistics": STATISTICS}],
+    "resources": [{"step": WORDS, "cpu_time_ns": Maybe(WHOLE), "cpus_kept_busy": Maybe(NUMBER), "peak_rss_bytes": Maybe(WHOLE)}],
+    "warnings": [SENTENCE],
+}
+CONDITIONS = {"load_average": NUMBER, "power_source": Maybe(re.compile("ac|battery")), "power_mode": Maybe(WORDS), "speed_limit_percent": Maybe(WHOLE), "throttle_events": Maybe(WHOLE)}
+PLANNED = {"number": WHOLE, "round": WHOLE, "test_files": WHOLE}
+ATTEMPT = dict(PLANNED, state=re.compile("completed|failed|interrupted"), file=re.compile(r"attempt-\d\d\.json"), sha256=SHA256, exit_status=WHOLE,
+               waited_s=NUMBER, started_at=TIME, ended_at=TIME, wall_ns=WHOLE, cpu_ns=WHOLE, other_cpu_percent=Maybe(NUMBER), before=CONDITIONS, after=CONDITIONS)
+MANIFEST = {
+    "schema": re.compile(re.escape(SCHEMA)), "set": SET_ID, "kind": re.compile("mix|repeat"), "purpose": re.compile("acceptance|rehearsal"), "created_at": TIME,
+    "earlier_sets": [SET_ID],
+    "protocol": {"warmup": WHOLE, "iterations": WHOLE, "quiet_below_load": NUMBER, "quiet_wait_s": WHOLE},
+    "source": {"commit": GIT_ID, "source_tree": GIT_ID, "changed_files": BOOLEAN, "compiler": WORDS, "binary_sha256": SHA256},
+    "machine": {"label": LABEL, "host": HOST, "model": Maybe(WORDS), "virtual": Maybe(BOOLEAN), "container": BOOLEAN, "shared_ci": BOOLEAN, "mains_stated_by_operator": BOOLEAN, "note": Maybe(WORDS)},
+    "plan": [PLANNED], "attempts": [ATTEMPT], "state": re.compile("in_progress|complete|void"), "void_reason": Maybe(WORDS),
+}
+
+
+def mismatch(value, spec, at="document"):
+    """The first place where `value` is not what `spec` allows. It never repeats the value."""
+    if isinstance(spec, Maybe):
+        return None if value is None else mismatch(value, spec.spec, at)
+    if isinstance(spec, dict):
+        if not isinstance(value, dict) or set(value) != set(spec):
+            return "%s does not have exactly the expected fields" % at
+        return next((m for m in (mismatch(value[k], spec[k], "%s.%s" % (at, k)) for k in spec) if m), None)
+    if isinstance(spec, list):
+        if not isinstance(value, list):
+            return "%s is not a list" % at
+        return next((m for m in (mismatch(v, spec[0], "%s[%d]" % (at, i)) for i, v in enumerate(value)) if m), None)
+    if spec is BOOLEAN:
+        ok = isinstance(value, bool)
+    elif spec is WHOLE:
+        ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    elif spec is NUMBER:
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < float("inf")
+    else:
+        ok = isinstance(value, str) and spec.fullmatch(value) is not None
+    return None if ok else "%s is not an allowed value" % at
+
+
+def parse(data):
+    """JSON without repeated keys, which would hide one of the two values, and without NaN."""
+    def pairs(items):
+        if len({k for k, _ in items}) != len(items):
+            raise ValueError("a repeated key")
+        return dict(items)
+
+    def refuse(_):
+        raise ValueError("not a number")
+    return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=refuse)
+
+
+# --- Statistics -------------------------------------------------------------------------------------
+
+def median(values):
+    v = sorted(values)
+    return Fraction(v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2
+
+
+def mad(values):
+    middle = median(values)
+    return median([abs(v - middle) for v in values])
+
+
+def samples_of(result, measure):
+    """The measured samples of a step, or of the total, in order."""
+    out = []
+    for i in result["iterations"]:
+        if not i["warmup"]:
+            out.append(i["total_ns"] if measure == "total" else next(s["duration_ns"] for s in i["steps"] if s["step"] == measure))
+    return out
+
+
+def center_and_spread(run_medians):
+    """The spread is None for one run, which cannot show any."""
+    center = median(run_medians)
+    return center, (max(run_medians) - min(run_medians)) / center if len(run_medians) > 1 else None
+
+
+# --- Checking one result and one set ----------------------------------------------------------------
+
+def result_problems(result, files, protocol):
+    """Why `result` is not a finished run of the expected workload."""
+    out = []
+
+    def need(ok, what):
+        if not ok:
+            out.append(what)
+    cases, loading, digest = SELECTIONS[files]
+    related, config = result["tests"]["related"], result["configuration"]
+    need(result["status"] == "completed", "it did not complete")
+    need(result["workload"] == {"name": "typescript-edit-and-verify", "experimental": True, "version": None, "activity": "continuous"}, "another workload")
+    need((config["warmup_iterations"], config["iterations"], config["concurrency"]) == (protocol["warmup"], protocol["iterations"], 1), "another configuration")
+    need((result["fixture"]["commit"], result["fixture"]["packages_sha256"]) == (COMMIT, PACKAGES), "another fixture")
+    need((related["files"], related["cases"], related["loading_edited_module"], related["sha256"]) == (files, cases, loading, digest), "another selection of test files")
+    need(len(related["paths"]) == files and hashlib.sha256("".join(p + "\n" for p in related["paths"]).encode()).hexdigest() == digest, "the test paths do not have the recorded digest")
+    need((result["tests"]["one_cases"], result["tests"]["one_expected_failures"]) == (44, 8), "other tests for the edited module")
+    need(result["bundle"]["sha256"] == BUNDLE, "another bundle")
+    need({t["name"]: t["version"] for t in result["tools"]} == TOOLS and all(t["state"] == "ready" for t in result["tools"]) and len(result["tools"]) == len(TOOLS), "other tools")
+    need(result["parallelism"]["profile"] == "default" and all(t["requested"] is None for t in result["parallelism"]["tools"]), "a tool's parallelism was set")
+    rows = result["iterations"]
+    need([r["index"] for r in rows] == list(range(protocol["warmup"] + protocol["iterations"])), "not every iteration is there once")
+    need([r["warmup"] for r in rows] == [n < protocol["warmup"] for n in range(len(rows))], "the warmups are not the first iterations")
+    whole = all(r["status"] == "completed" and r["failure"] is None and [(s["step"], s["category"]) for s in r["steps"]] == STEPS for r in rows)
+    need(whole, "an iteration does not have every step once")
+    if whole and not out:
+        need(all(r["total_ns"] == sum(s["duration_ns"] for s in r["steps"]) for r in rows), "a total is not the sum of its steps")
+        need(all(s["duration_ns"] > 0 for r in rows for s in r["steps"]), "a step took no time")
+        summary = {s["step"]: s["statistics"] for s in result["summary"]}
+        need([s["step"] for s in result["summary"]] == MEASURES, "the summary does not have every step once")
+        if not out:
+            need(all(abs(summary[m]["median_ns"] - median(samples_of(result, m))) < 1 and summary[m]["samples"] == protocol["iterations"] for m in MEASURES), "the summary does not follow from the samples")
+    return out
+
+
+def mix_plan(rounds):
+    return [{"number": r * len(SIZES) + c + 1, "round": r + 1, "test_files": SIZES[(k + r) % len(SIZES)]} for r in range(rounds) for c, k in enumerate(FIRST_ROUND)]
+
+
+def repeat_plan(files, runs):
+    return [{"number": n + 1, "round": n + 1, "test_files": files} for n in range(runs)]
+
+
+def plan_problem(manifest):
+    kind, plan, protocol = manifest["kind"], manifest["plan"], manifest["protocol"]
+    got = {"warmup": protocol["warmup"], "iterations": protocol["iterations"]}
+    if manifest["purpose"] == "rehearsal":
+        return None
+    if kind == "mix":
+        ok = plan == mix_plan(MIX["rounds"]) and got == {k: MIX[k] for k in got}
+    else:
+        ok = bool(plan) and plan[0]["test_files"] in SIZES and plan == repeat_plan(plan[0]["test_files"], REPEAT["runs"]) and got == {k: REPEAT[k] for k in got}
+    return None if ok and protocol["quiet_wait_s"] == QUIET_WAIT_S else "the plan is not the one in the protocol"
+
+
+def read_set(directory):
+    """The manifest, the results by attempt number, and every reason not to trust the set. A set that
+    honestly failed has no problems: it is void, and is published as such."""
+    problems, results = [], {}
+    try:
+        with open(os.path.join(directory, "manifest.json"), "rb") as f:
+            manifest = parse(f.read())
+    except (OSError, ValueError) as e:
+        return None, {}, ["manifest.json cannot be read: %s" % type(e).__name__]
+    wrong = mismatch(manifest, MANIFEST, "manifest")
+    if wrong:
+        return None, {}, [wrong]
+    plan, attempts, protocol = manifest["plan"], manifest["attempts"], manifest["protocol"]
+    problems += filter(None, [plan_problem(manifest)])
+    if os.path.basename(os.path.abspath(directory)) != manifest["set"]:
+        problems.append("the directory does not have the set's name")
+    allowed = {"manifest.json"} | {a["file"] for a in attempts}
+    present = set(os.listdir(directory))
+    # If this script or the machine stopped during a run, that run's file is there, empty, and the
+    # manifest does not know it. The set stays incomplete, and can be published as that.
+    cut_off = "attempt-%02d.json" % (len(attempts) + 1)
+    if manifest["state"] == "in_progress" and cut_off in present and os.path.getsize(os.path.join(directory, cut_off)) == 0:
+        present.discard(cut_off)
+    if present != allowed:
+        problems.append("the directory does not hold exactly the listed files")
+    if [{k: a[k] for k in PLANNED} for a in attempts] != plan[:len(attempts)]:
+        problems.append("the attempts did not follow the plan")
+    if [a["file"] for a in attempts] != ["attempt-%02d.json" % (n + 1) for n in range(len(attempts))]:
+        problems.append("the attempts' files are not in order")
+    if len({a["sha256"] for a in attempts}) != len(attempts):
+        problems.append("two attempts have the same result")
+    ends = [t for a in attempts for t in (a["started_at"], a["ended_at"])]
+    if ends != sorted(ends):
+        problems.append("the attempts did not run one after another")
+    # Every attempt but the last must have completed, because nothing runs after a failure.
+    if any(a["state"] != "completed" for a in attempts[:-1]):
+        problems.append("the set went on after an attempt that did not complete")
+    finished = len(attempts) == len(plan) and all(a["state"] == "completed" for a in attempts)
+    if (manifest["state"] == "complete") != (finished and manifest["void_reason"] is None) or (manifest["state"] == "void") != (manifest["void_reason"] is not None):
+        problems.append("the set's state does not follow from its attempts")
+    started, hosts = [], []
+    for a in attempts:
+        what = "attempt %d" % a["number"]
+        try:
+            with open(os.path.join(directory, a["file"]), "rb") as f:
+                data = f.read()
+        except OSError:
+            problems.append("%s: its file cannot be read" % what)
+            continue
+        if hashlib.sha256(data).hexdigest() != a["sha256"]:
+            problems.append("%s: its file has changed" % what)
+        if not data and a["state"] != "completed":
+            continue
+        try:
+            result = parse(data)
+        except ValueError:
+            problems.append("%s: not a JSON document" % what)
+            continue
+        wrong = mismatch(result, RESULT, what)
+        if wrong:
+            problems.append(wrong)
+            continue
+        if a["test_files"] not in SELECTIONS:
+            problems.append("%s: an unknown number of test files" % what)
+            continue
+        wrong = result_problems(result, a["test_files"], protocol)
+        if a["state"] == "completed":
+            problems += ["%s: %s" % (what, w) for w in wrong]
+            if a["exit_status"] != 0:
+                problems.append("%s: it completed with exit status %d" % (what, a["exit_status"]))
+        elif not wrong and a["exit_status"] == 0:
+            problems.append("%s: it is called %s, but it completed" % (what, a["state"]))
+        started.append(result["started_at"])
+        hosts.append({k: result["environment"]["host"][k] for k in ("os", "os_version", "kernel_version", "architecture", "cpu_model", "logical_cpus", "memory_bytes")})
+        if manifest["purpose"] == "acceptance" and a["before"]["load_average"] >= protocol["quiet_below_load"]:
+            problems.append("%s: it started on a busy machine" % what)
+        results[a["number"]] = result
+    if len(set(started)) != len(started):
+        problems.append("two results started at the same moment")
+    machine = {k: manifest["machine"]["host"][k] for k in hosts[0]} if hosts else None
+    if any(h != machine for h in hosts):
+        problems.append("the results are from different machines or systems")
+    if manifest["purpose"] == "acceptance":
+        problems += ["not an acceptable machine: " + w for w in ineligible(manifest["machine"])]
+        if manifest["source"]["changed_files"]:
+            problems.append("the source had changes that are not in the recorded commit")
+    return manifest, results, problems
+
+
+def identity(manifest):
+    """What two sets must share before any figure from one is put next to the other's."""
+    return {"source_tree": manifest["source"]["source_tree"], "compiler": manifest["source"]["compiler"], "purpose": manifest["purpose"]}
+
+
+def trusted(directory):
+    manifest, results, problems = read_set(directory)
+    if problems:
+        raise Stop("%s cannot be used:\n  %s" % (os.path.basename(os.path.abspath(directory)), "\n  ".join(problems)))
+    return manifest, results
+
+
+# --- Analysis ---------------------------------------------------------------------------------------
+
+def number(value):
+    return None if value is None else round(float(value), 6)
+
+
+def describe(results):
+    """For runs of the same configuration in order: every measure's run medians, center and spread."""
+    out = []
+    share_of = lambda r, m: median([Fraction(a, b) for a, b in zip(samples_of(r, m), samples_of(r, "total"))])
+    for measure in MEASURES:
+        medians = [median(samples_of(r, measure)) for r in results]
+        center, spread = center_and_spread(medians)
+        every = [s for r in results for s in samples_of(r, measure)]
+        share = median([share_of(r, measure) for r in results])
+        out.append({"measure": measure, "run_medians_ns": [number(m) for m in medians], "center_ns": number(center), "spread": number(spread),
+                    "within_run_mad_ns": [number(mad(samples_of(r, measure))) for r in results], "min_ns": min(every), "max_ns": max(every),
+                    "share_of_total": number(share), "over_share_limit": measure != "total" and share > SHARE_LIMIT,
+                    "judged": measure == "total" or center >= JUDGED_FROM_NS, "within_limit": None if spread is None else spread <= SPREAD_LIMIT})
+    return out
+
+
+def analyse(directory):
+    manifest, results = trusted(directory)
+    out = {"set": manifest["set"], "kind": manifest["kind"], "purpose": manifest["purpose"], "state": manifest["state"], "void_reason": manifest["void_reason"],
+           "machine": manifest["machine"], "source": manifest["source"], "attempts": len(manifest["attempts"]), "planned": len(manifest["plan"]),
+           "conditions": [{"number": a["number"], "test_files": a["test_files"], "load_before": a["before"]["load_average"], "waited_s": a["waited_s"], "cpu_s": number(a["cpu_ns"] / 1e9),
+                           "wall_s": number(a["wall_ns"] / 1e9), "other_cpu_percent": a["other_cpu_percent"]} for a in manifest["attempts"]]}
+    done = [a for a in manifest["attempts"] if a["state"] == "completed"]
+    by_size = collections.OrderedDict((n, [results[a["number"]] for a in done if a["test_files"] == n]) for n in SIZES)
+    out["selections"] = [{"test_files": n, "cases": SELECTIONS[n][0], "load_edited_module": SELECTIONS[n][1], "runs": len(rs), "measures": describe(rs)} for n, rs in by_size.items() if rs]
+    if manifest["kind"] == "repeat":
+        passes = None
+        if manifest["state"] == "complete" and manifest["purpose"] == "acceptance":
+            passes = all(m["within_limit"] for m in out["selections"][0]["measures"] if m["judged"])
+        out["repeatable"] = passes
+    else:
+        out["over_share_limit"] = [{"test_files": s["test_files"], "step": m["measure"], "share": m["share_of_total"]} for s in out["selections"] for m in s["measures"] if m["over_share_limit"]]
+    return out
+
+
+def compare(a, b):
+    """How the ratio between two machines moves with the number of test files. The variation is the
+    largest ratio over the smallest, minus one, so it is the same whichever machine comes first."""
+    (ma, _), (mb, _) = trusted(a), trusted(b)
+    for m in (ma, mb):
+        if m["kind"] != "mix" or m["state"] != "complete":
+            raise Stop("%s is not a complete mix set" % m["set"])
+    if identity(ma) != identity(mb):
+        raise Stop("the two sets are not of the same source, compiler and purpose")
+    if ma["machine"]["label"] == mb["machine"]["label"]:
+        raise Stop("both sets are from the same machine")
+    first, second = analyse(a), analyse(b)
+    rows = []
+    for x, y in zip(first["selections"], second["selections"]):
+        tx, ty = x["measures"][-1]["center_ns"], y["measures"][-1]["center_ns"]
+        rows.append({"test_files": x["test_files"], "first_ns": tx, "second_ns": ty, "ratio": Fraction(tx) / Fraction(ty)})
+    ratios = [r["ratio"] for r in rows]
+    variation = max(ratios) / min(ratios) - 1
+    return {"first": ma["machine"]["label"], "second": mb["machine"]["label"], "purpose": ma["purpose"], "rows": [dict(r, ratio=number(r["ratio"])) for r in rows], "variation": number(variation),
+            "may_rank_by_total": variation <= SENSITIVITY_LIMIT, "order_reverses": min(ratios) < 1 < max(ratios)}
+
+
+# --- Reports ----------------------------------------------------------------------------------------
+
+def ms(ns):
+    return "{:,.1f}".format(ns / 1e6)
+
+
+def percent(share):
+    return "%.1f%%" % (100 * share)
+
+
+def set_markdown(a):
+    host = a["machine"]["host"]
+    out = ["### %s" % a["set"], "", "%s, %s CPUs, %s GiB, %s %s. Source tree `%s`. %d of %d runs. **%s**" % (
+        host["cpu_model"], host["logical_cpus"], (host["memory_bytes"] or 0) // 2**30, host["os"], host["os_version"], a["source"]["source_tree"][:12], a["attempts"], a["planned"],
+        {"complete": "Complete.", "void": "VOID: %s." % a["void_reason"], "in_progress": "INCOMPLETE."}[a["state"]]), ""]
+    if a["purpose"] == "rehearsal":
+        out += ["**A rehearsal of the tooling. These times mean nothing.**", ""]
+    if a["machine"]["note"]:
+        out += ["Operator's note: %s" % a["machine"]["note"], ""]
+    if a["kind"] == "mix":
+        sizes = [s["test_files"] for s in a["selections"]]
+        rows = list(zip(*[s["measures"] for s in a["selections"]]))
+        for title, cell in (("Center of the run medians, in ms", lambda m: ms(m["center_ns"])), ("Share of the total", lambda m: percent(m["share_of_total"])),
+                            ("Spread between runs", lambda m: "one run" if m["spread"] is None else percent(m["spread"]))):
+            out += ["| %s | %s |" % (title, " | ".join("%d files" % n for n in sizes)), "|---|%s" % ("---|" * len(sizes))]
+            out += ["| `%s` | %s |" % (row[0]["measure"], " | ".join(cell(m) for m in row)) for row in rows] + [""]
+        out += ["Over 60%% of the total: %s." % (", ".join("`%s` with %d files (%s)" % (o["step"], o["test_files"], percent(o["share"])) for o in a["over_share_limit"]) or "no step"), ""]
+    else:
+        for s in a["selections"]:
+            out += ["%d test files." % s["test_files"], "", "| Step | Run medians, ms, in order | Center | Spread | Limit | Spread within runs (MAD), ms |", "|---|---|---|---|---|---|"]
+            for m in s["measures"]:
+                verdict = ("**pass**" if m["within_limit"] else "**FAIL**") if m["judged"] else ("short step" if m["within_limit"] else "short step: unsuitable for comparing machines")
+                out.append("| `%s` | %s | %s | %s | %s | %s |" % (m["measure"], " / ".join(ms(v) for v in m["run_medians_ns"]), ms(m["center_ns"]), percent(m["spread"]), verdict,
+                                                                 " / ".join(ms(v) for v in m["within_run_mad_ns"])))
+            out.append("")
+        out += ["**Repeatable: %s**" % {True: "PASS", False: "FAIL", None: "not decided, because the set is not complete acceptance data"}[a["repeatable"]], ""]
+    out += ["| Run | Test files | Waited, s | Load before | Wall, s | CPU, s | Other work, % of all CPUs |", "|---|---|---|---|---|---|---|"]
+    out += ["| %d | %d | %.0f | %.2f | %.0f | %.0f | %s |" % (c["number"], c["test_files"], c["waited_s"], c["load_before"], c["wall_s"], c["cpu_s"],
+                                                             "not known" if c["other_cpu_percent"] is None else "%.1f" % c["other_cpu_percent"]) for c in a["conditions"]]
+    return "\n".join(out + [""])
+
+
+def compare_markdown(c):
+    out = ["| Test files | %s, ms | %s, ms | Ratio |" % (c["first"], c["second"]), "|---|---|---|---|"]
+    out += ["| %d | %s | %s | %.3f |" % (r["test_files"], ms(r["first_ns"]), ms(r["second_ns"]), r["ratio"]) for r in c["rows"]]
+    return "\n".join(out + ["", "The ratio varies by %s. The total %s be used to rank machines.%s" % (
+        percent(c["variation"]), "may" if c["may_rank_by_total"] else "**must not**", " **The faster machine changes with the number of test files.**" if c["order_reverses"] else ""), ""])
+
+
+# --- This machine -----------------------------------------------------------------------------------
+
+def output(*args):
+    try:
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def text_of(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def virtual_and_container():
+    """Whether this is a virtual machine (None when unknown), and whether it is a container."""
+    if platform.system() == "Darwin":
+        return {"0": False, "1": True}.get(output("sysctl", "-n", "kern.hv_vmm_present")), False
+    kernel = (text_of("/proc/sys/kernel/osrelease") or "").lower()
+    inside = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv") or (output("systemd-detect-virt", "--container") or "none") != "none"
+    if "microsoft" in kernel or re.search(r"^flags\s*:.*\bhypervisor\b", text_of("/proc/cpuinfo") or "", re.M):
+        return True, inside
+    found = output("systemd-detect-virt", "--vm")
+    return (None if not found else found != "none"), inside
+
+
+def machine_facts(label, note, mains):
+    try:
+        host = json.loads(subprocess.run([BINARY, "doctor", "--json"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
+    except (OSError, ValueError):
+        raise Stop("cannot run build/redline doctor: use `make validate-mix` or `make validate-repeat`")
+    bad = [t["name"] for t in host["tools"] if t["state"] != "ready"]
+    if bad:
+        raise Stop("not ready: %s. Run `make tools`, or see `redline doctor`" % ", ".join(bad))
+    virtual, container = virtual_and_container()
+    model = output("sysctl", "-n", "hw.model") if platform.system() == "Darwin" else text_of("/sys/devices/virtual/dmi/id/product_name") or text_of("/proc/device-tree/model")
+    model = model.strip("\0") if model else None
+    return {"label": label, "host": host["host"], "model": model if model and WORDS.fullmatch(model) else None, "virtual": virtual, "container": container,
+            "shared_ci": bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")), "mains_stated_by_operator": mains, "note": note}
+
+
+def ineligible(machine):
+    """Why this machine cannot give acceptance data."""
+    out = []
+    if machine["virtual"] is not False:
+        out.append("it is a virtual machine" if machine["virtual"] else "it is not known whether it is a virtual machine")
+    if machine["container"]:
+        out.append("it is a container")
+    if machine["shared_ci"]:
+        out.append("it is a CI machine")
+    return out + power_problems(machine["host"], machine["mains_stated_by_operator"])
+
+
+def power_problems(state, stated):
+    out = []
+    if state["power_source"] == "battery":
+        out.append("it is on battery")
+    if state["power_source"] is None and not stated:
+        out.append("its power source is unknown: pass --mains if it is on mains power")
+    if state["power_mode"] == "low_power":
+        out.append("it is in low power mode")
+    return out
+
+
+def conditions():
+    """What can change between runs. Read before and after each one, never during it."""
+    source = mode = limit = events = None
+    if platform.system() == "Darwin":
+        found = re.search(r"'(AC|Battery) Power'", output("pmset", "-g", "batt") or "")
+        source = {"AC": "ac", "Battery": "battery"}[found.group(1)] if found else None
+        found = re.search(r"^\s*(?:lowpowermode|powermode)\s+(\d)", output("pmset", "-g") or "", re.M)
+        mode = {"0": "normal", "1": "low_power", "2": "high_power"}.get(found.group(1)) if found else None
+        found = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", output("pmset", "-g", "therm") or "")
+        limit = int(found.group(1)) if found else None
+    else:
+        supplies = "/sys/class/power_supply"
+        names = os.listdir(supplies) if os.path.isdir(supplies) else []
+        online = [text_of(os.path.join(supplies, n, "online")) for n in names if text_of(os.path.join(supplies, n, "type")) in ("Mains", "USB")]
+        source = "ac" if "1" in online else "battery" if online and any(text_of(os.path.join(supplies, n, "type")) == "Battery" for n in names) else None
+        mode = text_of("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        counts = [text_of("/sys/devices/system/cpu/cpu%d/thermal_throttle/core_throttle_count" % n) for n in range(os.cpu_count() or 0)]
+        events = sum(map(int, counts)) if counts and None not in counts else None
+    return {"load_average": os.getloadavg()[0], "power_source": source, "power_mode": mode, "speed_limit_percent": limit, "throttle_events": events}
+
+
+def busy_and_all_ticks():
+    """CPU time all programs have used since the machine started, and all there was. None if unknown."""
+    if platform.system() == "Darwin":
+        try:
+            lib = ctypes.CDLL(ctypes.util.find_library("System"))
+            ticks, count = (ctypes.c_uint32 * 4)(), ctypes.c_uint32(4)
+            if lib.host_statistics(lib.mach_host_self(), 3, ticks, ctypes.byref(count)) != 0:
+                return None
+            user, system, idle, nice = ticks
+        except (OSError, AttributeError):
+            return None
+        return user + system + nice, user + system + nice + idle
+    fields = (text_of("/proc/stat") or "").split("\n")[0].split()
+    if len(fields) < 9 or fields[0] != "cpu":
+        return None
+    user, nice, system, idle, wait, irq, soft, stolen = map(int, fields[1:9])
+    return user + nice + system + irq + soft + stolen, user + nice + system + irq + soft + stolen + idle + wait
+
+
+def other_work(before, after, own_ns, wall_ns):
+    """How much of all CPUs other programs used, in percent. It is a diagnostic and decides nothing."""
+    if before is None or after is None or after[1] <= before[1]:
+        return None
+    busy = (after[0] - before[0]) / (after[1] - before[1])
+    own = own_ns / (wall_ns * os.cpu_count())
+    return round(max(0.0, 100 * (busy - own)), 2)
+
+
+# --- Running a set ----------------------------------------------------------------------------------
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def git(*args):
+    done = subprocess.run(["git", "-C", ROOT] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"})
+    if done.returncode != 0:
+        raise Stop("this must run in a Git checkout of Redline")
+    return done.stdout.decode().strip()
+
+
+def source_facts():
+    with open(BINARY, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    pin = re.search(r"blood-(\d+\.\d+\.\d+)", text_of(os.path.join(ROOT, "Makefile")))
+    return {"commit": git("rev-parse", "HEAD"), "source_tree": git("rev-parse", "HEAD:src"), "changed_files": bool(git("status", "--porcelain", "--", "src", "package.blood", "Makefile", "scripts", "validation/validate.py")),
+            "compiler": "blood %s" % pin.group(1), "binary_sha256": digest}
+
+
+def private_words():
+    names = {getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0]}
+    return {n.lower() for n in names if len(n) > 3}
+
+
+def known_sets(prefix):
+    found = set()
+    for place in (LOCAL, PUBLISHED):
+        if os.path.isdir(place):
+            found |= {n for n in os.listdir(place) if SET_ID.fullmatch(n) and prefix in n and not n.endswith("rehearsal")}
+    return sorted(found)
+
+
+def save(directory, manifest):
+    """Replaces the manifest in one step, so that a crash leaves the last whole one."""
+    path = os.path.join(directory, "manifest.json")
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(json.dumps(manifest, indent=1) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def wait_until_quiet(limit, wait_s, load=lambda: os.getloadavg()[0], sleep=time.sleep, clock=time.monotonic):
+    """How long it took until the load average was below `limit`, or None if it never was."""
+    start = clock()
+    while load() >= limit:
+        if clock() - start >= wait_s:
+            return None
+        sleep(5)
+    return clock() - start
+
+
+def run_once(files, warmup, iterations, out_path, log_path, work):
+    """One fresh Redline process. An interrupt is passed on, and Redline then cleans up and says so."""
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/nonexistent", "LC_ALL": "C", "TMPDIR": work, "REDLINE_DEV_TEST_FILES": str(files)}
+    args = [BINARY, "run", "--workload", "typescript", "-n", str(iterations), "--warmup", str(warmup), "--json", "--workdir", work]
+    asked = []
+    with open(out_path, "xb") as out, open(log_path, "wb") as log:
+        ticks, start = busy_and_all_ticks(), time.monotonic_ns()
+        child = subprocess.Popen(args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=log, start_new_session=True)
+
+        def forward(*_):
+            asked.append(True)
+            os.kill(child.pid, signal.SIGINT)
+        old = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            while True:
+                try:
+                    _, status, usage = os.wait4(child.pid, 0)
+                    break
+                except InterruptedError:
+                    continue
+        finally:
+            for s, handler in old.items():
+                signal.signal(s, handler)
+        wall = time.monotonic_ns() - start
+        child.returncode = 0
+    code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+    cpu = round((usage.ru_utime + usage.ru_stime) * 1e9)
+    return code, bool(asked), wall, cpu, other_work(ticks, busy_and_all_ticks(), cpu, wall)
+
+
+def run_set(kind, files, label, note, mains, rehearsal):
+    machine, source = machine_facts(label, note, mains), source_facts()
+    if not rehearsal:
+        wrong = ineligible(machine) + (["the source has changes that are not committed"] if source["changed_files"] else [])
+        if wrong:
+            raise Stop("no acceptance data can come from this: %s" % "; ".join(wrong))
+    settings = REHEARSAL if rehearsal else MIX if kind == "mix" else REPEAT
+    plan = [dict(p, number=n + 1) for n, p in enumerate(mix_plan(1)[:REHEARSAL["runs"]])] if rehearsal and kind == "mix" else mix_plan(MIX["rounds"]) if kind == "mix" else repeat_plan(files, settings["runs"])
+    stem = "%s-%s" % (label, kind)
+    earlier = known_sets("-%s-" % stem)
+    name = "%s-%s-%s" % (now()[:10], stem, "rehearsal" if rehearsal else 1 + max([int(n.rsplit("-", 1)[1]) for n in earlier] or [0]))
+    directory, logs = os.path.join(LOCAL, name), os.path.join(ROOT, "results", "validation-logs", name)
+    if rehearsal:
+        shutil.rmtree(directory, ignore_errors=True)
+    os.makedirs(directory)
+    os.makedirs(logs, exist_ok=True)
+    quiet = machine["host"]["logical_cpus"] / 4
+    manifest = {"schema": SCHEMA, "set": name, "kind": kind, "purpose": "rehearsal" if rehearsal else "acceptance", "created_at": now(), "earlier_sets": [] if rehearsal else earlier,
+                "protocol": {"warmup": settings["warmup"], "iterations": settings["iterations"], "quiet_below_load": quiet, "quiet_wait_s": 0 if rehearsal else QUIET_WAIT_S},
+                "source": source, "machine": machine, "plan": plan, "attempts": [], "state": "in_progress", "void_reason": None}
+    wrong = mismatch(manifest, MANIFEST, "manifest")
+    if wrong:
+        raise Stop(wrong)
+    # The whole plan is on disk before anything is measured.
+    save(directory, manifest)
+    print("%s: %d runs" % (name, len(plan)), flush=True)
+
+    def void(reason):
+        manifest.update(state="void", void_reason=reason)
+        save(directory, manifest)
+        return directory, manifest
+    # Linux often keeps /tmp in memory.
+    with tempfile.TemporaryDirectory(prefix="redline-validation-", dir="/var/tmp" if platform.system() == "Linux" else None) as work:
+        for p in plan:
+            try:
+                waited = 0.0 if rehearsal else wait_until_quiet(quiet, QUIET_WAIT_S)
+            except KeyboardInterrupt:
+                return void("interrupted while waiting for run %d" % p["number"])
+            if waited is None:
+                return void("the machine did not become quiet before run %d" % p["number"])
+            before = conditions()
+            if not rehearsal and power_problems(before, mains):
+                return void("power conditions changed before run %d" % p["number"])
+            file = "attempt-%02d.json" % p["number"]
+            started = now()
+            code, asked, wall, cpu, other = run_once(p["test_files"], settings["warmup"], settings["iterations"], os.path.join(directory, file), os.path.join(logs, file + ".log"), work)
+            ended, after = now(), conditions()
+            with open(os.path.join(directory, file), "rb") as f:
+                data = f.read()
+            state = "interrupted" if asked or code == 130 else "completed" if code == 0 else "failed"
+            manifest["attempts"].append(dict(p, state=state, file=file, sha256=hashlib.sha256(data).hexdigest(), exit_status=code, waited_s=round(waited, 1), started_at=started, ended_at=ended,
+                                             wall_ns=wall, cpu_ns=cpu, other_cpu_percent=other, before=before, after=after))
+            save(directory, manifest)
+            print("  run %d of %d: %d test files, waited %.0f s, load %.2f, %s in %.0f s, other work %s%%" % (
+                p["number"], len(plan), p["test_files"], waited, before["load_average"], state, wall / 1e9, other), flush=True)
+            if state != "completed":
+                return void("run %d was %s" % (p["number"], state) if state == "interrupted" else "run %d failed" % p["number"])
+            if not rehearsal and power_problems(after, mains):
+                return void("power conditions changed during run %d" % p["number"])
+    manifest["state"] = "complete"
+    save(directory, manifest)
+    return directory, manifest
+
+
+# --- Commands ---------------------------------------------------------------------------------------
+
+def check(directories):
+    bad, seen = False, {}
+    for d in directories:
+        manifest, _, problems = read_set(d)
+        name = os.path.basename(os.path.abspath(d))
+        if manifest:
+            seen[name] = manifest
+        print("%s: %s" % (name, "\n  ".join(["NOT USABLE"] + problems) if problems else "ok, %s%s" % (manifest["state"], ": " + manifest["void_reason"] if manifest["void_reason"] else "")))
+        bad |= bool(problems)
+    return bad, seen
+
+
+def check_published():
+    """Every published set is sound, and no set that an operator made earlier was left out."""
+    names = sorted(os.listdir(PUBLISHED)) if os.path.isdir(PUBLISHED) else []
+    bad, seen = check([os.path.join(PUBLISHED, n) for n in names])
+    for name, manifest in seen.items():
+        for missing in sorted(set(manifest["earlier_sets"]) - set(names)):
+            print("%s: the earlier set %s is not published" % (name, missing))
+            bad = True
+    return bad
+
+
+def import_set(directory):
+    manifest, _, problems = read_set(directory)
+    if problems or manifest["purpose"] != "acceptance":
+        raise Stop("not imported:\n  %s" % "\n  ".join(problems or ["it is a rehearsal"]))
+    target = os.path.join(PUBLISHED, manifest["set"])
+    for name in os.listdir(directory):
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            text = f.read().lower()
+        if any(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), text) for w in private_words()):
+            raise Stop("not imported: %s holds this machine's or user's name" % name)
+    os.makedirs(PUBLISHED, exist_ok=True)
+    shutil.copytree(directory, target)
+    print("imported %s" % manifest["set"])
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("kind", choices=("mix", "repeat"))
+    run.add_argument("--files", type=int, choices=SIZES)
+    run.add_argument("--machine", required=True)
+    run.add_argument("--note")
+    run.add_argument("--mains", action="store_true")
+    run.add_argument("--rehearsal", action="store_true")
+    commands.add_parser("check").add_argument("sets", nargs="*")
+    commands.add_parser("import").add_argument("set")
+    report = commands.add_parser("report")
+    report.add_argument("sets", nargs="+")
+    report.add_argument("--json", action="store_true")
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("first")
+    comparison.add_argument("second")
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        if (args.kind == "repeat") != (args.files is not None):
+            parser.error("repeat needs --files, and mix does not take it")
+        if not LABEL.fullmatch(args.machine) or args.machine in private_words():
+            parser.error("--machine must be a made-up name of small letters, digits and hyphens")
+        if args.note is not None and not WORDS.fullmatch(args.note):
+            parser.error("--note may hold only plain words, and no path")
+        directory, manifest = run_set(args.kind, args.files, args.machine, args.note, args.mains, args.rehearsal)
+        problems = read_set(directory)[2]
+        if problems:
+            raise Stop("the set is not usable:\n  %s" % "\n  ".join(problems))
+        print(set_markdown(analyse(directory)))
+        print("Saved in results/validation/%s" % manifest["set"])
+        return 0 if manifest["state"] == "complete" else 1
+    if args.command == "check":
+        return 1 if (check(args.sets)[0] if args.sets else check_published()) else 0
+    if args.command == "import":
+        import_set(args.set)
+    if args.command == "report":
+        found = [analyse(s) for s in args.sets]
+        print(json.dumps(found, indent=1) if args.json else "\n".join(map(set_markdown, found)))
+    if args.command == "compare":
+        print(compare_markdown(compare(args.first, args.second)))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Stop as e:
+        sys.stderr.write("validate: %s\n" % e)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

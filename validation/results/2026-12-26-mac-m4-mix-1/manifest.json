@@ -1,0 +1,899 @@
+{
+ "schema": "redline.validation/1",
+ "set": "2026-12-26-mac-m4-mix-1",
+ "kind": "mix",
+ "purpose": "acceptance",
+ "created_at": "2026-12-26T00:56:25.904595Z",
+ "earlier_sets": [],
+ "protocol": {
+  "warmup": 2,
+  "iterations": 6,
+  "quiet_below_load": 2.5,
+  "quiet_wait_s": 600
+ },
+ "source": {
+  "commit": "1815c384b4ee3bab9810a222097dbae8a37058a4",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": false,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "machine": {
+  "label": "mac-m4",
+  "host": {
+   "os": "macos",
+   "os_version": "27.2.1",
+   "kernel_version": "27.2.0",
+   "architecture": "arm64",
+   "cpu_model": "Apple M4",
+   "logical_cpus": 10,
+   "performance_cpus": 4,
+   "efficiency_cpus": 6,
+   "memory_bytes": 17179869184,
+   "power_mode": "normal",
+   "power_source": "ac"
+  },
+  "model": "Mac16,10",
+  "virtual": false,
+  "container": false,
+  "shared_ci": false,
+  "mains_stated_by_operator": false,
+  "note": "No other active work. An idle terminal and coding agent stayed open."
+ },
+ "plan": [
+  {
+   "number": 1,
+   "round": 1,
+   "test_files": 1
+  },
+  {
+   "number": 2,
+   "round": 1,
+   "test_files": 5
+  },
+  {
+   "number": 3,
+   "round": 1,
+   "test_files": 400
+  },
+  {
+   "number": 4,
+   "round": 1,
+   "test_files": 15
+  },
+  {
+   "number": 5,
+   "round": 1,
+   "test_files": 60
+  },
+  {
+   "number": 6,
+   "round": 2,
+   "test_files": 5
+  },
+  {
+   "number": 7,
+   "round": 2,
+   "test_files": 15
+  },
+  {
+   "number": 8,
+   "round": 2,
+   "test_files": 1
+  },
+  {
+   "number": 9,
+   "round": 2,
+   "test_files": 60
+  },
+  {
+   "number": 10,
+   "round": 2,
+   "test_files": 400
+  },
+  {
+   "number": 11,
+   "round": 3,
+   "test_files": 15
+  },
+  {
+   "number": 12,
+   "round": 3,
+   "test_files": 60
+  },
+  {
+   "number": 13,
+   "round": 3,
+   "test_files": 5
+  },
+  {
+   "number": 14,
+   "round": 3,
+   "test_files": 400
+  },
+  {
+   "number": 15,
+   "round": 3,
+   "test_files": 1
+  },
+  {
+   "number": 16,
+   "round": 4,
+   "test_files": 60
+  },
+  {
+   "number": 17,
+   "round": 4,
+   "test_files": 400
+  },
+  {
+   "number": 18,
+   "round": 4,
+   "test_files": 15
+  },
+  {
+   "number": 19,
+   "round": 4,
+   "test_files": 1
+  },
+  {
+   "number": 20,
+   "round": 4,
+   "test_files": 5
+  },
+  {
+   "number": 21,
+   "round": 5,
+   "test_files": 400
+  },
+  {
+   "number": 22,
+   "round": 5,
+   "test_files": 1
+  },
+  {
+   "number": 23,
+   "round": 5,
+   "test_files": 60
+  },
+  {
+   "number": 24,
+   "round": 5,
+   "test_files": 5
+  },
+  {
+   "number": 25,
+   "round": 5,
+   "test_files": 15
+  }
+ ],
+ "attempts": [
+  {
+   "number": 1,
+   "round": 1,
+   "test_files": 1,
+   "state": "completed",
+   "file": "attempt-01.json",
+   "sha256": "db52eef80afa52fc1d164898065f5ad8cdf9340f4c0d29e4a700f93f96931a56",
+   "exit_status": 0,
+   "waited_s": 0.0,
+   "started_at": "2026-12-26T00:56:25.923471Z",
+   "ended_at": "2026-12-26T00:56:54.292353Z",
+   "wall_ns": 28368208750,
+   "cpu_ns": 119929157000,
+   "other_cpu_percent": 4.79,
+   "before": {
+    "load_average": 1.61962890625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.4462890625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 2,
+   "round": 1,
+   "test_files": 5,
+   "state": "completed",
+   "file": "attempt-02.json",
+   "sha256": "ba6b9ef464f053375035d546f0928b13543119cb41c72739c881e113807753ed",
+   "exit_status": 0,
+   "waited_s": 30.0,
+   "started_at": "2026-12-26T00:57:24.398424Z",
+   "ended_at": "2026-12-26T00:57:53.307178Z",
+   "wall_ns": 28907699209,
+   "cpu_ns": 126202208000,
+   "other_cpu_percent": 7.15,
+   "before": {
+    "load_average": 2.4189453125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.73779296875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 3,
+   "round": 1,
+   "test_files": 400,
+   "state": "completed",
+   "file": "attempt-03.json",
+   "sha256": "18be5c1c10abaac8dd03065a47a1161f057ecc299eacf78012333245649c2e3b",
+   "exit_status": 0,
+   "waited_s": 65.1,
+   "started_at": "2026-12-26T00:58:58.458043Z",
+   "ended_at": "2026-12-26T01:00:40.455635Z",
+   "wall_ns": 101996309666,
+   "cpu_ns": 835745815000,
+   "other_cpu_percent": 3.07,
+   "before": {
+    "load_average": 2.42431640625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 13.466796875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 4,
+   "round": 1,
+   "test_files": 15,
+   "state": "completed",
+   "file": "attempt-04.json",
+   "sha256": "a0d8c231e86c32123247ab41fbd9d53878b70b0e827a089353d8c900a6fbeb5c",
+   "exit_status": 0,
+   "waited_s": 135.2,
+   "started_at": "2026-12-26T01:02:55.718850Z",
+   "ended_at": "2026-12-26T01:03:26.406973Z",
+   "wall_ns": 30687064708,
+   "cpu_ns": 147756534000,
+   "other_cpu_percent": 3.92,
+   "before": {
+    "load_average": 2.4453125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 5.10693359375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 5,
+   "round": 1,
+   "test_files": 60,
+   "state": "completed",
+   "file": "attempt-05.json",
+   "sha256": "f2a01b89cadba551b1e18ab910bcbf02b08a33f7f57d0d2e422afe8ade5ff7f0",
+   "exit_status": 0,
+   "waited_s": 65.1,
+   "started_at": "2026-12-26T01:04:31.577750Z",
+   "ended_at": "2026-12-26T01:05:11.574266Z",
+   "wall_ns": 39995401042,
+   "cpu_ns": 237097674000,
+   "other_cpu_percent": 3.17,
+   "before": {
+    "load_average": 2.44287109375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.70068359375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 6,
+   "round": 2,
+   "test_files": 5,
+   "state": "completed",
+   "file": "attempt-06.json",
+   "sha256": "60802e960ae4c19f0359d81f6529afd7d8b61a33ebfd965ed0bcd0557a24fcca",
+   "exit_status": 0,
+   "waited_s": 50.1,
+   "started_at": "2026-12-26T01:06:01.716034Z",
+   "ended_at": "2026-12-26T01:06:30.539261Z",
+   "wall_ns": 28822043917,
+   "cpu_ns": 124964391000,
+   "other_cpu_percent": 7.4,
+   "before": {
+    "load_average": 2.4287109375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.87646484375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 7,
+   "round": 2,
+   "test_files": 15,
+   "state": "completed",
+   "file": "attempt-07.json",
+   "sha256": "fbe110e3c39ea4492635db26e32f95914c878e80a7bce641f9dd72266f4c6ff3",
+   "exit_status": 0,
+   "waited_s": 65.1,
+   "started_at": "2026-12-26T01:07:35.683608Z",
+   "ended_at": "2026-12-26T01:08:06.550732Z",
+   "wall_ns": 30866087125,
+   "cpu_ns": 145550756000,
+   "other_cpu_percent": 5.33,
+   "before": {
+    "load_average": 2.4287109375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.3076171875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 8,
+   "round": 2,
+   "test_files": 1,
+   "state": "completed",
+   "file": "attempt-08.json",
+   "sha256": "b452af1170f8fb53acd5327a2062e9b5c463388bcfa922e72720bccdbe35bf5a",
+   "exit_status": 0,
+   "waited_s": 60.1,
+   "started_at": "2026-12-26T01:09:06.723305Z",
+   "ended_at": "2026-12-26T01:09:35.157883Z",
+   "wall_ns": 28433518709,
+   "cpu_ns": 120028991000,
+   "other_cpu_percent": 5.69,
+   "before": {
+    "load_average": 2.41943359375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.30224609375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 9,
+   "round": 2,
+   "test_files": 60,
+   "state": "completed",
+   "file": "attempt-09.json",
+   "sha256": "f767fda2748a8efa86f0357aed9ac4fdcde7f2d1907d04624fe63b70e18384f5",
+   "exit_status": 0,
+   "waited_s": 25.0,
+   "started_at": "2026-12-26T01:10:00.260524Z",
+   "ended_at": "2026-12-26T01:10:40.825491Z",
+   "wall_ns": 40563954125,
+   "cpu_ns": 238049401000,
+   "other_cpu_percent": 4.69,
+   "before": {
+    "load_average": 2.435546875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 5.43212890625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 10,
+   "round": 2,
+   "test_files": 400,
+   "state": "completed",
+   "file": "attempt-10.json",
+   "sha256": "ad335eeae121f85bc69660fdc5537d6bbc6d89cebd4c730c865e94f6fc86a960",
+   "exit_status": 0,
+   "waited_s": 85.1,
+   "started_at": "2026-12-26T01:12:06.007870Z",
+   "ended_at": "2026-12-26T01:13:49.316644Z",
+   "wall_ns": 103307349667,
+   "cpu_ns": 839025082000,
+   "other_cpu_percent": 4.26,
+   "before": {
+    "load_average": 2.42919921875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 12.1376953125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 11,
+   "round": 3,
+   "test_files": 15,
+   "state": "completed",
+   "file": "attempt-11.json",
+   "sha256": "eb5983171560615d9e82b9842fc195598041b73ee6caf68de4139f59db6a8deb",
+   "exit_status": 0,
+   "waited_s": 130.2,
+   "started_at": "2026-12-26T01:15:59.602911Z",
+   "ended_at": "2026-12-26T01:16:30.539908Z",
+   "wall_ns": 30935954333,
+   "cpu_ns": 148181869000,
+   "other_cpu_percent": 5.58,
+   "before": {
+    "load_average": 2.40478515625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.77001953125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 12,
+   "round": 3,
+   "test_files": 60,
+   "state": "completed",
+   "file": "attempt-12.json",
+   "sha256": "74a359c4579f2c2ab9738d1b830651bc87b7ee5f2c527b796fb935d8cdc6bff0",
+   "exit_status": 0,
+   "waited_s": 90.1,
+   "started_at": "2026-12-26T01:18:00.756374Z",
+   "ended_at": "2026-12-26T01:18:41.424517Z",
+   "wall_ns": 40667520791,
+   "cpu_ns": 239863051000,
+   "other_cpu_percent": 6.31,
+   "before": {
+    "load_average": 2.435546875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.67919921875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 13,
+   "round": 3,
+   "test_files": 5,
+   "state": "completed",
+   "file": "attempt-13.json",
+   "sha256": "a8a18774f054c44e24e43b92f16121d6a3c988257db8e064b43bb72240f5b367",
+   "exit_status": 0,
+   "waited_s": 55.1,
+   "started_at": "2026-12-26T01:19:36.571769Z",
+   "ended_at": "2026-12-26T01:20:05.577075Z",
+   "wall_ns": 29004221625,
+   "cpu_ns": 127752200000,
+   "other_cpu_percent": 5.38,
+   "before": {
+    "load_average": 2.451171875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 2.97021484375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 14,
+   "round": 3,
+   "test_files": 400,
+   "state": "completed",
+   "file": "attempt-14.json",
+   "sha256": "b6572559e5e8572f22c95bb04dfa74aa531703c84598cc348fb5234b7f8e8873",
+   "exit_status": 0,
+   "waited_s": 15.0,
+   "started_at": "2026-12-26T01:20:20.671482Z",
+   "ended_at": "2026-12-26T01:22:04.498853Z",
+   "wall_ns": 103826086833,
+   "cpu_ns": 841725443000,
+   "other_cpu_percent": 4.28,
+   "before": {
+    "load_average": 2.46484375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 17.0478515625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 15,
+   "round": 3,
+   "test_files": 1,
+   "state": "completed",
+   "file": "attempt-15.json",
+   "sha256": "e3c90692036687c5c113e6b56c9f4f00d0ea7d0ca5d1aa3b8737822116723245",
+   "exit_status": 0,
+   "waited_s": 150.2,
+   "started_at": "2026-12-26T01:24:34.799260Z",
+   "ended_at": "2026-12-26T01:25:03.060176Z",
+   "wall_ns": 28259982416,
+   "cpu_ns": 118805042000,
+   "other_cpu_percent": 5.52,
+   "before": {
+    "load_average": 2.47802734375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.04296875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 16,
+   "round": 4,
+   "test_files": 60,
+   "state": "completed",
+   "file": "attempt-16.json",
+   "sha256": "aed661ceb381b3e5f3178d8fc2c8a13eb1c3aecea1afa0581eaf2dac57ab011d",
+   "exit_status": 0,
+   "waited_s": 50.1,
+   "started_at": "2026-12-26T01:25:53.201516Z",
+   "ended_at": "2026-12-26T01:26:33.941355Z",
+   "wall_ns": 40738750667,
+   "cpu_ns": 239942004000,
+   "other_cpu_percent": 5.17,
+   "before": {
+    "load_average": 2.39599609375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.349609375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 17,
+   "round": 4,
+   "test_files": 400,
+   "state": "completed",
+   "file": "attempt-17.json",
+   "sha256": "1872dc0a85b41350408c388c2f3d1b7aef766f11e162acf2c560a9f7b7438092",
+   "exit_status": 0,
+   "waited_s": 70.1,
+   "started_at": "2026-12-26T01:27:44.135287Z",
+   "ended_at": "2026-12-26T01:29:27.906528Z",
+   "wall_ns": 103769937917,
+   "cpu_ns": 843785678000,
+   "other_cpu_percent": 4.13,
+   "before": {
+    "load_average": 2.46044921875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 13.77392578125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 18,
+   "round": 4,
+   "test_files": 15,
+   "state": "completed",
+   "file": "attempt-18.json",
+   "sha256": "9759e24c2a7dfa09a819bb3780d9ddfdcc5ea72c376ad0d6a98d01d6f89a5ce1",
+   "exit_status": 0,
+   "waited_s": 155.2,
+   "started_at": "2026-12-26T01:32:03.204830Z",
+   "ended_at": "2026-12-26T01:32:34.197995Z",
+   "wall_ns": 30992043125,
+   "cpu_ns": 146944031000,
+   "other_cpu_percent": 6.02,
+   "before": {
+    "load_average": 2.4091796875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 5.15673828125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 19,
+   "round": 4,
+   "test_files": 1,
+   "state": "completed",
+   "file": "attempt-19.json",
+   "sha256": "e6f4d5af3d3ffa6a984ca725496b664dcc946e443abcfcb765abd99a00d1b379",
+   "exit_status": 0,
+   "waited_s": 80.1,
+   "started_at": "2026-12-26T01:33:54.388039Z",
+   "ended_at": "2026-12-26T01:34:22.780548Z",
+   "wall_ns": 28391452250,
+   "cpu_ns": 119972166000,
+   "other_cpu_percent": 5.36,
+   "before": {
+    "load_average": 2.41748046875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.40478515625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 20,
+   "round": 4,
+   "test_files": 5,
+   "state": "completed",
+   "file": "attempt-20.json",
+   "sha256": "2b73fd94742fd4e6c808b6f81ac7e403e303bb65e6454b2fdf033e61115d7067",
+   "exit_status": 0,
+   "waited_s": 40.1,
+   "started_at": "2026-12-26T01:35:02.921154Z",
+   "ended_at": "2026-12-26T01:35:31.924922Z",
+   "wall_ns": 29002706750,
+   "cpu_ns": 128376397000,
+   "other_cpu_percent": 5.32,
+   "before": {
+    "load_average": 2.4736328125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 3.47802734375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 21,
+   "round": 5,
+   "test_files": 400,
+   "state": "completed",
+   "file": "attempt-21.json",
+   "sha256": "11b64467b5e67ebb942ab5a9fa6c29ca58f2c62796dcbaab63ac8d3cef548601",
+   "exit_status": 0,
+   "waited_s": 40.1,
+   "started_at": "2026-12-26T01:36:12.048636Z",
+   "ended_at": "2026-12-26T01:37:55.803870Z",
+   "wall_ns": 103753920708,
+   "cpu_ns": 839474742000,
+   "other_cpu_percent": 5.29,
+   "before": {
+    "load_average": 2.38818359375,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 14.2763671875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 22,
+   "round": 5,
+   "test_files": 1,
+   "state": "completed",
+   "file": "attempt-22.json",
+   "sha256": "188ecbfb305d25ecc66b641261677352ad5d3e386b672bac9af795eaffc8cfca",
+   "exit_status": 0,
+   "waited_s": 145.2,
+   "started_at": "2026-12-26T01:40:21.112267Z",
+   "ended_at": "2026-12-26T01:40:49.371718Z",
+   "wall_ns": 28258322334,
+   "cpu_ns": 117958456000,
+   "other_cpu_percent": 5.23,
+   "before": {
+    "load_average": 2.47509765625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.19921875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 23,
+   "round": 5,
+   "test_files": 60,
+   "state": "completed",
+   "file": "attempt-23.json",
+   "sha256": "ae51c7e01eb42e98b56c61af0052b9f0caf99a565925424a2e29af56d0025a4c",
+   "exit_status": 0,
+   "waited_s": 55.1,
+   "started_at": "2026-12-26T01:41:44.502660Z",
+   "ended_at": "2026-12-26T01:42:25.407972Z",
+   "wall_ns": 40905803292,
+   "cpu_ns": 238768013000,
+   "other_cpu_percent": 7.15,
+   "before": {
+    "load_average": 2.4453125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.60498046875,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 24,
+   "round": 5,
+   "test_files": 5,
+   "state": "completed",
+   "file": "attempt-24.json",
+   "sha256": "16b1abba2a32327c3748d1be5ac1e9bca553599dc711976e7f6d7560fc95c660",
+   "exit_status": 0,
+   "waited_s": 65.1,
+   "started_at": "2026-12-26T01:43:30.578136Z",
+   "ended_at": "2026-12-26T01:43:59.381044Z",
+   "wall_ns": 28801811041,
+   "cpu_ns": 125404903000,
+   "other_cpu_percent": 5.51,
+   "before": {
+    "load_average": 2.46337890625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 2.94775390625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  },
+  {
+   "number": 25,
+   "round": 5,
+   "test_files": 15,
+   "state": "completed",
+   "file": "attempt-25.json",
+   "sha256": "921f4f0369d1b89ce481642e356ef0fd64c8f81a89bd013c5e7dea27e04b2676",
+   "exit_status": 0,
+   "waited_s": 20.0,
+   "started_at": "2026-12-26T01:44:19.468920Z",
+   "ended_at": "2026-12-26T01:44:50.566899Z",
+   "wall_ns": 31096886416,
+   "cpu_ns": 148040526000,
+   "other_cpu_percent": 5.14,
+   "before": {
+    "load_average": 2.4619140625,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   },
+   "after": {
+    "load_average": 4.93408203125,
+    "power_source": "ac",
+    "power_mode": "normal",
+    "speed_limit_percent": null,
+    "throttle_events": null
+   }
+  }
+ ],
+ "state": "complete",
+ "void_reason": null
+}

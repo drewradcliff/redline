@@ -1,0 +1,978 @@
+{
+  "schema": "redline.experimental.typescript/0",
+  "redline_version": "0.1.0",
+  "status": "completed",
+  "started_at": "2026-12-26T01:40:21.243776Z",
+  "workload": {
+    "name": "typescript-edit-and-verify",
+    "experimental": true,
+    "version": null,
+    "activity": "continuous"
+  },
+  "configuration": {
+    "iterations": 6,
+    "warmup_iterations": 2,
+    "concurrency": 1,
+    "cache_state": "warm_uncontrolled",
+    "command_timeout_ms": 120000
+  },
+  "fixture": {
+    "commit": "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e",
+    "packages_sha256": "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09",
+    "shape": {
+      "sources": 2000,
+      "tests": 400,
+      "packages": 300,
+      "declaration_lines": 345000,
+      "library_modules": 39,
+      "seed": 2010
+    },
+    "files": 5395,
+    "bytes": 32095908,
+    "edited_file": "src/shared/album/imported-album.ts",
+    "broken_blob": "062973f9014cd3530cf1fd3aed01361a7da07e88",
+    "fixed_blob": "5a0db14965ae27a394adb1f74cb6569c4c55adad",
+    "corrected_blob": "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c",
+    "search_matches": 33,
+    "expected_diagnostics": 18
+  },
+  "tests": {
+    "one_file": "test/shared/album/imported-album.test.ts",
+    "one_cases": 44,
+    "one_expected_failures": 8,
+    "related": {
+      "files": 1,
+      "loading_edited_module": 1,
+      "cases": 44,
+      "sha256": "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e",
+      "paths": [
+        "test/shared/album/imported-album.test.ts"
+      ]
+    }
+  },
+  "bundle": {
+    "entry": "src/main.ts",
+    "sha256": "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+  },
+  "setup": {
+    "fixture_ns": 2525356375
+  },
+  "parallelism": {
+    "profile": "default",
+    "logical_cpus": 10,
+    "performance_cpus": 4,
+    "efficiency_cpus": 6,
+    "available_parallelism": 10,
+    "tools": [
+      {
+        "tool": "typescript",
+        "steps": [
+          "typecheck-broken",
+          "typecheck-fixed"
+        ],
+        "requested": null,
+        "documented_limit": 4,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "node",
+        "steps": [
+          "test-one-broken",
+          "test-one-fixed"
+        ],
+        "requested": null,
+        "documented_limit": 1,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "node",
+        "steps": [
+          "test-related"
+        ],
+        "requested": null,
+        "documented_limit": 1,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "esbuild",
+        "steps": [
+          "build"
+        ],
+        "requested": null,
+        "documented_limit": null,
+        "limit_basis": "unknown",
+        "observed": null
+      }
+    ]
+  },
+  "environment": {
+    "host": {
+      "os": "macos",
+      "os_version": "27.2.1",
+      "kernel_version": "27.2.0",
+      "architecture": "arm64",
+      "cpu_model": "Apple M4",
+      "logical_cpus": 10,
+      "performance_cpus": 4,
+      "efficiency_cpus": 6,
+      "memory_bytes": 17179869184,
+      "power_mode": "normal",
+      "power_source": "ac"
+    },
+    "storage": {
+      "filesystem": "apfs",
+      "free_bytes": 18872819712
+    },
+    "git": {
+      "program": "/usr/bin/git",
+      "version": "2.54.0 (Apple Git-157)",
+      "apple_launcher": true
+    },
+    "load_average_before": 2.48,
+    "load_average_after": 4.2
+  },
+  "tools": [
+    {
+      "name": "typescript",
+      "version": "7.1.2",
+      "state": "ready"
+    },
+    {
+      "name": "node",
+      "version": "24.24.0",
+      "state": "ready"
+    },
+    {
+      "name": "esbuild",
+      "version": "0.28.2",
+      "state": "ready"
+    }
+  ],
+  "git_start": {
+    "samples_ns": [
+      6754375,
+      6319875,
+      6254875,
+      6074584,
+      6223458,
+      6354417,
+      6075708,
+      6341917,
+      6009542,
+      5936917,
+      5863167,
+      6343750,
+      6122333,
+      5957291,
+      5886042,
+      5930083,
+      6038167,
+      5856917,
+      5833542,
+      5908834
+    ],
+    "summary": {
+      "samples": 20,
+      "median_ns": 6056375,
+      "min_ns": 5833542,
+      "max_ns": 6754375,
+      "mad_ns": 168708
+    }
+  },
+  "iterations": [
+    {
+      "index": 0,
+      "warmup": true,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 176913292
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36357625
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 131625
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1165767041
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 211875
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1148584916
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 109859542
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 196375
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 107134792
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 107040542
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 87346083
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10728292
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 112205458
+        }
+      ],
+      "total_ns": 3062477458,
+      "failure": null
+    },
+    {
+      "index": 1,
+      "warmup": true,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 172544667
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 35715542
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 117917
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1210051041
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 235667
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1155998542
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 111390125
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 233250
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 107923209
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 105878917
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 86395167
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10848500
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 114812041
+        }
+      ],
+      "total_ns": 3112144585,
+      "failure": null
+    },
+    {
+      "index": 2,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 173404500
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36117667
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 144833
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1194247959
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 233541
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1143594291
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 111230250
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 227750
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 105912667
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 108159750
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 85037333
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10852875
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 114119625
+        }
+      ],
+      "total_ns": 3083283041,
+      "failure": null
+    },
+    {
+      "index": 3,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 173938166
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 35889375
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 135584
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1144283708
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 229167
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1161263708
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 112062208
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 219542
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 106796167
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 106465041
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 89042291
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10816333
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 113545333
+        }
+      ],
+      "total_ns": 3054686623,
+      "failure": null
+    },
+    {
+      "index": 4,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 178821292
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36465875
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 115958
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1162764750
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 239166
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1138496375
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 111408250
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 218250
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 105565542
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 107795375
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 86604125
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10999500
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 114780208
+        }
+      ],
+      "total_ns": 3054274666,
+      "failure": null
+    },
+    {
+      "index": 5,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 176401125
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36151459
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 138666
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1173498208
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 250500
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1158038208
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 109527375
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 225500
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 107363625
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 105124500
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 87097333
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10843542
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 118903667
+        }
+      ],
+      "total_ns": 3083563708,
+      "failure": null
+    },
+    {
+      "index": 6,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 184471458
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 35849958
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 149750
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1158605792
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 231167
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1149845333
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 112385334
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 224625
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 108505500
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 106683042
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 87844834
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11137875
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 115407584
+        }
+      ],
+      "total_ns": 3071342252,
+      "failure": null
+    },
+    {
+      "index": 7,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 179045458
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36064250
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 124042
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1174231708
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 235500
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1194212458
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 111462708
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 214667
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 107201791
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 107473250
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 86115958
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 10784000
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 117913541
+        }
+      ],
+      "total_ns": 3125079331,
+      "failure": null
+    }
+  ],
+  "summary": [
+    {
+      "step": "create-worktree",
+      "category": "worktree_add",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 177611208,
+        "min_ns": 173404500,
+        "max_ns": 184471458,
+        "mad_ns": 2553646
+      }
+    },
+    {
+      "step": "find-code",
+      "category": "search",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 36090958,
+        "min_ns": 35849958,
+        "max_ns": 36465875,
+        "mad_ns": 131042
+      }
+    },
+    {
+      "step": "change-type",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 137125,
+        "min_ns": 115958,
+        "max_ns": 149750,
+        "mad_ns": 10166
+      }
+    },
+    {
+      "step": "typecheck-broken",
+      "category": "typecheck",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 1168131479,
+        "min_ns": 1144283708,
+        "max_ns": 1194247959,
+        "mad_ns": 7812958
+      }
+    },
+    {
+      "step": "fix-type",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 234520,
+        "min_ns": 229167,
+        "max_ns": 250500,
+        "mad_ns": 3999
+      }
+    },
+    {
+      "step": "typecheck-fixed",
+      "category": "typecheck",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 1153941770,
+        "min_ns": 1138496375,
+        "max_ns": 1194212458,
+        "mad_ns": 8834708
+      }
+    },
+    {
+      "step": "test-one-broken",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 111435479,
+        "min_ns": 109527375,
+        "max_ns": 112385334,
+        "mad_ns": 415979
+      }
+    },
+    {
+      "step": "fix-logic",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 222083,
+        "min_ns": 214667,
+        "max_ns": 227750,
+        "mad_ns": 3625
+      }
+    },
+    {
+      "step": "test-one-fixed",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 106998979,
+        "min_ns": 105565542,
+        "max_ns": 108505500,
+        "mad_ns": 725479
+      }
+    },
+    {
+      "step": "test-related",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 107078146,
+        "min_ns": 105124500,
+        "max_ns": 108159750,
+        "mad_ns": 665167
+      }
+    },
+    {
+      "step": "build",
+      "category": "build",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 86850729,
+        "min_ns": 85037333,
+        "max_ns": 89042291,
+        "mad_ns": 864438
+      }
+    },
+    {
+      "step": "review-diff",
+      "category": "diff",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 10848208,
+        "min_ns": 10784000,
+        "max_ns": 11137875,
+        "mad_ns": 48041
+      }
+    },
+    {
+      "step": "remove-worktree",
+      "category": "worktree_remove",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 115093896,
+        "min_ns": 113545333,
+        "max_ns": 118903667,
+        "mad_ns": 1261417
+      }
+    },
+    {
+      "step": "total",
+      "category": null,
+      "statistics": {
+        "samples": 6,
+        "median_ns": 3077312646,
+        "min_ns": 3054274666,
+        "max_ns": 3125079331,
+        "mad_ns": 14438542
+      }
+    }
+  ],
+  "resources": [
+    {
+      "step": "typecheck-broken",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "typecheck-fixed",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-one-broken",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-one-fixed",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-related",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "build",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    }
+  ],
+  "warnings": [
+    "this workload is experimental and not validated: do not compare or publish its timings",
+    "Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git",
+    "fewer than 10 measured iterations"
+  ]
+}

@@ -196,7 +196,7 @@ pub fn to_text(r: Result) -> str {
     out.push(redline.report.git_text(r.environment.git))
     out.push(redline.report.storage_text(r.environment.storage))
     out.push(redline.report.row("Fixture", "${r.fixture.files} files, ${r.fixture.bytes / 1000} kB, commit ${r.fixture.commit[0..std.num.min<u64>(12, r.fixture.commit.len())]}, ready in ${redline.report.ms(r.setup.fixture_ns)} ms"))
-    out.push(redline.report.row("Related", "${r.tests.related.files} test files with ${r.tests.related.cases} cases; this number is not decided"))
+    out.push(redline.report.row("Tests", "${r.tests.related.files} files (${r.tests.related.loading_edited_module} load the edited module) with ${r.tests.related.cases} cases; this number is not decided"))
     let count = if r.parallelism.available_parallelism is .Some(n) { "$n" } else { "an unknown number of" }
     out.push(redline.report.row("Parallelism", "each tool's default, with $count CPUs available"))
     out.push(redline.report.outcome_text(r.status, r.configuration, r.git_start, r.iterations, r.summary, r.warnings))

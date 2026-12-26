@@ -1,0 +1,306 @@
+# Validating the TypeScript workload
+
+**Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. No physical Linux machine, and no second machine of any kind, has been measured. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
+
+The protocol was committed before the first set was started and has not changed since. [How to run it](#how-to-run-it) and the results were added later.
+
+It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
+
+| | Question | Answered by | Needs |
+|---|---|---|---|
+| 1 | Does it repeat on one machine? | [Repeat sets](#repeat-sets) | One idle physical machine per system |
+| 2 | Is its mix like real agents' work? | [Mix sets](#mix-sets) and [testing costs](#testing-costs) | One machine, and the reference project |
+| 3 | Do comparisons between machines depend on the number of test files? | [Mix sets on two machines](#comparing-two-machines) | Two different physical machines |
+
+## Protocol
+
+### Terms
+
+- **Run:** one new `redline run` process, with its own fixture, warmups and measured iterations.
+- **Set:** all runs of one experiment on one machine, in a fixed order. The order is on disk before the first run.
+- **Run median** *m(r,s)*: the median of the measured times of step *s* in run *r*. The total counts as a step.
+- **Center** *c(s)*: the median of the run medians.
+- **Spread** *D(s)*: (largest run median − smallest run median) / *c(s)*.
+- **Share:** a step's part of its iteration's total. The median within each run, then across runs.
+
+### Conditions
+
+1. A physical machine. No virtual machine, container, WSL or CI machine: the tool looks for each and refuses.
+2. Mains power, and no low-power mode, checked before and after every run.
+3. No other active work. The operator sees to that.
+4. Before every run, the one-minute load average must be below a quarter of the logical CPUs. After 10 minutes without that, the set ends.
+5. The source is committed. The set records the commit, the tree of `src`, the compiler, and a digest of the program.
+
+The tool also records how much CPU time other programs used during each run, and any throttling the system reports. **These decide nothing.** No limit was approved for them, and one set afterwards would be a way to discard unwelcome results.
+
+### Repeat sets
+
+For the approved [repeatability](design-typescript-workload.md#repeatability) requirement: 5 runs, each with 3 warmups and 20 measured iterations.
+
+**The set passes when *D(s)* is at most 5% for the total and for every step with *c(s)* of at least 100 ms.** Shorter steps are published, and marked unsuitable for comparing machines above 5%. The median absolute deviation within each run is published too.
+
+### Mix sets
+
+Sizes 1, 5, 15, 60 and 400, in 5 rounds of one run each, each run with 2 warmups and 6 measured iterations. Every size is once in every round and once in every position, so that heat and time affect them alike:
+
+| Round | 1st | 2nd | 3rd | 4th | 5th |
+|---|---|---|---|---|---|
+| 1 | 1 | 5 | 400 | 15 | 60 |
+| 2 | 5 | 15 | 1 | 60 | 400 |
+| 3 | 15 | 60 | 5 | 400 | 1 |
+| 4 | 60 | 400 | 15 | 1 | 5 |
+| 5 | 400 | 1 | 60 | 5 | 15 |
+
+This balances position, but not which size comes before which. Waiting for a low load average before each run reduces what one run can leave for the next.
+
+**A step whose share exceeds 60% at some size** has to be investigated, and the mix reviewed, before version 1.
+
+### Comparing two machines
+
+Needs one complete mix set from each machine, of the same source tree and compiler. For each size *n*, *R(n)* = *c(total)* on the first machine / *c(total)* on the second.
+
+**Variation = largest *R(n)* / smallest *R(n)* − 1.** It is the same whichever machine comes first. **Above 10%, the total must not be used to rank machines.** If some *R(n)* are above 1 and others below, the order of the machines reverses, and that is reported whatever the variation.
+
+### Failures
+
+- A run that fails or is interrupted ends the set and makes it **void**. So do changed power conditions and a machine that does not become quiet.
+- A void set is kept and published. Its replacement is a new, whole set.
+- **A complete set is never repeated because of its result.** Each set names the earlier ones of its kind from the same machine, and `make check-validation` fails if one of those is missing.
+
+### Choosing the number of test files
+
+Decided before measuring, so that the number is not chosen for its result:
+
+1. A size with a step over 60% is out, unless review decides otherwise.
+2. A size that does not run all 4 test files that call the edited module is out: it leaves out part of the verification that the edit needs. The fourth is at position 8, so 1 and 5 are out as `test-related`.
+3. Repeatability, and the comparison of two machines, must hold for what is left.
+4. **If several sizes are left, their timings do not choose between them.** Only evidence about how many test files agents run can, and without it the recommendation is provisional and says so.
+
+### Testing costs
+
+`validation/costs.py`, exploratory. It compares running the generated tests with running [element-web](calibration.md#reproduce-it)'s own, at the pinned commit, and splits the generated ones into parts. **No limit was approved for this.** A ratio beyond the factor of 1.5 that calibration uses is brought to review.
+
+- **element-web's sample is fixed in advance:** its unit test files in the order of the SHA-256 of their paths, the first 5, 15 and 60. A file that fails stays in the sample and is reported.
+- Each command runs once as a warmup and then 5 times, all commands in turn, in the opposite order every other round.
+- Wall time and CPU time come from separate runs without any instrument. Counting processes and memory needs sampling, which has its own runs.
+
+### Never
+
+- Coverage, sampling or any other instrument during a repeat or mix set.
+- A total of memory made by adding up peaks, or one worker's peak times the number of workers.
+- A claim about how many agents fit on a machine.
+
+## How to run it
+
+```sh
+make setup tools
+make validate-rehearsal                                             # a minute: does the tooling work here?
+make validate-mix MACHINE=mac-m4                                    # about 75 minutes
+make validate-repeat MACHINE=mac-m4 FILES=60                        # about 25 minutes
+make check-validation                                               # are the published sets whole and unchanged?
+python3 -B validation/validate.py report validation/results/*       # every figure again, from the raw results
+python3 -B validation/validate.py compare SET_A SET_B
+```
+
+`MACHINE` is published. Make up a name, and do not use the machine's own. Most of the time goes to waiting for the load average to fall. A set takes under 2 MB, and each run needs about 500 MB for its fixture while it lasts. Sets are written to `results/validation`, which Git ignores. `validate.py import SET` checks one and copies it to `validation/results`.
+
+### On Linux
+
+**No physical Linux machine has been available, so this part of the validation is open.** Anybody with one can do it. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
+
+1. Get the exact source, and the pinned tools. Both `make` commands check every download against a recorded hash:
+
+   ```sh
+   git clone https://github.com/drewradcliff/redline && cd redline
+   git rev-parse HEAD:src     # must start with 090ec6c8992f, or the sets cannot be compared
+   make setup tools
+   make build && build/redline doctor
+   ```
+
+   `doctor` must call TypeScript, Node.js and esbuild ready. If the source tree is another one, check out the commit that a published set names.
+2. Close everything else. Keep the machine on mains power and do not use it until the end. Logging in over SSH is fine.
+3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify. Add `VALIDATE=--mains` when it cannot tell that a desktop is on mains power:
+
+   ```sh
+   make validate-rehearsal
+   make validate-mix MACHINE=linux-desktop
+   make validate-repeat MACHINE=linux-desktop FILES=60
+   ```
+
+4. **Send every set, also a void one or one that did not pass.** Check and copy each, read the files, and open a pull request with them:
+
+   ```sh
+   python3 -B validation/validate.py import results/validation/SET
+   make check-validation
+   ```
+
+   CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, which refuses sets of different source or compiler.
+
+A set holds a manifest and each run's untouched JSON. Every field in both must be a known one with a plain value, so a path or a name has no place to hide, and import also refuses this machine's and user's names. What a failed tool printed stays in `results/validation-logs`, which is never imported.
+
+## Results
+
+**Confirmed** results come from complete sets that follow the protocol. **Exploratory** ones have no approved limit and settle nothing alone. All of them are from one Mac mini: Apple M4 with 10 CPUs and 16 GB, macOS 27.2.1, 2026-12-26 (UTC), source tree `090ec6c8992f`.
+
+Nobody used the Mac meanwhile, but a terminal and an idle coding agent stayed open, and macOS did its own work. Other programs used 3.1% to 7.4% of all CPU time during the runs.
+
+| Set | Runs | Outcome |
+|---|---|---|
+| [`mac-m4-mix-1`](../validation/results/2026-12-26-mac-m4-mix-1/manifest.json) | 25 of 25 | Complete |
+| [`mac-m4-repeat-1`](../validation/results/2026-12-26-mac-m4-repeat-1/manifest.json), 60 files | 5 of 5 | **Pass** |
+| [`mac-m4-repeat-2`](../validation/results/2026-12-26-mac-m4-repeat-2/manifest.json), 15 files | 5 of 5 | **Pass** |
+
+These are all the measuring sets that were started. None failed, was interrupted or was repeated. A rehearsal of two short runs came before them, to try the tooling. Its times mean nothing, so it is not published. Two sizes were left after the mix set, so both got a repeat set.
+
+### 1. Does it repeat? Confirmed on this Mac
+
+| Step | 60 files: center | Spread | 15 files: center | Spread | Limit |
+|---|---|---|---|---|---|
+| `create-worktree` | 186.7 ms | 0.6% | 185.5 ms | 0.6% | pass |
+| `typecheck-broken` | 1,189.7 ms | 2.7% | 1,193.6 ms | 2.8% | pass |
+| `typecheck-fixed` | 1,180.0 ms | 2.7% | 1,185.1 ms | 2.9% | pass |
+| `test-one-broken` | 113.1 ms | 1.7% | 111.9 ms | 1.0% | pass |
+| `test-one-fixed` | 110.5 ms | 0.4% | 109.5 ms | 0.7% | pass |
+| `test-related` | 1,625.2 ms | 0.5% | 416.2 ms | 0.6% | pass |
+| `remove-worktree` | 121.3 ms | 0.8% | 120.2 ms | 0.7% | pass |
+| **Total** | **4,663.3 ms** | **0.8%** | **3,442.5 ms** | **0.9%** | **pass** |
+| `build` | 87.7 ms | 0.7% | 87.7 ms | 0.9% | short step |
+| `find-code` | 36.2 ms | 0.6% | 36.0 ms | 1.1% | short step |
+| `review-diff` | 11.4 ms | 2.2% | 11.1 ms | 0.3% | short step |
+| `fix-type` | 0.2 ms | 3.2% | 0.2 ms | 4.8% | short step |
+| `fix-logic` | 0.2 ms | 2.1% | 0.2 ms | 1.3% | short step |
+| `change-type` | 0.1 ms | 6.1% | 0.1 ms | 7.2% | short step, **unsuitable for comparing machines** |
+
+`validate.py report` also gives every run median and the deviation within each run. This shows that one machine agrees with itself over about 20 minutes. It does not show how large a difference between machines has to be to matter.
+
+### 2. Is the mix realistic? Not shown, and partly contradicted
+
+**The distribution, confirmed on this Mac.** Centers in milliseconds, with shares of the total:
+
+| Step | 1 file | 5 files | 15 files | 60 files | 400 files |
+|---|---|---|---|---|---|
+| `test-related` | 108 (3.5%) | 170 (5.4%) | 415 (12.2%) | 1,619 (34.9%) | 9,465 (**75.7%**) |
+| `typecheck-broken` | 1,168 (38.0%) | 1,167 (37.1%) | 1,180 (34.5%) | 1,178 (25.4%) | 1,195 (9.6%) |
+| `typecheck-fixed` | 1,170 (37.6%) | 1,178 (37.0%) | 1,170 (34.3%) | 1,169 (25.4%) | 1,180 (9.4%) |
+| `create-worktree` | 178 (5.7%) | 179 (5.7%) | 178 (5.2%) | 181 (3.9%) | 185 (1.5%) |
+| `remove-worktree` | 116 (3.7%) | 117 (3.7%) | 117 (3.5%) | 119 (2.6%) | 123 (1.0%) |
+| `test-one-broken` | 110 (3.5%) | 110 (3.5%) | 110 (3.2%) | 111 (2.4%) | 115 (0.9%) |
+| `test-one-fixed` | 107 (3.5%) | 107 (3.4%) | 108 (3.2%) | 108 (2.3%) | 111 (0.9%) |
+| `build` | 87 (2.8%) | 87 (2.8%) | 87 (2.5%) | 88 (1.9%) | 89 (0.7%) |
+| `find-code` | 36 (1.2%) | 36 (1.1%) | 36 (1.1%) | 36 (0.8%) | 36 (0.3%) |
+| `review-diff` | 11 (0.4%) | 11 (0.3%) | 11 (0.3%) | 11 (0.2%) | 12 (0.1%) |
+| Edits, all three | under 1 | under 1 | under 1 | under 1 | under 1 |
+| **Total** | **3,081** | **3,161** | **3,420** | **4,631** | **12,512** |
+| Spread of the total | 1.3% | 0.9% | 1.0% | 1.7% | 2.1% |
+
+With 400 files `test-related` is over 60%, so that size is out. No step is over it at the other sizes.
+
+**Which tests notice the edit, confirmed** with Node.js's V8 coverage (`make validation-coverage`):
+
+| Files | Cases | Load the edited module | Call its functions |
+|---|---|---|---|
+| 1 | 44 | 1 | 1 |
+| 5 | 159 | 5 | 3 |
+| 15 | 473 | 15 | 4 |
+| 60 | 1,434 | 60 | 4 |
+| 400 | 7,791 | 85 | 4 |
+
+The 400 files leave out the entry-point test, and 315 of them have nothing to do with the edited module. The 45 files between 15 and 60 add loading and processes, and no further check of the edit.
+
+**The generated tests cost about a fifth of element-web's, exploratory.** Sixty files of each, medians of five runs:
+
+| | Generated, Node's runner | element-web, Vitest | Ratio |
+|---|---|---|---|
+| CPU time | 15.0 s | 78.1 s | **5.2** |
+| Wall time | 1.6 s | 8.9 s | **5.5** |
+| CPU time for each file | 0.25 s | 1.30 s | 5.2 |
+| CPUs kept busy | 9.3 | 8.8 | |
+| Memory of all processes at one moment, highest seen | 559 MiB | 2,680 MiB | 4.8 |
+
+That is far beyond the factor of 1.5 that brings it to review. element-web's tests show components in a simulated browser, which the generated ones do not, so another real project could cost less. All 60 of its sampled files passed, with the same outcomes in every run. It ran with a JSON reporter and with its network blocked, and what those two cost was not measured.
+
+**Where the generated tests' time goes, exploratory.** CPU time for 60 files, from differences between medians:
+
+| Part | CPU time | Share |
+|---|---|---|
+| Removing types, which Node.js repeats in every process | 9.8 s | 65% |
+| Running the test cases | 0.9 s | 6% |
+| The rest: starting 61 processes, and loading JavaScript | 4.4 s | 29% |
+
+Starting Node.js alone takes 21 ms of CPU time, so the 61 starts account for about 1.3 s of that rest. This is an estimate. One file at a time took 10.6 s of CPU time instead of 15.0 s, so running nine at once also makes each one more expensive. In element-web, running the cases was 11% of the CPU time.
+
+**The build step is small too, exploratory.** Medians of three runs. This comparison was added after the protocol was declared:
+
+| | Wall | CPU time |
+|---|---|---|
+| Generated project with esbuild, as in `build` | 0.11 s | 0.5 s |
+| element-web's scripts with the same esbuild | 0.52 s | 1.9 s |
+| element-web's own production build, with webpack | 23.8 s | 109.7 s |
+
+Only the second is the same kind of work. The third also makes styles and themes and minifies them. But it is what somebody building that project waits for.
+
+**How many tests depend on a file, exploratory.** From the compiler's import graph:
+
+| | Test files | Import the median source file | Reach the median source file |
+|---|---|---|---|
+| element-web | 862 | 1 | 694 (81%) |
+| Generated | 401 | 0 | 261 (65%) |
+
+Files that only help tests count as test files here, and so do type-only imports.
+
+So "the related tests" of a real change are either about one file or most of the suite. **Neither 15 nor 60 is a number that a real project's structure produces.**
+
+### 3. Do comparisons depend on the number of test files? Not answered
+
+That takes a second physical machine. `validate.py compare` is ready and tested, and `mac-m4-mix-1` is its first half.
+
+### Workers and memory, exploratory
+
+Sampled every 20 ms in runs of their own, so the highest values are lower bounds:
+
+| Command | Processes at once, highest | Mean | Memory at one moment, highest |
+|---|---|---|---|
+| Type check | 1 | 1.0 | 1,663 MiB |
+| 1 test file | 2 | 1.7 | 71 MiB |
+| 5 test files | 6 | 5.0 | 268 MiB |
+| 15 test files | 10 | 8.0 | 517 MiB |
+| 60 test files | 10 | 9.3 | 559 MiB |
+| 400 test files | 10 | 9.9 | 595 MiB |
+| Build | 1 | 1.0 | 264 MiB |
+
+One of the test processes starts the others. So Node.js ran nine files at once, which is the limit that Redline derives from its documentation. The compiler, esbuild and Vitest work in threads of one process, which this cannot count. Memory is each process's physical footprint, added up at the same moment. Redline's own results still say null for observed workers, CPU time and memory, because Redline itself does not measure them.
+
+**None of this says how many agents fit on a machine.**
+
+The raw exploratory data is in [`validation/costs`](../validation/costs), and `make validation-coverage validation-costs` repeats it. The first attempt at the test costs stopped without a result: the tool expected no passing test when no case is selected, while Node.js reports each file as one. That check was corrected before the attempt shown here. The files name the commit before that correction.
+
+## Recommendation
+
+**Keep 60 as the provisional number, and do not fix version 1.**
+
+- By the rules set beforehand, 1 and 5 miss tests that call the edited module, and 400 breaks the 60% limit. **15 and 60 are left, and both repeat.**
+- Nothing measured here favors 60 over 15. 60 stays only because it is the present default and no evidence supports changing it.
+- **The larger problem is the cost of a test, not the number of files.** 60 generated files use about as much CPU time as 13 of element-web's would (interpolated, so an estimate).
+- The two are linked. If 60 files cost what element-web's do, `test-related` would be about 75% of the total, over the limit. With 15 it would be about 44%. Both are estimates from this Mac.
+
+## What is left
+
+| Needed | Why | Who can do it |
+|---|---|---|
+| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again | Review |
+| One physical Linux machine | Repeatability on Linux. See [the procedure](#on-linux) | Anybody with one |
+| A second physical machine, which may be the same one | Whether the total can rank machines | As above |
+| Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
+| A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers | Open |
+
+### Milestone 2.1's conditions
+
+| [Condition](design-typescript-workload.md#done-when) | State |
+|---|---|
+| 1. The generator passes calibration | **Met:** all twelve limits. They cover type-checking, not the cost of tests |
+| 2. Repeatable on macOS and on Linux | **Half met:** macOS passes, Linux is pending |
+| 3. The mix is validated and its distribution published | **Not met:** published for one machine. The comparison of two is pending, and the cost of tests is under review |
+| 4. The same errors, test results and bundle on all three platforms | **Met:** CI requires it for every change |
+| 5. Every check has a test in which a tool lies | **Met** |
+
+**Milestone 2.1 is not complete.**

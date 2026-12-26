@@ -1,0 +1,63 @@
+{
+ "schema": "redline.validation-costs/1",
+ "experiment": "graph",
+ "date": "2026-12-26",
+ "source": {
+  "commit": "d1dcde4fed2d96f8eb1d5d3f426b985b7dd6d11a",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": false,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "host": {
+  "os": "macos",
+  "os_version": "27.2.1",
+  "kernel_version": "27.2.0",
+  "architecture": "arm64",
+  "cpu_model": "Apple M4",
+  "logical_cpus": 10,
+  "performance_cpus": 4,
+  "efficiency_cpus": 6,
+  "memory_bytes": 17179869184,
+  "power_mode": "normal",
+  "power_source": "ac"
+ },
+ "load_average_before": 11.76904296875,
+ "found": {
+  "note": "Type-only imports count here, unlike in Redline's selection, because the compiler reports both alike.",
+  "projects": {
+   "element-web": {
+    "source_files": 1812,
+    "test_files": 862,
+    "tests_importing_a_source_file": {
+     "p25": 0,
+     "median": 1,
+     "p75": 1,
+     "p90": 3
+    },
+    "tests_reaching_a_source_file": {
+     "p25": 694,
+     "median": 694,
+     "p75": 695,
+     "p90": 759
+    }
+   },
+   "generated": {
+    "source_files": 2026,
+    "test_files": 401,
+    "tests_importing_a_source_file": {
+     "p25": 0,
+     "median": 0,
+     "p75": 1,
+     "p90": 1
+    },
+    "tests_reaching_a_source_file": {
+     "p25": 2,
+     "median": 261,
+     "p75": 261,
+     "p90": 266
+    }
+   }
+  }
+ }
+}
