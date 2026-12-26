@@ -52,6 +52,26 @@ class Reports(unittest.TestCase):
         self.assertEqual([len(s) for s in out.values()], [2, 2])
 
 
+class Published(unittest.TestCase):
+    def test_the_published_results_can_be_shown_and_name_nobody(self):
+        home = os.path.join(costs.HERE, "costs")
+        names = sorted(os.listdir(home))
+        self.assertEqual({n.rsplit("-", 1)[1] for n in names}, {"coverage.json", "graph.json", "tests.json", "bundles.json", "processes.json"})
+        for name in names:
+            with open(os.path.join(home, name), "rb") as f:
+                data = f.read()
+            result = v.parse(data)
+            self.assertEqual((result["schema"], v.mismatch(result["host"], v.HOST)), (costs.SCHEMA, None))
+            self.assertTrue(costs.to_markdown(result))
+            for private in ["/Users", "/home", "/private", "/tmp", "/var"] + sorted(v.private_words()):
+                self.assertNotIn(private.encode(), data)
+
+    def test_the_coverage_is_the_confirmed_one(self):
+        with open(os.path.join(costs.HERE, "costs", "2026-12-26-mac-m4-coverage.json"), "rb") as f:
+            rows = v.parse(f.read())["found"]["selections"]
+        self.assertEqual([tuple(r.values()) for r in rows], [(1, 44, 1, 1), (5, 159, 5, 3), (15, 473, 15, 4), (60, 1434, 60, 4), (400, 7791, 85, 4)])
+
+
 class Sampling(unittest.TestCase):
     def test_a_process_tree_is_seen_whole_and_at_one_moment(self):
         script = "import subprocess,sys; ps=[subprocess.Popen([sys.executable,'-c','x=bytearray(b\"x\")*50000000; import time; time.sleep(1)']) for _ in range(3)]; [p.wait() for p in ps]"

@@ -17,7 +17,7 @@ Today's fixture has 2,000 files, 3.7 MB of source and 16 edited files, with no d
 - Check every result exactly, as the Git workload does.
 - Keep the Git workload as its own benchmark, and add larger repositories to separate fixed costs from per-file costs.
 
-This is **2.1**, done when it meets [the design's conditions](design-typescript-workload.md#done-when). **2.2** adds offline package installation, before any concurrency. A Python workload follows, before any claim about agents in general.
+This is **2.1**, done when it meets [the design's conditions](design-typescript-workload.md#done-when). All its steps are built. [Validation](validation.md) is incomplete: it needs a physical Linux machine, and a decision about how much the tests should cost. **2.2** adds offline package installation, before any concurrency. A Python workload follows, before any claim about agents in general.
 
 ## Then
 

@@ -4,6 +4,7 @@
 usage: costs.py coverage    which selected test files call a function of the edited module
        costs.py graph       how many test files load a source file, in both projects
        costs.py tests       wall and CPU time of the generated tests, their parts, and element-web's
+       costs.py bundles     the build step, the same tool on element-web, and element-web's own build
        costs.py processes   processes and memory at the same moment. Sampled, so never timed
        costs.py show FILE   print a result as Markdown
 
@@ -41,6 +42,7 @@ EDITED = "src/shared/album/imported-album.ts"
 ENTRY_TEST = "test/main.test.ts"
 RUNS = 5
 SAMPLED_RUNS = 3
+BUNDLE_RUNS = 3
 SAMPLE_S = 0.02
 PARTS = (5, 15, 60)
 # Selects no case, so that a test file is loaded and nothing in it runs.
@@ -52,6 +54,11 @@ OFFLINE = """(version 1)
 (allow network* (local ip "localhost:*"))
 (allow network* (remote unix-socket))
 """
+BUILD = [ESBUILD, "src/main.ts", "--bundle", "--format=esm", "--log-level=warning", "--platform=neutral", "--main-fields=main"]
+# esbuild does not build element-web, so this only shows what the same tool costs on real source:
+# scripts and images, but no styles, and without what only webpack's settings can resolve.
+REAL_SOURCE = [ESBUILD, "src/vector/index.ts", "--bundle", "--format=esm", "--splitting", "--platform=browser", "--log-level=error", "--external:path", "--external:fs", "--external:crypto",
+               "--external:*?raw", "--loader:.css=empty", "--loader:.pcss=empty", "--loader:.html=file"] + ["--loader:.%s=dataurl" % k for k in ("svg", "png", "gif")] + ["--loader:.%s=file" % k for k in ("wasm", "woff2", "ogg", "mp3")]
 # Every type removed ahead of time, so that Node.js has only JavaScript to load.
 STRIP = """
 import { stripTypeScriptTypes } from "node:module";
@@ -241,9 +248,10 @@ def tests(work):
     commands = [("start Node.js", [NODE, "-e", "0"], tree, env, succeeds), ("runner and 1 empty file", TEST + [empty], plain, env, passes(1))]
     for n in PARTS:
         files = order[:n]
+        # Without a selected case, Node.js reports every file as one test that passes.
         commands += [
             ("generated, %d files" % n, TEST + files, tree, env, passes(v.SELECTIONS[n][0])),
-            ("generated, %d files, no case run" % n, TEST + ["--test-name-pattern=" + NOTHING] + files, tree, env, passes(0)),
+            ("generated, %d files, no case run" % n, TEST + ["--test-name-pattern=" + NOTHING] + files, tree, env, passes(n)),
             ("generated, %d files, without types" % n, TEST + js(files), plain, env, passes(v.SELECTIONS[n][0])),
         ]
     commands.append(("generated, 60 files, 1 at a time", TEST + ["--test-concurrency=1"] + order[:60], tree, env, passes(v.SELECTIONS[60][0])))
@@ -271,6 +279,31 @@ def tests(work):
     return {"runs_per_command": RUNS, "commands": [dict(name=name, **summary(s)) for name, s in runs.items()], "samples": {name: [{k: s[k] for k in ("wall_ns", "user_cpu_ns", "system_cpu_ns")} for s in found] for name, found in runs.items()},
             "reference": {"commit": reference()["commit"], "test_files_in_all": len(sample_files), "sample_sha256": hashlib.sha256("".join(p + "\n" for p in sample_files[:max(PARTS)]).encode()).hexdigest(),
                           "outcomes": {str(n): dict(sum(o.values(), collections.Counter())) for n, o in outcomes.items()}, "files_with_failures": sorted(p for p, o in biggest.items() if "failed" in o)}}
+
+
+def bundles(work):
+    tree = generated_worktree(work)
+    app, _, wrap, ref_env = reference_copy(work)
+    out = {name: os.path.join(work, name) for name in ("app.mjs", "esbuild", "webpack")}
+
+    def made(path, least):
+        """The output is there and has at least so many bytes. Then it is removed."""
+        def check(sample, text):
+            require(sample["exit_status"] == 0, "a build failed:\n%s" % text[-2000:])
+            size = os.path.getsize(path) if os.path.isfile(path) else sum(os.path.getsize(os.path.join(at, n)) for at, _, names in os.walk(path) for n in names)
+            require(size >= least, "a build made too little")
+            sizes[path] = size
+            os.remove(path) if os.path.isfile(path) else shutil.rmtree(path)
+        return check
+    sizes = {}
+    commands = [
+        ("generated, esbuild (the build step)", BUILD + ["--outfile=" + out["app.mjs"]], tree, tool_environment(work), made(out["app.mjs"], 3_000_000)),
+        ("element-web, esbuild, scripts only", REAL_SOURCE + ["--outdir=" + out["esbuild"]], app, tool_environment(work), made(out["esbuild"], 3_000_000)),
+        ("element-web, its own production build", wrap + [NODE, "node_modules/webpack-cli/bin/cli.js", "--mode", "production", "--output-path", out["webpack"]], app, ref_env, made(out["webpack"], 3_000_000)),
+    ]
+    runs = in_turn(commands, BUNDLE_RUNS)
+    return {"runs_per_command": BUNDLE_RUNS, "commands": [dict(name=name, output_bytes=sizes[path], **summary(runs[name])) for (name, *_), path in zip(commands, out.values())],
+            "samples": {name: [{k: s[k] for k in ("wall_ns", "user_cpu_ns", "system_cpu_ns")} for s in found] for name, found in runs.items()}}
 
 
 # --- The import graph -------------------------------------------------------------------------------
@@ -389,7 +422,7 @@ def processes(work):
     app, sample_files, wrap, ref_env = reference_copy(work)
     commands = [("type check", [os.path.join(c.TYPESCRIPT, "lib", "tsc"), "--noEmit", "--pretty", "false"], tree, env)]
     commands += [("generated tests, %d files" % n, TEST + order[:n], tree, env) for n in v.SIZES]
-    commands += [("build", [ESBUILD, "src/main.ts", "--bundle", "--format=esm", "--log-level=warning", "--platform=neutral", "--main-fields=main", "--outfile=" + os.path.join(work, "app.mjs")], tree, env)]
+    commands += [("build", BUILD + ["--outfile=" + os.path.join(work, "app.mjs")], tree, env)]
     # Without the wrapper, which would be counted as a process.
     commands += [("element-web tests, %d files" % n, vitest_command([], sample_files[:n], os.path.join(work, "vitest.json")), app, ref_env) for n in PARTS]
     out = []
@@ -413,7 +446,7 @@ def to_markdown(r):
     if r["experiment"] == "graph":
         table(["Project", "Test files", "", "25th percentile", "Median", "75th", "90th"], [[name, p["test_files"], label] + [p[key][k] for k in ("p25", "median", "p75", "p90")]
               for name, p in found["projects"].items() for label, key in (("import a source file", "tests_importing_a_source_file"), ("reach it", "tests_reaching_a_source_file"))])
-    if r["experiment"] == "tests":
+    if r["experiment"] in ("tests", "bundles"):
         table(["Command", "Wall, ms", "Range", "CPU, ms", "CPUs kept busy"], [[s["name"], v.ms(s["wall_ns"]["median"]), "%s–%s" % (v.ms(s["wall_ns"]["min"]), v.ms(s["wall_ns"]["max"])), v.ms(s["cpu_ns"]["median"]), s["cpus_kept_busy"]] for s in found["commands"]])
     if r["experiment"] == "processes":
         middle = lambda s, k: c.statistics([x[k] for x in s["runs"]])["median"]
@@ -423,7 +456,7 @@ def to_markdown(r):
 
 
 def main(args):
-    experiments = {"coverage": coverage, "graph": graph, "tests": tests, "processes": processes}
+    experiments = {"coverage": coverage, "graph": graph, "tests": tests, "bundles": bundles, "processes": processes}
     if len(args) == 2 and args[0] == "show":
         with open(args[1], encoding="utf-8") as f:
             print(to_markdown(json.load(f)))
@@ -432,7 +465,7 @@ def main(args):
         sys.stderr.write(__doc__)
         return 2
     host = c.require_tools()["host"]
-    timed = args[0] in ("tests", "processes")
+    timed = args[0] in ("tests", "bundles", "processes")
     waited = v.wait_until_quiet(host["logical_cpus"] / 4, v.QUIET_WAIT_S) if timed else 0
     require(waited is not None, "the machine did not become quiet")
     load = os.getloadavg()[0]

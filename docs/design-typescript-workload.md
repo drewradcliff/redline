@@ -1,6 +1,6 @@
 # Design: a TypeScript edit-and-verify workload
 
-**Status: approved. Built so far: step IDs, pinned tools, calibration, the project generator, and [all thirteen steps](#the-edit), which are experimental until they are [validated](#repeatability).** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
+**Status: approved. Built so far: step IDs, pinned tools, calibration, the project generator, and [all thirteen steps](#the-edit), which are experimental until they are validated. [Validation has started](validation.md) and is incomplete.** The calibration requirements were approved in two parts, [complexity and total resources](#two-separate-requirements), with their limits unchanged. Figures marked *prototype* come from throwaway scripts on one Apple M4 with 10 CPUs, not from Redline.
 
 ## Decisions
 
@@ -321,6 +321,8 @@ Before it can become a requirement:
 ### Test files per run
 
 **The 60-file step is available for investigation, and is not yet part of the standard workload.** In the trial it took 7.0 s and 62 s of CPU time, against 1.1 s for a type check, because a typical test file loaded 1,340 modules. That is above the 60% share that calls for a review.
+
+**[Validation](validation.md#results) has since measured it with the calibrated project:** 1.6 s, 35% of the total. It also found that these tests cost a fifth of element-web's.
 
 [Validation of the mix](#how-the-mix-will-be-validated) decides the number of files, before version 1 is fixed. Until then no result with this step is final.
 

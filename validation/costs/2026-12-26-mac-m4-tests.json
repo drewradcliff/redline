@@ -1,0 +1,860 @@
+{
+ "schema": "redline.validation-costs/1",
+ "experiment": "tests",
+ "date": "2026-12-26",
+ "source": {
+  "commit": "d1dcde4fed2d96f8eb1d5d3f426b985b7dd6d11a",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": false,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "host": {
+  "os": "macos",
+  "os_version": "27.2.1",
+  "kernel_version": "27.2.0",
+  "architecture": "arm64",
+  "cpu_model": "Apple M4",
+  "logical_cpus": 10,
+  "performance_cpus": 4,
+  "efficiency_cpus": 6,
+  "memory_bytes": 17179869184,
+  "power_mode": "normal",
+  "power_source": "ac"
+ },
+ "load_average_before": 2.4638671875,
+ "found": {
+  "runs_per_command": 5,
+  "commands": [
+   {
+    "name": "start Node.js",
+    "wall_ns": {
+     "count": 5,
+     "median": 23674584.0,
+     "min": 22982417,
+     "max": 23768333,
+     "mad": 93749.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 20959000.0,
+     "min": 20610000,
+     "max": 21318000,
+     "mad": 232000.0
+    },
+    "cpus_kept_busy": 0.89
+   },
+   {
+    "name": "runner and 1 empty file",
+    "wall_ns": {
+     "count": 5,
+     "median": 61468833.0,
+     "min": 61085625,
+     "max": 62921875,
+     "mad": 383208.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 64594000.0,
+     "min": 64118000,
+     "max": 65770000,
+     "mad": 462000.0
+    },
+    "cpus_kept_busy": 1.05
+   },
+   {
+    "name": "generated, 5 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 174682667.0,
+     "min": 171335875,
+     "max": 181226000,
+     "mad": 2270125.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 1119271000.0,
+     "min": 1110244000,
+     "max": 1122428000,
+     "mad": 2848000.0
+    },
+    "cpus_kept_busy": 6.41
+   },
+   {
+    "name": "generated, 5 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 165878958.0,
+     "min": 162171500,
+     "max": 167865875,
+     "mad": 1986917.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 1020442000.0,
+     "min": 1006609000,
+     "max": 1025020000,
+     "mad": 4578000.0
+    },
+    "cpus_kept_busy": 6.18
+   },
+   {
+    "name": "generated, 5 files, without types",
+    "wall_ns": {
+     "count": 5,
+     "median": 92617708.0,
+     "min": 91468625,
+     "max": 93439250,
+     "mad": 497374.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 386322000.0,
+     "min": 378796000,
+     "max": 390722000,
+     "mad": 2040000.0
+    },
+    "cpus_kept_busy": 4.18
+   },
+   {
+    "name": "generated, 15 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 416768375.0,
+     "min": 414187625,
+     "max": 422836000,
+     "mad": 2580750.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 3585755000.0,
+     "min": 3573413000,
+     "max": 3627099000,
+     "mad": 12342000.0
+    },
+    "cpus_kept_busy": 8.64
+   },
+   {
+    "name": "generated, 15 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 390473875.0,
+     "min": 385400875,
+     "max": 392811042,
+     "mad": 1168791.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 3284676000.0,
+     "min": 3248874000,
+     "max": 3337621000,
+     "mad": 35802000.0
+    },
+    "cpus_kept_busy": 8.52
+   },
+   {
+    "name": "generated, 15 files, without types",
+    "wall_ns": {
+     "count": 5,
+     "median": 185087000.0,
+     "min": 182725209,
+     "max": 187372917,
+     "mad": 433625.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 1275318000.0,
+     "min": 1260392000,
+     "max": 1322769000,
+     "mad": 14218000.0
+    },
+    "cpus_kept_busy": 6.87
+   },
+   {
+    "name": "generated, 60 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 1615393416.0,
+     "min": 1593211375,
+     "max": 1641915917,
+     "mad": 14430792.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 15022126000.0,
+     "min": 14888970000,
+     "max": 15143168000,
+     "mad": 52923000.0
+    },
+    "cpus_kept_busy": 9.33
+   },
+   {
+    "name": "generated, 60 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 1517304292.0,
+     "min": 1510563209,
+     "max": 1549795500,
+     "mad": 6741083.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 14165714000.0,
+     "min": 14062079000,
+     "max": 14265000000,
+     "mad": 30650000.0
+    },
+    "cpus_kept_busy": 9.36
+   },
+   {
+    "name": "generated, 60 files, without types",
+    "wall_ns": {
+     "count": 5,
+     "median": 600668667.0,
+     "min": 595571584,
+     "max": 618291792,
+     "mad": 5097083.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 5256953000.0,
+     "min": 5149287000,
+     "max": 5288768000,
+     "mad": 28206000.0
+    },
+    "cpus_kept_busy": 8.64
+   },
+   {
+    "name": "generated, 60 files, 1 at a time",
+    "wall_ns": {
+     "count": 5,
+     "median": 5422600750.0,
+     "min": 5370968000,
+     "max": 5439233708,
+     "mad": 10953875.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 10641274000.0,
+     "min": 10597362000,
+     "max": 10666054000,
+     "mad": 9667000.0
+    },
+    "cpus_kept_busy": 1.96
+   },
+   {
+    "name": "element-web, 5 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 1237427000.0,
+     "min": 1229843667,
+     "max": 1244354500,
+     "mad": 4382083.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 5265690000.0,
+     "min": 5255772000,
+     "max": 5301809000,
+     "mad": 9918000.0
+    },
+    "cpus_kept_busy": 4.26
+   },
+   {
+    "name": "element-web, 5 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 1195518000.0,
+     "min": 1189360083,
+     "max": 1199314667,
+     "mad": 2734583.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 5093284000.0,
+     "min": 5060362000,
+     "max": 5099460000,
+     "mad": 6176000.0
+    },
+    "cpus_kept_busy": 4.25
+   },
+   {
+    "name": "element-web, 15 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 2374151333.0,
+     "min": 2334082375,
+     "max": 2568390708,
+     "mad": 40068958.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 17685977000.0,
+     "min": 17444888000,
+     "max": 17899688000,
+     "mad": 173430000.0
+    },
+    "cpus_kept_busy": 7.51
+   },
+   {
+    "name": "element-web, 15 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 2228079125.0,
+     "min": 2202098958,
+     "max": 2478476959,
+     "mad": 25980167.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 16249192000.0,
+     "min": 16107030000,
+     "max": 16337583000,
+     "mad": 23638000.0
+    },
+    "cpus_kept_busy": 7.29
+   },
+   {
+    "name": "element-web, 60 files",
+    "wall_ns": {
+     "count": 5,
+     "median": 8925358792.0,
+     "min": 8831826291,
+     "max": 9057342666,
+     "mad": 48110958.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 78081514000.0,
+     "min": 77671411000,
+     "max": 78340659000,
+     "mad": 171434000.0
+    },
+    "cpus_kept_busy": 8.76
+   },
+   {
+    "name": "element-web, 60 files, no case run",
+    "wall_ns": {
+     "count": 5,
+     "median": 8131583250.0,
+     "min": 7966165792,
+     "max": 8162851000,
+     "mad": 31267750.0
+    },
+    "cpu_ns": {
+     "count": 5,
+     "median": 69448559000.0,
+     "min": 69167740000,
+     "max": 69585970000,
+     "mad": 137411000.0
+    },
+    "cpus_kept_busy": 8.52
+   }
+  ],
+  "samples": {
+   "start Node.js": [
+    {
+     "wall_ns": 23681709,
+     "user_cpu_ns": 17415000,
+     "system_cpu_ns": 3675000
+    },
+    {
+     "wall_ns": 23768333,
+     "user_cpu_ns": 17681000,
+     "system_cpu_ns": 3637000
+    },
+    {
+     "wall_ns": 23314917,
+     "user_cpu_ns": 16884000,
+     "system_cpu_ns": 3843000
+    },
+    {
+     "wall_ns": 22982417,
+     "user_cpu_ns": 17035000,
+     "system_cpu_ns": 3575000
+    },
+    {
+     "wall_ns": 23674584,
+     "user_cpu_ns": 17195000,
+     "system_cpu_ns": 3764000
+    }
+   ],
+   "runner and 1 empty file": [
+    {
+     "wall_ns": 61959167,
+     "user_cpu_ns": 55628000,
+     "system_cpu_ns": 9428000
+    },
+    {
+     "wall_ns": 61085625,
+     "user_cpu_ns": 55313000,
+     "system_cpu_ns": 8945000
+    },
+    {
+     "wall_ns": 61158583,
+     "user_cpu_ns": 55121000,
+     "system_cpu_ns": 8997000
+    },
+    {
+     "wall_ns": 61468833,
+     "user_cpu_ns": 55748000,
+     "system_cpu_ns": 8846000
+    },
+    {
+     "wall_ns": 62921875,
+     "user_cpu_ns": 56741000,
+     "system_cpu_ns": 9029000
+    }
+   ],
+   "generated, 5 files": [
+    {
+     "wall_ns": 172440500,
+     "user_cpu_ns": 1032660000,
+     "system_cpu_ns": 83763000
+    },
+    {
+     "wall_ns": 174682667,
+     "user_cpu_ns": 1032832000,
+     "system_cpu_ns": 86439000
+    },
+    {
+     "wall_ns": 181226000,
+     "user_cpu_ns": 1027045000,
+     "system_cpu_ns": 83199000
+    },
+    {
+     "wall_ns": 171335875,
+     "user_cpu_ns": 1041609000,
+     "system_cpu_ns": 79977000
+    },
+    {
+     "wall_ns": 176952792,
+     "user_cpu_ns": 1037443000,
+     "system_cpu_ns": 84985000
+    }
+   ],
+   "generated, 5 files, no case run": [
+    {
+     "wall_ns": 162171500,
+     "user_cpu_ns": 936287000,
+     "system_cpu_ns": 70322000
+    },
+    {
+     "wall_ns": 165878958,
+     "user_cpu_ns": 946075000,
+     "system_cpu_ns": 78945000
+    },
+    {
+     "wall_ns": 167239333,
+     "user_cpu_ns": 946733000,
+     "system_cpu_ns": 77695000
+    },
+    {
+     "wall_ns": 167865875,
+     "user_cpu_ns": 939642000,
+     "system_cpu_ns": 72865000
+    },
+    {
+     "wall_ns": 163617291,
+     "user_cpu_ns": 940302000,
+     "system_cpu_ns": 80140000
+    }
+   ],
+   "generated, 5 files, without types": [
+    {
+     "wall_ns": 92617708,
+     "user_cpu_ns": 327657000,
+     "system_cpu_ns": 51139000
+    },
+    {
+     "wall_ns": 92907417,
+     "user_cpu_ns": 330113000,
+     "system_cpu_ns": 55964000
+    },
+    {
+     "wall_ns": 91468625,
+     "user_cpu_ns": 331631000,
+     "system_cpu_ns": 56731000
+    },
+    {
+     "wall_ns": 93439250,
+     "user_cpu_ns": 336385000,
+     "system_cpu_ns": 54337000
+    },
+    {
+     "wall_ns": 92120334,
+     "user_cpu_ns": 332071000,
+     "system_cpu_ns": 54251000
+    }
+   ],
+   "generated, 15 files": [
+    {
+     "wall_ns": 416681958,
+     "user_cpu_ns": 3301132000,
+     "system_cpu_ns": 284623000
+    },
+    {
+     "wall_ns": 414187625,
+     "user_cpu_ns": 3282987000,
+     "system_cpu_ns": 294975000
+    },
+    {
+     "wall_ns": 416768375,
+     "user_cpu_ns": 3308153000,
+     "system_cpu_ns": 296871000
+    },
+    {
+     "wall_ns": 419681166,
+     "user_cpu_ns": 3331383000,
+     "system_cpu_ns": 295716000
+    },
+    {
+     "wall_ns": 422836000,
+     "user_cpu_ns": 3290048000,
+     "system_cpu_ns": 283365000
+    }
+   ],
+   "generated, 15 files, no case run": [
+    {
+     "wall_ns": 390646917,
+     "user_cpu_ns": 3073896000,
+     "system_cpu_ns": 263725000
+    },
+    {
+     "wall_ns": 385400875,
+     "user_cpu_ns": 3016552000,
+     "system_cpu_ns": 266008000
+    },
+    {
+     "wall_ns": 392811042,
+     "user_cpu_ns": 2994126000,
+     "system_cpu_ns": 254748000
+    },
+    {
+     "wall_ns": 390473875,
+     "user_cpu_ns": 3012012000,
+     "system_cpu_ns": 272664000
+    },
+    {
+     "wall_ns": 389305084,
+     "user_cpu_ns": 3051188000,
+     "system_cpu_ns": 275133000
+    }
+   ],
+   "generated, 15 files, without types": [
+    {
+     "wall_ns": 187372917,
+     "user_cpu_ns": 1097544000,
+     "system_cpu_ns": 191992000
+    },
+    {
+     "wall_ns": 185501625,
+     "user_cpu_ns": 1075486000,
+     "system_cpu_ns": 199832000
+    },
+    {
+     "wall_ns": 185087000,
+     "user_cpu_ns": 1062190000,
+     "system_cpu_ns": 199380000
+    },
+    {
+     "wall_ns": 184653375,
+     "user_cpu_ns": 1061896000,
+     "system_cpu_ns": 198496000
+    },
+    {
+     "wall_ns": 182725209,
+     "user_cpu_ns": 1115749000,
+     "system_cpu_ns": 207020000
+    }
+   ],
+   "generated, 60 files": [
+    {
+     "wall_ns": 1615393416,
+     "user_cpu_ns": 13909344000,
+     "system_cpu_ns": 1163385000
+    },
+    {
+     "wall_ns": 1641915917,
+     "user_cpu_ns": 13695971000,
+     "system_cpu_ns": 1192999000
+    },
+    {
+     "wall_ns": 1593211375,
+     "user_cpu_ns": 13762395000,
+     "system_cpu_ns": 1206808000
+    },
+    {
+     "wall_ns": 1613595542,
+     "user_cpu_ns": 13912322000,
+     "system_cpu_ns": 1230846000
+    },
+    {
+     "wall_ns": 1629824208,
+     "user_cpu_ns": 13816456000,
+     "system_cpu_ns": 1205670000
+    }
+   ],
+   "generated, 60 files, no case run": [
+    {
+     "wall_ns": 1513316875,
+     "user_cpu_ns": 13143281000,
+     "system_cpu_ns": 1121719000
+    },
+    {
+     "wall_ns": 1549795500,
+     "user_cpu_ns": 12995218000,
+     "system_cpu_ns": 1139846000
+    },
+    {
+     "wall_ns": 1524487541,
+     "user_cpu_ns": 12912209000,
+     "system_cpu_ns": 1149870000
+    },
+    {
+     "wall_ns": 1517304292,
+     "user_cpu_ns": 13047671000,
+     "system_cpu_ns": 1148443000
+    },
+    {
+     "wall_ns": 1510563209,
+     "user_cpu_ns": 13001302000,
+     "system_cpu_ns": 1164412000
+    }
+   ],
+   "generated, 60 files, without types": [
+    {
+     "wall_ns": 597077000,
+     "user_cpu_ns": 4290635000,
+     "system_cpu_ns": 858652000
+    },
+    {
+     "wall_ns": 618291792,
+     "user_cpu_ns": 4374208000,
+     "system_cpu_ns": 914560000
+    },
+    {
+     "wall_ns": 600668667,
+     "user_cpu_ns": 4347809000,
+     "system_cpu_ns": 880938000
+    },
+    {
+     "wall_ns": 609282042,
+     "user_cpu_ns": 4355490000,
+     "system_cpu_ns": 908699000
+    },
+    {
+     "wall_ns": 595571584,
+     "user_cpu_ns": 4350249000,
+     "system_cpu_ns": 906704000
+    }
+   ],
+   "generated, 60 files, 1 at a time": [
+    {
+     "wall_ns": 5370968000,
+     "user_cpu_ns": 9917815000,
+     "system_cpu_ns": 679547000
+    },
+    {
+     "wall_ns": 5422600750,
+     "user_cpu_ns": 9925929000,
+     "system_cpu_ns": 712534000
+    },
+    {
+     "wall_ns": 5433554625,
+     "user_cpu_ns": 9937888000,
+     "system_cpu_ns": 703386000
+    },
+    {
+     "wall_ns": 5439233708,
+     "user_cpu_ns": 9958383000,
+     "system_cpu_ns": 707671000
+    },
+    {
+     "wall_ns": 5420475375,
+     "user_cpu_ns": 9943487000,
+     "system_cpu_ns": 707454000
+    }
+   ],
+   "element-web, 5 files": [
+    {
+     "wall_ns": 1237427000,
+     "user_cpu_ns": 4314571000,
+     "system_cpu_ns": 951119000
+    },
+    {
+     "wall_ns": 1229843667,
+     "user_cpu_ns": 4306528000,
+     "system_cpu_ns": 949244000
+    },
+    {
+     "wall_ns": 1236688542,
+     "user_cpu_ns": 4314665000,
+     "system_cpu_ns": 943839000
+    },
+    {
+     "wall_ns": 1244354500,
+     "user_cpu_ns": 4315805000,
+     "system_cpu_ns": 963426000
+    },
+    {
+     "wall_ns": 1241809083,
+     "user_cpu_ns": 4344098000,
+     "system_cpu_ns": 957711000
+    }
+   ],
+   "element-web, 5 files, no case run": [
+    {
+     "wall_ns": 1189360083,
+     "user_cpu_ns": 4134226000,
+     "system_cpu_ns": 926136000
+    },
+    {
+     "wall_ns": 1195466125,
+     "user_cpu_ns": 4145353000,
+     "system_cpu_ns": 933158000
+    },
+    {
+     "wall_ns": 1199314667,
+     "user_cpu_ns": 4155498000,
+     "system_cpu_ns": 937786000
+    },
+    {
+     "wall_ns": 1195518000,
+     "user_cpu_ns": 4172987000,
+     "system_cpu_ns": 926473000
+    },
+    {
+     "wall_ns": 1198252583,
+     "user_cpu_ns": 4156329000,
+     "system_cpu_ns": 942306000
+    }
+   ],
+   "element-web, 15 files": [
+    {
+     "wall_ns": 2568268875,
+     "user_cpu_ns": 14349608000,
+     "system_cpu_ns": 3095280000
+    },
+    {
+     "wall_ns": 2334082375,
+     "user_cpu_ns": 14687593000,
+     "system_cpu_ns": 3171814000
+    },
+    {
+     "wall_ns": 2568390708,
+     "user_cpu_ns": 14428916000,
+     "system_cpu_ns": 3095752000
+    },
+    {
+     "wall_ns": 2374151333,
+     "user_cpu_ns": 14753737000,
+     "system_cpu_ns": 3145951000
+    },
+    {
+     "wall_ns": 2354992250,
+     "user_cpu_ns": 14528544000,
+     "system_cpu_ns": 3157433000
+    }
+   ],
+   "element-web, 15 files, no case run": [
+    {
+     "wall_ns": 2456242667,
+     "user_cpu_ns": 13086035000,
+     "system_cpu_ns": 3020995000
+    },
+    {
+     "wall_ns": 2214843875,
+     "user_cpu_ns": 13172503000,
+     "system_cpu_ns": 3083027000
+    },
+    {
+     "wall_ns": 2478476959,
+     "user_cpu_ns": 13135970000,
+     "system_cpu_ns": 3089584000
+    },
+    {
+     "wall_ns": 2228079125,
+     "user_cpu_ns": 13138072000,
+     "system_cpu_ns": 3111120000
+    },
+    {
+     "wall_ns": 2202098958,
+     "user_cpu_ns": 13250358000,
+     "system_cpu_ns": 3087225000
+    }
+   ],
+   "element-web, 60 files": [
+    {
+     "wall_ns": 8831826291,
+     "user_cpu_ns": 66563689000,
+     "system_cpu_ns": 11517825000
+    },
+    {
+     "wall_ns": 8973469750,
+     "user_cpu_ns": 66752305000,
+     "system_cpu_ns": 11588354000
+    },
+    {
+     "wall_ns": 8925358792,
+     "user_cpu_ns": 66612359000,
+     "system_cpu_ns": 11640589000
+    },
+    {
+     "wall_ns": 8907768083,
+     "user_cpu_ns": 66540660000,
+     "system_cpu_ns": 11473878000
+    },
+    {
+     "wall_ns": 9057342666,
+     "user_cpu_ns": 66167036000,
+     "system_cpu_ns": 11504375000
+    }
+   ],
+   "element-web, 60 files, no case run": [
+    {
+     "wall_ns": 7966165792,
+     "user_cpu_ns": 58051523000,
+     "system_cpu_ns": 11397036000
+    },
+    {
+     "wall_ns": 8091524042,
+     "user_cpu_ns": 57936462000,
+     "system_cpu_ns": 11518624000
+    },
+    {
+     "wall_ns": 8162851000,
+     "user_cpu_ns": 58059350000,
+     "system_cpu_ns": 11526620000
+    },
+    {
+     "wall_ns": 8131583250,
+     "user_cpu_ns": 57754682000,
+     "system_cpu_ns": 11413058000
+    },
+    {
+     "wall_ns": 8136710334,
+     "user_cpu_ns": 57750648000,
+     "system_cpu_ns": 11488613000
+    }
+   ]
+  },
+  "reference": {
+   "commit": "61a61fea4fe40a2286908069f552eba017a25519",
+   "test_files_in_all": 830,
+   "sample_sha256": "c032e5ef2fedbcb92ee732add8d9fad80cb152ecd77167be581bb1abd0fdd2a0",
+   "outcomes": {
+    "5": {
+     "passed": 41
+    },
+    "15": {
+     "passed": 151
+    },
+    "60": {
+     "passed": 727
+    }
+   },
+   "files_with_failures": []
+  }
+ }
+}

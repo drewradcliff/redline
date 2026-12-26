@@ -88,6 +88,7 @@ validation-coverage: build
 validation-costs: build
 	python3 -B validation/costs.py graph
 	python3 -B validation/costs.py tests
+	python3 -B validation/costs.py bundles
 	python3 -B validation/costs.py processes
 
 clean:
