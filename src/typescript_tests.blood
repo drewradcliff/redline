@@ -155,7 +155,7 @@ test "there is no task for files without exactly the code it changes" {
     let files = redline.project.files(redline.testing.SMALL_PROJECT).repo
     let want = redline.testing.expected()
     assert redline.typescript.task(files, 3, want) is .Some(_)
-    want.failures = "no such case: testCodeFailure ERR_ASSERTION, expected 1, got 2\n"
+    want.failures = "no such case: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 1, got 2\n"
     assert redline.typescript.task(files, 3, want) is .None
     for i in 0..files.len() {
         if files[i].path == redline.typescript.PATH { files[i].text = files[i].text.replace("depth = 1", "depth = 2") }
@@ -373,7 +373,7 @@ test "tests must report exactly the expected outcomes with the expected status" 
         let s = setup(dir.path(), "")?
         // Reports that are complete and add up, but are not the expected ones.
         let t = s.task.clone()
-        let fail_line = "fail costs what it and its links cost: testCodeFailure ERR_ASSERTION, expected 7, got 6\n"
+        let fail_line = "fail costs what it and its links cost: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6\n"
         let lies: Vec<(str, str)> = [
             ("broken", t.one_fixed.clone()),
             ("broken", t.one_broken.replace(fail_line, "")),
@@ -381,8 +381,10 @@ test "tests must report exactly the expected outcomes with the expected status" 
             ("broken", t.one_broken.replace("got 6", "got 5")),
             ("broken", t.one_broken.replace("testCodeFailure", "testTimeoutFailure")),
             ("broken", t.one_broken.replace("ERR_ASSERTION", "ERR_MODULE_NOT_FOUND")),
+            ("broken", t.one_broken.replace("AssertionError", "TypeError")),
+            ("broken", t.one_broken.replace("strictEqual", "notStrictEqual")),
             ("broken", swapped(t.one_broken, 1, 2)),
-            ("broken", t.one_broken.replace("pass keeps what it is linked to", "fail keeps what it is linked to: testCodeFailure ERR_ASSERTION, expected 22, got 21")),
+            ("broken", t.one_broken.replace("pass keeps what it is linked to", "fail keeps what it is linked to: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 22, got 21")),
             ("fixed", t.one_broken.clone()),
             ("fixed", t.one_fixed.replace("pass keeps what it is linked to\n", "")),
             ("fixed", t.one_fixed.replace("keeps what", "keeps all")),

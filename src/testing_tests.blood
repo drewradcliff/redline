@@ -42,7 +42,7 @@ pub fn fake_compiler(path: str, body: str) needs { std.sys.Fs } fails { std.sys.
 }
 
 /// The case that fails in the small project's own test, and what the bundler below makes.
-pub const FAILURE: str = "costs what it and its links cost: testCodeFailure ERR_ASSERTION, expected 7, got 6\n"
+pub const FAILURE: str = "costs what it and its links cost: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6\n"
 pub const BUNDLE: str = "bundle\n"
 
 /// What the tools below do when nothing is wrong.
@@ -101,7 +101,7 @@ pub fn tap_of(outcomes: str) -> str {
             } else {
                 let (name, why) = (lines[n].split(": ")[0].replace("fail ", ""), lines[n].split(": ")[1].clone())
                 let words = why.replace(",", "").split(" ")
-                out.push("    # Subtest: $name\n    not ok $n - $name\n      ---\n      duration_ms: 0.5\n      type: 'test'\n      location: '/srv/acme/a.test.ts:1:2'\n      failureType: '${words[0]}'\n      error: |-\n        Not equal:\n        \n        ...\n        ok 9 - no\n      code: '${words[1]}'\n      name: 'AssertionError'\n      expected: ${words[3]}\n      actual: ${words[5]}\n      operator: 'strictEqual'\n      stack: |-\n        at (file:///srv/acme/a.test.ts:1:2)\n      ...\n")
+                out.push("    # Subtest: $name\n    not ok $n - $name\n      ---\n      duration_ms: 0.5\n      type: 'test'\n      location: '/srv/acme/a.test.ts:1:2'\n      failureType: '${words[0]}'\n      error: |-\n        Not equal:\n        \n        ...\n        ok 9 - no\n      code: '${words[1]}'\n      name: '${words[2]}'\n      expected: ${words[5]}\n      actual: ${words[7]}\n      operator: '${words[3]}'\n      stack: |-\n        at (file:///srv/acme/a.test.ts:1:2)\n      ...\n")
                 failed += 1
                 bad = true
             }

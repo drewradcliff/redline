@@ -70,14 +70,14 @@ pub const DIAGNOSTICS: str = """
 /// The cases that must fail in [[TEST]] before the correction, as [[redline.tap.outcomes]] shows them.
 /// All its other cases must pass.
 pub const FAILURES: str = """
-    costs what it and its links cost: testCodeFailure ERR_ASSERTION, expected 7, got 6
-    keeps what it is linked to: testCodeFailure ERR_ASSERTION, expected 22, got 21
-    is spread for Import, from 12: testCodeFailure ERR_ASSERTION, expected 609, got 522
-    is spread for Ranking, from 20: testCodeFailure ERR_ASSERTION, expected 2597, got 2226
-    is spread for Import, from 49: testCodeFailure ERR_ASSERTION, expected 2163, got 1854
-    is spread for Ranking, from 57: testCodeFailure ERR_ASSERTION, expected 6223, got 5334
-    is spread for Import, from 86: testCodeFailure ERR_ASSERTION, expected 3717, got 3186
-    is spread for Ranking, from 94: testCodeFailure ERR_ASSERTION, expected 9849, got 8442
+    costs what it and its links cost: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6
+    keeps what it is linked to: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 22, got 21
+    is spread for Import, from 12: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 609, got 522
+    is spread for Ranking, from 20: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2597, got 2226
+    is spread for Import, from 49: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2163, got 1854
+    is spread for Ranking, from 57: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 6223, got 5334
+    is spread for Import, from 86: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 3717, got 3186
+    is spread for Ranking, from 94: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 9849, got 8442
 
     """
 

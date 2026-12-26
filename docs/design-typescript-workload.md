@@ -70,7 +70,7 @@ After each edit the file must hold exactly the expected text, and Git must repor
 
 ### Test outcomes
 
-Node.js prints its report as TAP, and `src/tap.blood` accepts only the exact form Node.js 24 gives. Every suite and case must be there once, in order, with its expected outcome. The expected names come from the generated source, not from a run. The 8 failures are stored in the source with what each expected and got. So a missing, repeated, skipped, unfinished or canceled test fails the step, and so does a test that fails for another reason. Durations, file locations and stack traces are ignored, because they vary.
+Node.js prints its report as TAP, and `src/tap.blood` accepts only the exact form Node.js 24 gives. Every suite and case must be there once, in order, with its expected outcome. The expected names come from the generated source, not from a run. The 8 failures are stored in the source, each with its kind of error, the comparison that failed, and what it expected and got. So a missing, repeated, skipped, unfinished or canceled test fails the step, and so does a test that fails for another reason. Durations, file locations and stack traces are ignored, because they vary.
 
 ### Which tests are related
 
