@@ -78,6 +78,17 @@ check-validation:
 
 test-validation:
 	python3 -B validation/test_validate.py
+	python3 -B validation/test_costs.py
+
+# Exploratory: what the generated tests cost, and what element-web's do. Needs `make calibrate` once.
+.PHONY: validation-coverage validation-costs
+validation-coverage: build
+	python3 -B validation/costs.py coverage
+
+validation-costs: build
+	python3 -B validation/costs.py graph
+	python3 -B validation/costs.py tests
+	python3 -B validation/costs.py processes
 
 clean:
 	rm -rf build .blood

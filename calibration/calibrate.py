@@ -208,9 +208,9 @@ def peak_bytes(maxrss, own_maxrss, system):
     return maxrss * 1024 if maxrss > own_maxrss else None
 
 
-def run(args, cwd, timeout_s=TIMEOUT_S):
+def run(args, cwd, timeout_s=TIMEOUT_S, extra=None):
     """Runs one program alone and returns what the kernel charged to it, with its output."""
-    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
+    env = dict({"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}, **(extra or {}))
     with tempfile.TemporaryFile() as out:
         start = time.monotonic_ns()
         child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)

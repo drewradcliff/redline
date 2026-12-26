@@ -102,4 +102,36 @@ python3 -B validation/validate.py compare SET_A SET_B
 
 `MACHINE` is published. Make up a name, and do not use the machine's own. Most of the time goes to waiting for the load average to fall. A set takes under 2 MB, and each run needs about 500 MB for its fixture while it lasts. Sets are written to `results/validation`, which Git ignores. `validate.py import SET` checks one and copies it to `validation/results`.
 
+### On Linux
+
+**No physical Linux machine has been available, so this part of the validation is open.** Anybody with one can do it. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
+
+1. Get the exact source, and the pinned tools. Both `make` commands check every download against a recorded hash:
+
+   ```sh
+   git clone https://github.com/drewradcliff/redline && cd redline
+   git checkout COMMIT        # the commit named in the results below
+   make setup tools
+   make build && build/redline doctor
+   ```
+
+   `doctor` must call TypeScript, Node.js and esbuild intact.
+2. Close everything else. Keep the machine on mains power and do not use it until the end. Logging in over SSH is fine.
+3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify. Add `VALIDATE=--mains` when it cannot tell that a desktop is on mains power:
+
+   ```sh
+   make validate-rehearsal
+   make validate-mix MACHINE=linux-desktop
+   make validate-repeat MACHINE=linux-desktop FILES=60
+   ```
+
+4. **Send every set, also a void one or one that did not pass.** Check and copy each, read the files, and open a pull request with them:
+
+   ```sh
+   python3 -B validation/validate.py import results/validation/SET
+   make check-validation
+   ```
+
+   CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, which refuses sets of different source or compiler.
+
 A set holds a manifest and each run's untouched JSON. Every field in both must be a known one with a plain value, so a path or a name has no place to hide, and import also refuses this machine's and user's names. What a failed tool printed stays in `results/validation-logs`, which is never imported.
