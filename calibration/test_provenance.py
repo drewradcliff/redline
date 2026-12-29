@@ -678,6 +678,10 @@ class Results(Real):
             first, second = r["projects"][0]["runs"][0], r["projects"][1]["runs"][0]
             first["order"], second["order"] = second["order"], first["order"]
 
+        def contradict_peak(r):
+            # On Linux it can be unknown already.
+            r["generator"]["peak_rss_bytes"] = copy.deepcopy(r["generator"]["wall_ns"]) if r["generator"]["peak_rss_bytes"] is None else None
+
         def fail_all(r, status):
             for q in r["projects"]:
                 for run in q["runs"]:
@@ -695,7 +699,7 @@ class Results(Real):
         }
         cases = {
             "calibration": dict(both, **{
-                "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": lambda r: r["generator"].update(peak_rss_bytes=None),
+                "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": contradict_peak,
                 "a failed generation": lambda r: r["generator"]["runs"][0].update(exit_status=1), "one generation less": lambda r: r["generator"]["runs"].pop(), "another role": lambda r: r["projects"][1].update(role="primary"), "errors not counted": lambda r: r["projects"][0].update(known_errors=0),
                 "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear()}),
             "known-errors": dict(both, **{
@@ -707,6 +711,16 @@ class Results(Real):
             whole = self.result(at, kind, make=True)
             show = lambda: at.python(PROGRAM[kind][0], "show", "results/%s.json" % kind)
             self.assertEqual(show().returncode, 0)
+            for peak in (None, 1 << 20) if kind == "calibration" else ():
+                # Known or not, whatever this system says: sound as it is, and refused once contradicted.
+                result = copy.deepcopy(whole)
+                for run in result["generator"]["runs"]:
+                    run["peak_rss_bytes"] = peak
+                result["generator"].update(c.generator_cost(result["generator"]["runs"]))
+                for status in (0, 1):
+                    write(at.at("results/%s.json" % kind), json.dumps(result))
+                    self.assertEqual(show().returncode, status, peak)
+                    contradict_peak(result)
             for name, change in cases[kind].items():
                 result = copy.deepcopy(whole)
                 change(result)
