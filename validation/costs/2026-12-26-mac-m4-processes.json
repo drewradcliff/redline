@@ -1,0 +1,292 @@
+{
+ "schema": "redline.validation-costs/1",
+ "experiment": "processes",
+ "date": "2026-12-26",
+ "source": {
+  "commit": "d1dcde4fed2d96f8eb1d5d3f426b985b7dd6d11a",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": false,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "host": {
+  "os": "macos",
+  "os_version": "27.2.1",
+  "kernel_version": "27.2.0",
+  "architecture": "arm64",
+  "cpu_model": "Apple M4",
+  "logical_cpus": 10,
+  "performance_cpus": 4,
+  "efficiency_cpus": 6,
+  "memory_bytes": 17179869184,
+  "power_mode": "normal",
+  "power_source": "ac"
+ },
+ "load_average_before": 2.4052734375,
+ "found": {
+  "sampled_every_ms": 20.0,
+  "memory_is": "physical footprint",
+  "commands": [
+   {
+    "name": "type check",
+    "runs": [
+     {
+      "wall_ns": 1140384916,
+      "looks": 41,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1743783784
+     },
+     {
+      "wall_ns": 1157096125,
+      "looks": 44,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1737836392
+     },
+     {
+      "wall_ns": 1170833708,
+      "looks": 44,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1751254912
+     }
+    ]
+   },
+   {
+    "name": "generated tests, 1 files",
+    "runs": [
+     {
+      "wall_ns": 108061583,
+      "looks": 4,
+      "most_processes": 2,
+      "mean_processes": 1.72,
+      "highest_memory_bytes": 74650568
+     },
+     {
+      "wall_ns": 108902750,
+      "looks": 4,
+      "most_processes": 2,
+      "mean_processes": 1.74,
+      "highest_memory_bytes": 72471472
+     },
+     {
+      "wall_ns": 108122834,
+      "looks": 4,
+      "most_processes": 2,
+      "mean_processes": 1.72,
+      "highest_memory_bytes": 74339320
+     }
+    ]
+   },
+   {
+    "name": "generated tests, 5 files",
+    "runs": [
+     {
+      "wall_ns": 179682417,
+      "looks": 7,
+      "most_processes": 6,
+      "mean_processes": 5.08,
+      "highest_memory_bytes": 281541152
+     },
+     {
+      "wall_ns": 172282625,
+      "looks": 6,
+      "most_processes": 6,
+      "mean_processes": 4.67,
+      "highest_memory_bytes": 274841488
+     },
+     {
+      "wall_ns": 187792792,
+      "looks": 7,
+      "most_processes": 6,
+      "mean_processes": 4.98,
+      "highest_memory_bytes": 294960800
+     }
+    ]
+   },
+   {
+    "name": "generated tests, 15 files",
+    "runs": [
+     {
+      "wall_ns": 410034750,
+      "looks": 15,
+      "most_processes": 10,
+      "mean_processes": 8.49,
+      "highest_memory_bytes": 509553400
+     },
+     {
+      "wall_ns": 414965125,
+      "looks": 15,
+      "most_processes": 10,
+      "mean_processes": 7.9,
+      "highest_memory_bytes": 543960616
+     },
+     {
+      "wall_ns": 411148667,
+      "looks": 14,
+      "most_processes": 10,
+      "mean_processes": 8.02,
+      "highest_memory_bytes": 542419680
+     }
+    ]
+   },
+   {
+    "name": "generated tests, 60 files",
+    "runs": [
+     {
+      "wall_ns": 1623004375,
+      "looks": 62,
+      "most_processes": 10,
+      "mean_processes": 9.34,
+      "highest_memory_bytes": 564099024
+     },
+     {
+      "wall_ns": 1619927875,
+      "looks": 59,
+      "most_processes": 10,
+      "mean_processes": 9.33,
+      "highest_memory_bytes": 598016112
+     },
+     {
+      "wall_ns": 1632693209,
+      "looks": 60,
+      "most_processes": 10,
+      "mean_processes": 9.27,
+      "highest_memory_bytes": 586202144
+     }
+    ]
+   },
+   {
+    "name": "generated tests, 400 files",
+    "runs": [
+     {
+      "wall_ns": 9431456792,
+      "looks": 344,
+      "most_processes": 10,
+      "mean_processes": 9.87,
+      "highest_memory_bytes": 613731416
+     },
+     {
+      "wall_ns": 9445211167,
+      "looks": 342,
+      "most_processes": 10,
+      "mean_processes": 9.89,
+      "highest_memory_bytes": 623402512
+     },
+     {
+      "wall_ns": 9399097916,
+      "looks": 341,
+      "most_processes": 10,
+      "mean_processes": 9.86,
+      "highest_memory_bytes": 625840776
+     }
+    ]
+   },
+   {
+    "name": "build",
+    "runs": [
+     {
+      "wall_ns": 85688625,
+      "looks": 4,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 275694528
+     },
+     {
+      "wall_ns": 85623792,
+      "looks": 4,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 277136272
+     },
+     {
+      "wall_ns": 86438167,
+      "looks": 4,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 279053200
+     }
+    ]
+   },
+   {
+    "name": "element-web tests, 5 files",
+    "runs": [
+     {
+      "wall_ns": 1227987209,
+      "looks": 51,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1064592168
+     },
+     {
+      "wall_ns": 1229945000,
+      "looks": 50,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1055876408
+     },
+     {
+      "wall_ns": 1218852000,
+      "looks": 51,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 1072081144
+     }
+    ]
+   },
+   {
+    "name": "element-web tests, 15 files",
+    "runs": [
+     {
+      "wall_ns": 2358721208,
+      "looks": 95,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2207028888
+     },
+     {
+      "wall_ns": 2367649000,
+      "looks": 96,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2246595384
+     },
+     {
+      "wall_ns": 2342148833,
+      "looks": 96,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2178993560
+     }
+    ]
+   },
+   {
+    "name": "element-web tests, 60 files",
+    "runs": [
+     {
+      "wall_ns": 9006687542,
+      "looks": 373,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2809819632
+     },
+     {
+      "wall_ns": 8985052000,
+      "looks": 378,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2948701168
+     },
+     {
+      "wall_ns": 8838260792,
+      "looks": 369,
+      "most_processes": 1,
+      "mean_processes": 1.0,
+      "highest_memory_bytes": 2790674672
+     }
+    ]
+   }
+  ]
+ }
+}

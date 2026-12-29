@@ -15,6 +15,7 @@ make verify    # before finishing: check, lint, tests, build, end-to-end
 make check-typescript  # after changing src/typescript.blood or src/tap.blood: the workload with the pinned tools
 make check-project  # after changing src/project: types, tests and bundling of the generated project
 make calibrate      # after changing src/project: compares it with two real projects (downloads them once)
+make test-validation check-validation  # after changing validation/ or a published set
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
 ```
 
@@ -39,7 +40,8 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 8. Never write a benchmark number that did not come from a real run.
 
 9. Never change a calibration limit, a reference's commit or what a figure means to make the generated project pass. Bring the evidence to review.
-10. Repeat `make calibrate-errors` whenever a reference's commit or the TypeScript version changes.
+10. Acceptance data comes only from the protocol in `docs/validation.md`, on an idle physical machine. Declare a change to it before measuring, publish every set, and never repeat a complete one because of its result.
+11. Repeat `make calibrate-errors` whenever a reference's commit or the TypeScript version changes.
 
 ## Safety rules
 

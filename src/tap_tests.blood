@@ -1,6 +1,6 @@
 namespace redline.tap_tests
 
-priv const OUTCOMES: str = "suite one\npass a\nfail b: testCodeFailure ERR_ASSERTION, expected 7, got 6\npass c\nsuite two\npass a\n"
+priv const OUTCOMES: str = "suite one\npass a\nfail b: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6\npass c\nsuite two\npass a\n"
 
 test "a complete report gives the outcome of every case" {
     let .Ok(got) = redline.tap.outcomes(redline.testing.tap_of(OUTCOMES)) else { assert false; return }
@@ -9,7 +9,7 @@ test "a complete report gives the outcome of every case" {
 
 /// Whether `line` is one that may differ between two good reports.
 priv fn varies(line: str) -> bool {
-    for part in ["duration_ms: ", "location: ", "error: ", "operator: ", "name: ", "stack: ", "# duration_ms "] { if line.trim().starts_with(part) { return true } }
+    for part in ["duration_ms: ", "location: ", "error: ", "stack: ", "# duration_ms "] { if line.trim().starts_with(part) { return true } }
     // Text that belongs to an error or a stack trace.
     line.starts_with("        ")
 }

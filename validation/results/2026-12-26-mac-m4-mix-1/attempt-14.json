@@ -1,0 +1,1377 @@
+{
+  "schema": "redline.experimental.typescript/0",
+  "redline_version": "0.1.0",
+  "status": "completed",
+  "started_at": "2026-12-26T01:20:20.799983Z",
+  "workload": {
+    "name": "typescript-edit-and-verify",
+    "experimental": true,
+    "version": null,
+    "activity": "continuous"
+  },
+  "configuration": {
+    "iterations": 6,
+    "warmup_iterations": 2,
+    "concurrency": 1,
+    "cache_state": "warm_uncontrolled",
+    "command_timeout_ms": 120000
+  },
+  "fixture": {
+    "commit": "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e",
+    "packages_sha256": "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09",
+    "shape": {
+      "sources": 2000,
+      "tests": 400,
+      "packages": 300,
+      "declaration_lines": 345000,
+      "library_modules": 39,
+      "seed": 2010
+    },
+    "files": 5395,
+    "bytes": 32095908,
+    "edited_file": "src/shared/album/imported-album.ts",
+    "broken_blob": "062973f9014cd3530cf1fd3aed01361a7da07e88",
+    "fixed_blob": "5a0db14965ae27a394adb1f74cb6569c4c55adad",
+    "corrected_blob": "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c",
+    "search_matches": 33,
+    "expected_diagnostics": 18
+  },
+  "tests": {
+    "one_file": "test/shared/album/imported-album.test.ts",
+    "one_cases": 44,
+    "one_expected_failures": 8,
+    "related": {
+      "files": 400,
+      "loading_edited_module": 85,
+      "cases": 7791,
+      "sha256": "640e6ce36634791f60b83ed0ce1030529b3820e33926a52f3d7534b0231908f8",
+      "paths": [
+        "test/shared/album/imported-album.test.ts",
+        "test/services/notice/featured-notice.test.ts",
+        "test/shared/alert/invited-alert.test.ts",
+        "test/features/product/expired-product.test.ts",
+        "test/services/goal/global-goal.test.ts",
+        "test/services/location/bundled-location.test.ts",
+        "test/shared/asset/archived-asset.test.ts",
+        "test/shared/badge/linked-badge.test.ts",
+        "test/shared/card/active-card.test.ts",
+        "test/shared/card/custom-card.test.ts",
+        "test/shared/card/linked-card.test.ts",
+        "test/features/session/archived-session.test.ts",
+        "test/features/survey/copied-survey.test.ts",
+        "test/features/ticket/expired-ticket.test.ts",
+        "test/services/draft/filtered-draft.test.ts",
+        "test/services/gallery/custom-gallery.test.ts",
+        "test/services/label/cached-label.test.ts",
+        "test/services/library/deleted-library.test.ts",
+        "test/shared/branch/assigned-branch.test.ts",
+        "test/shared/campaign/local-campaign.test.ts",
+        "test/shared/claim/external-claim.test.ts",
+        "test/shared/contract/external-contract.test.ts",
+        "test/shared/contract/internal-contract.test.ts",
+        "test/shared/course/local-course.test.ts",
+        "test/features/playlist/hidden-playlist.test.ts",
+        "test/features/project/indexed-project.test.ts",
+        "test/features/report/global-report.test.ts",
+        "test/features/session/external-session.test.ts",
+        "test/features/shipment/imported-shipment.test.ts",
+        "test/features/task/internal-task.test.ts",
+        "test/features/ticket/custom-ticket.test.ts",
+        "test/features/ticket/grouped-ticket.test.ts",
+        "test/services/document/featured-document.test.ts",
+        "test/services/goal/featured-goal.test.ts",
+        "test/services/invoice/linked-invoice.test.ts",
+        "test/services/label/bundled-label.test.ts",
+        "test/services/lesson/invited-lesson.test.ts",
+        "test/services/member/closed-member.test.ts",
+        "test/services/message/imported-message.test.ts",
+        "test/services/milestone/closed-milestone.test.ts",
+        "test/services/milestone/deleted-milestone.test.ts",
+        "test/shared/device/active-device.test.ts",
+        "test/shared/device/closed-device.test.ts",
+        "test/features/permit/imported-permit.test.ts",
+        "test/features/playlist/internal-playlist.test.ts",
+        "test/features/policy/external-policy.test.ts",
+        "test/features/quote/archived-quote.test.ts",
+        "test/features/receipt/filtered-receipt.test.ts",
+        "test/features/reminder/daily-reminder.test.ts",
+        "test/features/reminder/external-reminder.test.ts",
+        "test/features/report/local-report.test.ts",
+        "test/features/session/internal-session.test.ts",
+        "test/features/survey/invited-survey.test.ts",
+        "test/features/task/archived-task.test.ts",
+        "test/services/group/local-group.test.ts",
+        "test/services/journal/cached-journal.test.ts",
+        "test/services/library/bundled-library.test.ts",
+        "test/services/library/daily-library.test.ts",
+        "test/services/location/cached-location.test.ts",
+        "test/services/offer/closed-offer.test.ts",
+        "test/features/photo/external-photo.test.ts",
+        "test/features/project/default-project.test.ts",
+        "test/features/receipt/invited-receipt.test.ts",
+        "test/features/schedule/cached-schedule.test.ts",
+        "test/features/task/imported-task.test.ts",
+        "test/features/vendor/internal-vendor.test.ts",
+        "test/services/feature/filtered-feature.test.ts",
+        "test/services/feed/linked-feed.test.ts",
+        "test/services/form/blocked-form.test.ts",
+        "test/services/habit/archived-habit.test.ts",
+        "test/services/image/internal-image.test.ts",
+        "test/services/journal/bundled-journal.test.ts",
+        "test/features/playlist/closed-playlist.test.ts",
+        "test/features/quote/closed-quote.test.ts",
+        "test/features/shipment/closed-shipment.test.ts",
+        "test/services/expense/archived-expense.test.ts",
+        "test/services/gallery/external-gallery.test.ts",
+        "test/services/group/hidden-group.test.ts",
+        "test/services/image/external-image.test.ts",
+        "test/services/milestone/global-milestone.test.ts",
+        "test/services/folder/invited-folder.test.ts",
+        "test/services/group/default-group.test.ts",
+        "test/services/group/copied-group.test.ts",
+        "test/services/issue/invited-issue.test.ts",
+        "test/features/project/filtered-project.test.ts",
+        "test/features/payment/cached-payment.test.ts",
+        "test/features/payment/deleted-payment.test.ts",
+        "test/features/payment/global-payment.test.ts",
+        "test/features/payment/internal-payment.test.ts",
+        "test/features/permit/bundled-permit.test.ts",
+        "test/features/permit/daily-permit.test.ts",
+        "test/features/permit/featured-permit.test.ts",
+        "test/features/permit/linked-permit.test.ts",
+        "test/features/photo/active-photo.test.ts",
+        "test/features/photo/closed-photo.test.ts",
+        "test/features/photo/hidden-photo.test.ts",
+        "test/features/photo/invited-photo.test.ts",
+        "test/features/playlist/active-playlist.test.ts",
+        "test/features/playlist/default-playlist.test.ts",
+        "test/features/policy/active-policy.test.ts",
+        "test/features/policy/daily-policy.test.ts",
+        "test/features/policy/hidden-policy.test.ts",
+        "test/features/policy/indexed-policy.test.ts",
+        "test/features/product/active-product.test.ts",
+        "test/features/product/copied-product.test.ts",
+        "test/features/product/global-product.test.ts",
+        "test/features/product/internal-product.test.ts",
+        "test/features/profile/archived-profile.test.ts",
+        "test/features/profile/cached-profile.test.ts",
+        "test/features/profile/featured-profile.test.ts",
+        "test/features/profile/grouped-profile.test.ts",
+        "test/features/profile/invited-profile.test.ts",
+        "test/features/project/assigned-project.test.ts",
+        "test/features/project/cached-project.test.ts",
+        "test/features/quote/default-quote.test.ts",
+        "test/features/quote/global-quote.test.ts",
+        "test/features/quote/linked-quote.test.ts",
+        "test/features/receipt/assigned-receipt.test.ts",
+        "test/features/receipt/closed-receipt.test.ts",
+        "test/features/receipt/expired-receipt.test.ts",
+        "test/features/record/bundled-record.test.ts",
+        "test/features/record/custom-record.test.ts",
+        "test/features/record/expired-record.test.ts",
+        "test/features/record/hidden-record.test.ts",
+        "test/features/record/invited-record.test.ts",
+        "test/features/refund/assigned-refund.test.ts",
+        "test/features/refund/cached-refund.test.ts",
+        "test/features/refund/deleted-refund.test.ts",
+        "test/features/refund/grouped-refund.test.ts",
+        "test/features/refund/invited-refund.test.ts",
+        "test/features/reminder/bundled-reminder.test.ts",
+        "test/features/reminder/global-reminder.test.ts",
+        "test/features/reminder/linked-reminder.test.ts",
+        "test/features/report/assigned-report.test.ts",
+        "test/features/report/daily-report.test.ts",
+        "test/features/report/deleted-report.test.ts",
+        "test/features/review/active-review.test.ts",
+        "test/features/review/copied-review.test.ts",
+        "test/features/review/external-review.test.ts",
+        "test/features/review/imported-review.test.ts",
+        "test/features/review/indexed-review.test.ts",
+        "test/features/room/assigned-room.test.ts",
+        "test/features/room/custom-room.test.ts",
+        "test/features/room/expired-room.test.ts",
+        "test/features/room/imported-room.test.ts",
+        "test/features/room/internal-room.test.ts",
+        "test/features/route/blocked-route.test.ts",
+        "test/features/route/custom-route.test.ts",
+        "test/features/route/default-route.test.ts",
+        "test/features/route/grouped-route.test.ts",
+        "test/features/route/local-route.test.ts",
+        "test/features/schedule/blocked-schedule.test.ts",
+        "test/features/schedule/expired-schedule.test.ts",
+        "test/features/schedule/imported-schedule.test.ts",
+        "test/features/schedule/indexed-schedule.test.ts",
+        "test/features/session/closed-session.test.ts",
+        "test/features/session/filtered-session.test.ts",
+        "test/features/shipment/archived-shipment.test.ts",
+        "test/features/shipment/default-shipment.test.ts",
+        "test/features/shipment/invited-shipment.test.ts",
+        "test/features/survey/archived-survey.test.ts",
+        "test/features/survey/default-survey.test.ts",
+        "test/features/survey/imported-survey.test.ts",
+        "test/features/task/daily-task.test.ts",
+        "test/features/task/default-task.test.ts",
+        "test/features/ticket/assigned-ticket.test.ts",
+        "test/features/ticket/indexed-ticket.test.ts",
+        "test/features/vendor/blocked-vendor.test.ts",
+        "test/features/vendor/custom-vendor.test.ts",
+        "test/features/vendor/default-vendor.test.ts",
+        "test/features/vendor/hidden-vendor.test.ts",
+        "test/features/voucher/bundled-voucher.test.ts",
+        "test/features/voucher/copied-voucher.test.ts",
+        "test/features/voucher/featured-voucher.test.ts",
+        "test/features/voucher/filtered-voucher.test.ts",
+        "test/features/voucher/linked-voucher.test.ts",
+        "test/services/document/blocked-document.test.ts",
+        "test/services/document/copied-document.test.ts",
+        "test/services/document/filtered-document.test.ts",
+        "test/services/document/local-document.test.ts",
+        "test/services/draft/blocked-draft.test.ts",
+        "test/services/draft/custom-draft.test.ts",
+        "test/services/draft/default-draft.test.ts",
+        "test/services/draft/linked-draft.test.ts",
+        "test/services/event/bundled-event.test.ts",
+        "test/services/event/cached-event.test.ts",
+        "test/services/event/deleted-event.test.ts",
+        "test/services/event/hidden-event.test.ts",
+        "test/services/event/linked-event.test.ts",
+        "test/services/expense/copied-expense.test.ts",
+        "test/services/expense/expired-expense.test.ts",
+        "test/services/expense/global-expense.test.ts",
+        "test/services/expense/local-expense.test.ts",
+        "test/services/feature/assigned-feature.test.ts",
+        "test/services/feature/cached-feature.test.ts",
+        "test/services/feature/deleted-feature.test.ts",
+        "test/services/feature/local-feature.test.ts",
+        "test/services/feed/archived-feed.test.ts",
+        "test/services/feed/closed-feed.test.ts",
+        "test/services/feed/featured-feed.test.ts",
+        "test/services/feed/imported-feed.test.ts",
+        "test/services/folder/bundled-folder.test.ts",
+        "test/services/folder/custom-folder.test.ts",
+        "test/services/folder/expired-folder.test.ts",
+        "test/services/folder/imported-folder.test.ts",
+        "test/services/form/custom-form.test.ts",
+        "test/services/form/external-form.test.ts",
+        "test/services/form/grouped-form.test.ts",
+        "test/services/form/linked-form.test.ts",
+        "test/services/gallery/archived-gallery.test.ts",
+        "test/services/gallery/global-gallery.test.ts",
+        "test/services/gallery/internal-gallery.test.ts",
+        "test/services/goal/archived-goal.test.ts",
+        "test/services/goal/cached-goal.test.ts",
+        "test/services/goal/indexed-goal.test.ts",
+        "test/services/group/assigned-group.test.ts",
+        "test/services/habit/copied-habit.test.ts",
+        "test/services/habit/deleted-habit.test.ts",
+        "test/services/habit/hidden-habit.test.ts",
+        "test/services/habit/internal-habit.test.ts",
+        "test/services/image/archived-image.test.ts",
+        "test/services/image/daily-image.test.ts",
+        "test/services/image/global-image.test.ts",
+        "test/services/invoice/blocked-invoice.test.ts",
+        "test/services/invoice/cached-invoice.test.ts",
+        "test/services/invoice/external-invoice.test.ts",
+        "test/services/invoice/filtered-invoice.test.ts",
+        "test/services/issue/active-issue.test.ts",
+        "test/services/issue/custom-issue.test.ts",
+        "test/services/issue/default-issue.test.ts",
+        "test/services/issue/global-issue.test.ts",
+        "test/services/journal/expired-journal.test.ts",
+        "test/services/journal/grouped-journal.test.ts",
+        "test/services/journal/invited-journal.test.ts",
+        "test/services/label/external-label.test.ts",
+        "test/services/label/filtered-label.test.ts",
+        "test/services/label/internal-label.test.ts",
+        "test/services/lesson/blocked-lesson.test.ts",
+        "test/services/lesson/closed-lesson.test.ts",
+        "test/services/lesson/external-lesson.test.ts",
+        "test/services/lesson/filtered-lesson.test.ts",
+        "test/services/library/imported-library.test.ts",
+        "test/services/library/indexed-library.test.ts",
+        "test/services/location/external-location.test.ts",
+        "test/services/location/filtered-location.test.ts",
+        "test/services/location/indexed-location.test.ts",
+        "test/services/member/assigned-member.test.ts",
+        "test/services/member/expired-member.test.ts",
+        "test/services/member/imported-member.test.ts",
+        "test/services/member/linked-member.test.ts",
+        "test/services/message/archived-message.test.ts",
+        "test/services/message/copied-message.test.ts",
+        "test/services/message/default-message.test.ts",
+        "test/services/message/linked-message.test.ts",
+        "test/services/milestone/archived-milestone.test.ts",
+        "test/services/milestone/indexed-milestone.test.ts",
+        "test/services/notice/blocked-notice.test.ts",
+        "test/services/notice/daily-notice.test.ts",
+        "test/services/notice/global-notice.test.ts",
+        "test/services/notice/invited-notice.test.ts",
+        "test/services/offer/blocked-offer.test.ts",
+        "test/services/offer/default-offer.test.ts",
+        "test/services/offer/global-offer.test.ts",
+        "test/services/offer/internal-offer.test.ts",
+        "test/services/order/active-order.test.ts",
+        "test/services/order/closed-order.test.ts",
+        "test/services/order/external-order.test.ts",
+        "test/services/order/global-order.test.ts",
+        "test/services/order/linked-order.test.ts",
+        "test/services/parcel/archived-parcel.test.ts",
+        "test/services/parcel/daily-parcel.test.ts",
+        "test/services/parcel/external-parcel.test.ts",
+        "test/services/parcel/filtered-parcel.test.ts",
+        "test/services/parcel/internal-parcel.test.ts",
+        "test/services/payment/bundled-payment.test.ts",
+        "test/shared/account/blocked-account.test.ts",
+        "test/shared/account/cached-account.test.ts",
+        "test/shared/account/external-account.test.ts",
+        "test/shared/account/hidden-account.test.ts",
+        "test/shared/account/indexed-account.test.ts",
+        "test/shared/address/bundled-address.test.ts",
+        "test/shared/address/cached-address.test.ts",
+        "test/shared/address/deleted-address.test.ts",
+        "test/shared/address/imported-address.test.ts",
+        "test/shared/address/invited-address.test.ts",
+        "test/shared/agenda/blocked-agenda.test.ts",
+        "test/shared/agenda/custom-agenda.test.ts",
+        "test/shared/agenda/featured-agenda.test.ts",
+        "test/shared/agenda/grouped-agenda.test.ts",
+        "test/shared/agenda/local-agenda.test.ts",
+        "test/shared/album/active-album.test.ts",
+        "test/shared/album/daily-album.test.ts",
+        "test/shared/album/default-album.test.ts",
+        "test/shared/album/local-album.test.ts",
+        "test/shared/alert/archived-alert.test.ts",
+        "test/shared/alert/copied-alert.test.ts",
+        "test/shared/alert/deleted-alert.test.ts",
+        "test/shared/alert/global-alert.test.ts",
+        "test/shared/article/archived-article.test.ts",
+        "test/shared/article/copied-article.test.ts",
+        "test/shared/article/external-article.test.ts",
+        "test/shared/article/hidden-article.test.ts",
+        "test/shared/article/invited-article.test.ts",
+        "test/shared/asset/cached-asset.test.ts",
+        "test/shared/asset/expired-asset.test.ts",
+        "test/shared/asset/imported-asset.test.ts",
+        "test/shared/asset/indexed-asset.test.ts",
+        "test/shared/badge/archived-badge.test.ts",
+        "test/shared/badge/copied-badge.test.ts",
+        "test/shared/badge/expired-badge.test.ts",
+        "test/shared/badge/hidden-badge.test.ts",
+        "test/shared/basket/bundled-basket.test.ts",
+        "test/shared/basket/closed-basket.test.ts",
+        "test/shared/basket/deleted-basket.test.ts",
+        "test/shared/basket/grouped-basket.test.ts",
+        "test/shared/basket/indexed-basket.test.ts",
+        "test/shared/booking/active-booking.test.ts",
+        "test/shared/booking/copied-booking.test.ts",
+        "test/shared/booking/external-booking.test.ts",
+        "test/shared/booking/global-booking.test.ts",
+        "test/shared/booking/linked-booking.test.ts",
+        "test/shared/branch/copied-branch.test.ts",
+        "test/shared/branch/external-branch.test.ts",
+        "test/shared/branch/filtered-branch.test.ts",
+        "test/shared/branch/indexed-branch.test.ts",
+        "test/shared/budget/bundled-budget.test.ts",
+        "test/shared/budget/closed-budget.test.ts",
+        "test/shared/budget/external-budget.test.ts",
+        "test/shared/budget/global-budget.test.ts",
+        "test/shared/budget/local-budget.test.ts",
+        "test/shared/calendar/assigned-calendar.test.ts",
+        "test/shared/calendar/closed-calendar.test.ts",
+        "test/shared/calendar/deleted-calendar.test.ts",
+        "test/shared/calendar/hidden-calendar.test.ts",
+        "test/shared/calendar/invited-calendar.test.ts",
+        "test/shared/campaign/assigned-campaign.test.ts",
+        "test/shared/campaign/cached-campaign.test.ts",
+        "test/shared/campaign/featured-campaign.test.ts",
+        "test/shared/campaign/global-campaign.test.ts",
+        "test/shared/card/deleted-card.test.ts",
+        "test/shared/card/grouped-card.test.ts",
+        "test/shared/catalog/assigned-catalog.test.ts",
+        "test/shared/catalog/copied-catalog.test.ts",
+        "test/shared/catalog/default-catalog.test.ts",
+        "test/shared/catalog/global-catalog.test.ts",
+        "test/shared/catalog/indexed-catalog.test.ts",
+        "test/shared/channel/blocked-channel.test.ts",
+        "test/shared/channel/copied-channel.test.ts",
+        "test/shared/channel/featured-channel.test.ts",
+        "test/shared/channel/filtered-channel.test.ts",
+        "test/shared/channel/invited-channel.test.ts",
+        "test/shared/chapter/assigned-chapter.test.ts",
+        "test/shared/chapter/cached-chapter.test.ts",
+        "test/shared/chapter/featured-chapter.test.ts",
+        "test/shared/chapter/hidden-chapter.test.ts",
+        "test/shared/chapter/invited-chapter.test.ts",
+        "test/shared/claim/active-claim.test.ts",
+        "test/shared/claim/closed-claim.test.ts",
+        "test/shared/claim/imported-claim.test.ts",
+        "test/shared/claim/invited-claim.test.ts",
+        "test/shared/comment/bundled-comment.test.ts",
+        "test/shared/comment/custom-comment.test.ts",
+        "test/shared/comment/deleted-comment.test.ts",
+        "test/shared/comment/filtered-comment.test.ts",
+        "test/shared/comment/indexed-comment.test.ts",
+        "test/shared/contact/assigned-contact.test.ts",
+        "test/shared/contact/copied-contact.test.ts",
+        "test/shared/contact/expired-contact.test.ts",
+        "test/shared/contact/filtered-contact.test.ts",
+        "test/shared/contact/invited-contact.test.ts",
+        "test/shared/contract/archived-contract.test.ts",
+        "test/shared/contract/copied-contract.test.ts",
+        "test/shared/contract/hidden-contract.test.ts",
+        "test/shared/course/blocked-course.test.ts",
+        "test/shared/course/custom-course.test.ts",
+        "test/shared/course/featured-course.test.ts",
+        "test/shared/course/imported-course.test.ts",
+        "test/shared/customer/active-customer.test.ts",
+        "test/shared/customer/custom-customer.test.ts",
+        "test/shared/customer/expired-customer.test.ts",
+        "test/shared/customer/hidden-customer.test.ts",
+        "test/shared/customer/indexed-customer.test.ts",
+        "test/shared/dashboard/archived-dashboard.test.ts",
+        "test/shared/dashboard/custom-dashboard.test.ts",
+        "test/shared/dashboard/external-dashboard.test.ts",
+        "test/shared/dashboard/imported-dashboard.test.ts",
+        "test/shared/dashboard/indexed-dashboard.test.ts",
+        "test/shared/delivery/active-delivery.test.ts",
+        "test/shared/delivery/custom-delivery.test.ts",
+        "test/shared/delivery/expired-delivery.test.ts",
+        "test/shared/delivery/global-delivery.test.ts",
+        "test/shared/delivery/internal-delivery.test.ts",
+        "test/shared/device/default-device.test.ts",
+        "test/shared/device/filtered-device.test.ts",
+        "test/shared/device/local-device.test.ts",
+        "test/shared/discount/assigned-discount.test.ts",
+        "test/shared/discount/copied-discount.test.ts",
+        "test/shared/discount/expired-discount.test.ts",
+        "test/shared/discount/imported-discount.test.ts",
+        "test/shared/discount/internal-discount.test.ts"
+      ]
+    }
+  },
+  "bundle": {
+    "entry": "src/main.ts",
+    "sha256": "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+  },
+  "setup": {
+    "fixture_ns": 2549179250
+  },
+  "parallelism": {
+    "profile": "default",
+    "logical_cpus": 10,
+    "performance_cpus": 4,
+    "efficiency_cpus": 6,
+    "available_parallelism": 10,
+    "tools": [
+      {
+        "tool": "typescript",
+        "steps": [
+          "typecheck-broken",
+          "typecheck-fixed"
+        ],
+        "requested": null,
+        "documented_limit": 4,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "node",
+        "steps": [
+          "test-one-broken",
+          "test-one-fixed"
+        ],
+        "requested": null,
+        "documented_limit": 1,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "node",
+        "steps": [
+          "test-related"
+        ],
+        "requested": null,
+        "documented_limit": 9,
+        "limit_basis": "derived",
+        "observed": null
+      },
+      {
+        "tool": "esbuild",
+        "steps": [
+          "build"
+        ],
+        "requested": null,
+        "documented_limit": null,
+        "limit_basis": "unknown",
+        "observed": null
+      }
+    ]
+  },
+  "environment": {
+    "host": {
+      "os": "macos",
+      "os_version": "27.2.1",
+      "kernel_version": "27.2.0",
+      "architecture": "arm64",
+      "cpu_model": "Apple M4",
+      "logical_cpus": 10,
+      "performance_cpus": 4,
+      "efficiency_cpus": 6,
+      "memory_bytes": 17179869184,
+      "power_mode": "normal",
+      "power_source": "ac"
+    },
+    "storage": {
+      "filesystem": "apfs",
+      "free_bytes": 18868785152
+    },
+    "git": {
+      "program": "/usr/bin/git",
+      "version": "2.54.0 (Apple Git-157)",
+      "apple_launcher": true
+    },
+    "load_average_before": 2.46,
+    "load_average_after": 17.05
+  },
+  "tools": [
+    {
+      "name": "typescript",
+      "version": "7.1.2",
+      "state": "ready"
+    },
+    {
+      "name": "node",
+      "version": "24.24.0",
+      "state": "ready"
+    },
+    {
+      "name": "esbuild",
+      "version": "0.28.2",
+      "state": "ready"
+    }
+  ],
+  "git_start": {
+    "samples_ns": [
+      6587292,
+      6226625,
+      6285167,
+      6166041,
+      6033583,
+      6008917,
+      5968042,
+      6036500,
+      6269167,
+      5924875,
+      5973500,
+      5912791,
+      5911000,
+      6035750,
+      5871791,
+      6041125,
+      5986750,
+      5942417,
+      5997750,
+      6490667
+    ],
+    "summary": {
+      "samples": 20,
+      "median_ns": 6021250,
+      "min_ns": 5871791,
+      "max_ns": 6587292,
+      "mad_ns": 87604
+    }
+  },
+  "iterations": [
+    {
+      "index": 0,
+      "warmup": true,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 175315167
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36081000
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 139708
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1195143500
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 251792
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1137596125
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 109431208
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 229042
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 109716292
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9435973084
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 87873042
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11123459
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 122672667
+        }
+      ],
+      "total_ns": 12421546086,
+      "failure": null
+    },
+    {
+      "index": 1,
+      "warmup": true,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 181946375
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36506375
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 130250
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1207102583
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 247834
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1155828333
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 111762041
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 220167
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 108043333
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9459208166
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 87922041
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11251292
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 121122209
+        }
+      ],
+      "total_ns": 12481290999,
+      "failure": null
+    },
+    {
+      "index": 2,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 185939958
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 35898208
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 129834
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1191617417
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 245500
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1181963708
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 110192208
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 230334
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 110265000
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9471243417
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 89834292
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11653250
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 123509916
+        }
+      ],
+      "total_ns": 12512723042,
+      "failure": null
+    },
+    {
+      "index": 3,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 184371917
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36046250
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 142958
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1187121750
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 241958
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1177995000
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 114593500
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 237584
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 108274916
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9448640125
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 88007917
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11661667
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 124735041
+        }
+      ],
+      "total_ns": 12482070583,
+      "failure": null
+    },
+    {
+      "index": 4,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 185584459
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36597250
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 119500
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1160508625
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 252083
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1183772875
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 114165292
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 241167
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 114339541
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9464907750
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 88780583
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11593625
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 123159125
+        }
+      ],
+      "total_ns": 12484021875,
+      "failure": null
+    },
+    {
+      "index": 5,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 184505833
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36060500
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 144208
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1213508333
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 196125
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1183217125
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 116549375
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 207042
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 111430375
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9465275625
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 86972791
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11866791
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 122411000
+        }
+      ],
+      "total_ns": 12532345123,
+      "failure": null
+    },
+    {
+      "index": 6,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 184223334
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36291875
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 132000
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1201879334
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 302208
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1163026875
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 114829375
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 215375
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 113775333
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9474084542
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 88586333
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11758375
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 121529208
+        }
+      ],
+      "total_ns": 12510634167,
+      "failure": null
+    },
+    {
+      "index": 7,
+      "warmup": false,
+      "status": "completed",
+      "steps": [
+        {
+          "step": "create-worktree",
+          "category": "worktree_add",
+          "duration_ns": 185877916
+        },
+        {
+          "step": "find-code",
+          "category": "search",
+          "duration_ns": 36280458
+        },
+        {
+          "step": "change-type",
+          "category": "edit",
+          "duration_ns": 140958
+        },
+        {
+          "step": "typecheck-broken",
+          "category": "typecheck",
+          "duration_ns": 1297833667
+        },
+        {
+          "step": "fix-type",
+          "category": "edit",
+          "duration_ns": 254583
+        },
+        {
+          "step": "typecheck-fixed",
+          "category": "typecheck",
+          "duration_ns": 1242880375
+        },
+        {
+          "step": "test-one-broken",
+          "category": "test",
+          "duration_ns": 123759833
+        },
+        {
+          "step": "fix-logic",
+          "category": "edit",
+          "duration_ns": 218500
+        },
+        {
+          "step": "test-one-fixed",
+          "category": "test",
+          "duration_ns": 116166042
+        },
+        {
+          "step": "test-related",
+          "category": "test",
+          "duration_ns": 9488204542
+        },
+        {
+          "step": "build",
+          "category": "build",
+          "duration_ns": 89729625
+        },
+        {
+          "step": "review-diff",
+          "category": "diff",
+          "duration_ns": 11742959
+        },
+        {
+          "step": "remove-worktree",
+          "category": "worktree_remove",
+          "duration_ns": 123582459
+        }
+      ],
+      "total_ns": 12716671917,
+      "failure": null
+    }
+  ],
+  "summary": [
+    {
+      "step": "create-worktree",
+      "category": "worktree_add",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 185045146,
+        "min_ns": 184223334,
+        "max_ns": 185939958,
+        "mad_ns": 747520
+      }
+    },
+    {
+      "step": "find-code",
+      "category": "search",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 36170479,
+        "min_ns": 35898208,
+        "max_ns": 36597250,
+        "mad_ns": 122812
+      }
+    },
+    {
+      "step": "change-type",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 136479,
+        "min_ns": 119500,
+        "max_ns": 144208,
+        "mad_ns": 6562
+      }
+    },
+    {
+      "step": "typecheck-broken",
+      "category": "typecheck",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 1196748375,
+        "min_ns": 1160508625,
+        "max_ns": 1297833667,
+        "mad_ns": 13193291
+      }
+    },
+    {
+      "step": "fix-type",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 248791,
+        "min_ns": 196125,
+        "max_ns": 302208,
+        "mad_ns": 6312
+      }
+    },
+    {
+      "step": "typecheck-fixed",
+      "category": "typecheck",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 1182590416,
+        "min_ns": 1163026875,
+        "max_ns": 1242880375,
+        "mad_ns": 2888937
+      }
+    },
+    {
+      "step": "test-one-broken",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 114711437,
+        "min_ns": 110192208,
+        "max_ns": 123759833,
+        "mad_ns": 1192041
+      }
+    },
+    {
+      "step": "fix-logic",
+      "category": "edit",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 224417,
+        "min_ns": 207042,
+        "max_ns": 241167,
+        "mad_ns": 11104
+      }
+    },
+    {
+      "step": "test-one-fixed",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 112602854,
+        "min_ns": 108274916,
+        "max_ns": 116166042,
+        "mad_ns": 2037270
+      }
+    },
+    {
+      "step": "test-related",
+      "category": "test",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 9468259521,
+        "min_ns": 9448640125,
+        "max_ns": 9488204542,
+        "mad_ns": 4588396
+      }
+    },
+    {
+      "step": "build",
+      "category": "build",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 88683458,
+        "min_ns": 86972791,
+        "max_ns": 89834292,
+        "mad_ns": 860854
+      }
+    },
+    {
+      "step": "review-diff",
+      "category": "diff",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 11702313,
+        "min_ns": 11593625,
+        "max_ns": 11866791,
+        "mad_ns": 52562
+      }
+    },
+    {
+      "step": "remove-worktree",
+      "category": "worktree_remove",
+      "statistics": {
+        "samples": 6,
+        "median_ns": 123334520,
+        "min_ns": 121529208,
+        "max_ns": 124735041,
+        "mad_ns": 585729
+      }
+    },
+    {
+      "step": "total",
+      "category": null,
+      "statistics": {
+        "samples": 6,
+        "median_ns": 12511678604,
+        "min_ns": 12482070583,
+        "max_ns": 12716671917,
+        "mad_ns": 24161624
+      }
+    }
+  ],
+  "resources": [
+    {
+      "step": "typecheck-broken",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "typecheck-fixed",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-one-broken",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-one-fixed",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "test-related",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    },
+    {
+      "step": "build",
+      "cpu_time_ns": null,
+      "cpus_kept_busy": null,
+      "peak_rss_bytes": null
+    }
+  ],
+  "warnings": [
+    "this workload is experimental and not validated: do not compare or publish its timings",
+    "Git is Apple's /usr/bin/git launcher, which adds a lookup to every start; use --git to compare another Git",
+    "fewer than 10 measured iterations"
+  ]
+}

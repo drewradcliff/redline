@@ -1,0 +1,141 @@
+{
+ "schema": "redline.validation-costs/1",
+ "experiment": "bundles",
+ "date": "2026-12-26",
+ "source": {
+  "commit": "d1dcde4fed2d96f8eb1d5d3f426b985b7dd6d11a",
+  "source_tree": "090ec6c8992f252684afa105a49f3a6c0c4747ab",
+  "changed_files": true,
+  "compiler": "blood 0.0.22",
+  "binary_sha256": "9d154eed6dbcd4f2089920c3de0fc1bbab5b2e4a66ae6799caaf5af5498dd01f"
+ },
+ "host": {
+  "os": "macos",
+  "os_version": "27.2.1",
+  "kernel_version": "27.2.0",
+  "architecture": "arm64",
+  "cpu_model": "Apple M4",
+  "logical_cpus": 10,
+  "performance_cpus": 4,
+  "efficiency_cpus": 6,
+  "memory_bytes": 17179869184,
+  "power_mode": "normal",
+  "power_source": "ac"
+ },
+ "load_average_before": 2.45703125,
+ "found": {
+  "runs_per_command": 3,
+  "commands": [
+   {
+    "name": "generated, esbuild (the build step)",
+    "output_bytes": 3697812,
+    "wall_ns": {
+     "count": 3,
+     "median": 108018792.0,
+     "min": 84205917,
+     "max": 111977625,
+     "mad": 3958833.0
+    },
+    "cpu_ns": {
+     "count": 3,
+     "median": 505563000.0,
+     "min": 501080000,
+     "max": 514379000,
+     "mad": 4483000.0
+    },
+    "cpus_kept_busy": 4.68
+   },
+   {
+    "name": "element-web, esbuild, scripts only",
+    "output_bytes": 28626696,
+    "wall_ns": {
+     "count": 3,
+     "median": 518583875.0,
+     "min": 450650792,
+     "max": 573435208,
+     "mad": 54851333.0
+    },
+    "cpu_ns": {
+     "count": 3,
+     "median": 1911627000.0,
+     "min": 1883760000,
+     "max": 1983597000,
+     "mad": 27867000.0
+    },
+    "cpus_kept_busy": 3.69
+   },
+   {
+    "name": "element-web, its own production build",
+    "output_bytes": 128187084,
+    "wall_ns": {
+     "count": 3,
+     "median": 23805278584.0,
+     "min": 23065181083,
+     "max": 23985982083,
+     "mad": 180703499.0
+    },
+    "cpu_ns": {
+     "count": 3,
+     "median": 109738475000.0,
+     "min": 107966261000,
+     "max": 110625298000,
+     "mad": 886823000.0
+    },
+    "cpus_kept_busy": 4.61
+   }
+  ],
+  "samples": {
+   "generated, esbuild (the build step)": [
+    {
+     "wall_ns": 108018792,
+     "user_cpu_ns": 386154000,
+     "system_cpu_ns": 119409000
+    },
+    {
+     "wall_ns": 84205917,
+     "user_cpu_ns": 407585000,
+     "system_cpu_ns": 106794000
+    },
+    {
+     "wall_ns": 111977625,
+     "user_cpu_ns": 382886000,
+     "system_cpu_ns": 118194000
+    }
+   ],
+   "element-web, esbuild, scripts only": [
+    {
+     "wall_ns": 573435208,
+     "user_cpu_ns": 1431474000,
+     "system_cpu_ns": 452286000
+    },
+    {
+     "wall_ns": 450650792,
+     "user_cpu_ns": 1503432000,
+     "system_cpu_ns": 480165000
+    },
+    {
+     "wall_ns": 518583875,
+     "user_cpu_ns": 1450562000,
+     "system_cpu_ns": 461065000
+    }
+   ],
+   "element-web, its own production build": [
+    {
+     "wall_ns": 23065181083,
+     "user_cpu_ns": 103218554000,
+     "system_cpu_ns": 4747707000
+    },
+    {
+     "wall_ns": 23805278584,
+     "user_cpu_ns": 105294122000,
+     "system_cpu_ns": 4444353000
+    },
+    {
+     "wall_ns": 23985982083,
+     "user_cpu_ns": 105716679000,
+     "system_cpu_ns": 4908619000
+    }
+   ]
+  }
+ }
+}

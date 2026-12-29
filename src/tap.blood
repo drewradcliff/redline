@@ -15,7 +15,8 @@ priv const TOTALS: [str; 7] = ["tests", "suites", "pass", "fail", "cancelled", "
 
 /// What happened to every case, as one line for each suite and case, in the report's order:
 ///
-/// `suite NAME`, then `pass NAME` or `fail NAME: TYPE CODE, expected VALUE, got VALUE`.
+/// `suite NAME`, then `pass NAME` or
+/// `fail NAME: TYPE CODE ERROR OPERATOR, expected VALUE, got VALUE`.
 ///
 /// Durations, places and stack traces are left out: they differ from run to run. `.Err` says which
 /// line is not as it should be. It can hold anything, so it is for the terminal only.
@@ -42,7 +43,7 @@ pub fn outcomes(report: str) -> Result<str, str> {
                 let .Some(fields) = r.block("      ") else { return r.wrong() }
                 if names_of(fields) != "duration_ms type location failureType error code name expected actual operator stack" || value(fields, "type") != "'test'" { return r.wrong() }
                 failures += 1
-                out.push("fail $name: ${plain(value(fields, "failureType"))} ${plain(value(fields, "code"))}, expected ${value(fields, "expected")}, got ${value(fields, "actual")}\n")
+                out.push("fail $name: ${plain(value(fields, "failureType"))} ${plain(value(fields, "code"))} ${plain(value(fields, "name"))} ${plain(value(fields, "operator"))}, expected ${value(fields, "expected")}, got ${value(fields, "actual")}\n")
             } else {
                 return r.wrong()
             }

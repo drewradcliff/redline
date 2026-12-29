@@ -59,5 +59,37 @@ check-project: build
 check-typescript: build
 	./scripts/typescript.sh build/redline build/generate-project
 
+# Physical-machine validation of the TypeScript workload: see docs/validation.md. MACHINE is a
+# made-up name that is published. VALIDATE adds options, such as --mains.
+.PHONY: validate-mix validate-repeat validate-rehearsal check-validation test-validation
+validate-mix: build
+	python3 -B validation/validate.py run mix --machine $(MACHINE) $(VALIDATE)
+
+validate-repeat: build
+	python3 -B validation/validate.py run repeat --files $(FILES) --machine $(MACHINE) $(VALIDATE)
+
+# Tries the tooling. Its times mean nothing.
+validate-rehearsal: build
+	python3 -B validation/validate.py run mix --machine rehearsal --rehearsal
+
+# Every published set must be whole, unchanged and safe to publish, with no set left out.
+check-validation:
+	python3 -B validation/validate.py check
+
+test-validation:
+	python3 -B validation/test_validate.py
+	python3 -B validation/test_costs.py
+
+# Exploratory: what the generated tests cost, and what element-web's do. Needs `make calibrate` once.
+.PHONY: validation-coverage validation-costs
+validation-coverage: build
+	python3 -B validation/costs.py coverage
+
+validation-costs: build
+	python3 -B validation/costs.py graph
+	python3 -B validation/costs.py tests
+	python3 -B validation/costs.py bundles
+	python3 -B validation/costs.py processes
+
 clean:
 	rm -rf build .blood

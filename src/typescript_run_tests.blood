@@ -63,7 +63,11 @@ test "a run is marked experimental and keeps each step's samples apart" {
         assert std.json.decode<redline.typescript_report.Result>(json)? == r
         for part in ["\"schema\": \"redline.experimental.typescript/0\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
         for text in [json, redline.typescript_report.to_text(r)] { assert !text.contains(dir.path()) && !text.contains(tools.path()) }
-        assert redline.typescript_report.to_text(r).contains("EXPERIMENTAL")
+        // A selection can hold files that have nothing to do with the edited module, and must say so.
+        r.tests.related.files = 400
+        r.tests.related.loading_edited_module = 85
+        let text = redline.typescript_report.to_text(r)
+        assert text.contains("EXPERIMENTAL") && text.contains("400 files (85 load the edited module) with ")
     }
 }
 

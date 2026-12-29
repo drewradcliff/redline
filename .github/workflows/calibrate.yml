@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - calibration/**
+      - validation/**
+      - docs/validation.md
       - src/project/**
       - src/typescript*.blood
       - src/tap.blood
@@ -77,3 +79,6 @@ jobs:
       - run: make setup tools
       - run: make check-project
       - run: make check-typescript
+      # Only whether the validation tooling and the published sets are sound. Times from here are not
+      # acceptance data, and the tool refuses to make any on a machine like this.
+      - run: make test-validation check-validation validate-rehearsal validation-coverage
