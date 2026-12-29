@@ -1,6 +1,6 @@
 # Validating the TypeScript workload
 
-**Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. No physical Linux machine, and no second machine of any kind, has been measured. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
+**Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. A physical Linux laptop is ready but has not been measured, and nor has any other second machine. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
 The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How to run it](#how-to-run-it) and the results were added later too.
 
@@ -137,7 +137,9 @@ python3 -B validation/validate.py compare SET_A SET_B
 
 ### On Linux
 
-**No physical Linux machine has been available, so this part of the validation is open.** Anybody with one can do it. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
+**Nothing has been measured on physical Linux yet, so this part of the validation is open.** A ThinkPad is ready for it: Intel i5-6200U with 4 logical CPUs, 8 GB, Ubuntu 24.04. On 2026-12-28 the tool read from it mains power, a mode that is not low-power (`intel_pstate`, `powersave`, `balance_performance`), no virtual machine and a load of 0.0 against its limit of 1.0. That was only a reading, without a run. **No set is started there, or repeated on the Mac, before the cost of the tests is decided.**
+
+Anybody with another machine can do it too. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
 
 1. Get the exact source, and the pinned tools. Both `make` commands check every download against a recorded hash:
 
@@ -149,8 +151,8 @@ python3 -B validation/validate.py compare SET_A SET_B
    ```
 
    `doctor` must call TypeScript, Node.js and esbuild ready. If the source tree is another one, check out the commit that a published set names.
-2. Close everything else. Keep the machine on mains power and do not use it until the end. Logging in over SSH is fine.
-3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify. Add `VALIDATE=--mains` when it cannot tell that a desktop is on mains power:
+2. Close everything else. Keep the machine on mains power and do not use it until the end. Logging in over SSH is fine. A laptop must not suspend: keep its lid open, and check that it does not sleep when idle.
+3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify, and it reads the power source and mode itself. `redline doctor` shows no power source on Linux, and calls the governor the mode: neither matters here. Add `VALIDATE=--mains` only when the tool asks for it, on a desktop that is on mains power:
 
    ```sh
    make validate-rehearsal
@@ -319,8 +321,9 @@ The raw exploratory data is in [`validation/costs`](../validation/costs), and `m
 | Needed | Why | Who can do it |
 |---|---|---|
 | A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again | Review |
-| One physical Linux machine | Repeatability on Linux. See [the procedure](#on-linux) | Anybody with one |
-| A second physical machine, which may be the same one | Whether the total can rank machines | As above |
+| Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
+| Redline's own reading of power on Linux | `doctor` shows no source, and results call `powersave` a reduced-power mode, which is wrong under `intel_pstate`. The validation tool does not depend on it. Correcting it changes `src`, after which the sets here cannot be compared with new ones | With the next change to the workload |
+| A mix set from each of the two machines, of one source | Whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers | Open |
 
