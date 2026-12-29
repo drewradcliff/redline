@@ -247,7 +247,7 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: only [the record of origin](validation.md#where-a-new-result-comes-from) for `costs.py`, which has to come before any new measurement.
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: only the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), which has to come before any new measurement.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.

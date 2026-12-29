@@ -7,17 +7,25 @@ usage: calibrate.py fetch                   download and install the references 
                                             results/ and fail if a limit is not met
        calibrate.py accept                  record what they contain now as what is expected
        calibrate.py show FILE               print a result as Markdown
+       calibrate.py building | built        only for the Makefile: note what build/ is built from
 
 This is a development tool. `redline` never runs it, and it is not a benchmark. It is in Python
 because Blood 0.0.22 cannot report a child's CPU time or memory; it uses only the standard library.
 docs/calibration.md explains every figure.
 """
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if __name__ == "__main__":
+    # Python looks beside the program first, so a file here could replace one of its own modules.
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p) not in {os.path.realpath(d) for d in (HERE, ROOT, os.path.join(ROOT, "validation"))}]
 import collections
 import concurrent.futures
 import datetime
 import hashlib
 import json
-import os
 import platform
 import re
 import resource
@@ -25,19 +33,22 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
+import types
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/2"
+SCHEMA = "redline.calibration/3"
+# The results of 2026-12-25. They do not say which programs measured, and nothing can tell now.
+FIRST_SCHEMAS = ("redline.calibration/1", "redline.calibration/2")
 RUNS = 5
+# What the compiler is asked for in the timed runs. Every kind has one warmup and then RUNS runs.
+KINDS = (("plain", []), ("diagnostics", ["--extendedDiagnostics"]))
+OUTPUT = ["--pretty", "false"]
 GENERATIONS = 3
 PEAK_FACTOR = 1.5
 TIMEOUT_S = 300
@@ -48,9 +59,29 @@ class Stop(Exception):
     """A problem that makes any figure untrustworthy."""
 
 
+# {path: digests} of what `load` read, so that a result can say what was used and not only what was there.
+READ = {}
+
+
 def load(*parts):
-    with open(os.path.join(HERE, *parts), encoding="utf-8") as f:
-        return json.load(f)
+    with open(os.path.join(HERE, *parts), "rb") as f:
+        data = f.read()
+    READ.setdefault("/".join(("calibration",) + parts), set()).add(hashlib.sha256(data).hexdigest())
+    return json.loads(data.decode("utf-8"))
+
+
+def program(path):
+    """Runs one of this repository's programs as a module that knows the digest of the very bytes
+    that ran, as RAN_SHA256. `import` would take the first module or package of that name that it finds,
+    or an old compiled copy."""
+    at = os.path.join(ROOT, path)
+    with open(at, "rb") as f:
+        data = f.read()
+    module = types.ModuleType(os.path.basename(path)[:-len(".py")])
+    module.__file__, module.RAN_SHA256 = at, hashlib.sha256(data).hexdigest()
+    sys.modules[module.__name__] = module
+    exec(compile(data, at, "exec", dont_inherit=True), module.__dict__)
+    return module
 
 
 def sha256_file(path):
@@ -136,9 +167,14 @@ INSTALL = {
 }
 
 
+def installation(ref, pins):
+    """What the installed copy of a reference is stamped with."""
+    return {"reference": ref, "package_manager": pins[ref["package_manager"]]["version"], "install": INSTALL[ref["package_manager"]][:-1]}
+
+
 def fetch_reference(ref, pins):
     home, stamp = os.path.join(STATE, ref["name"]), os.path.join(STATE, ref["name"] + ".installed.json")
-    want = {"reference": ref, "package_manager": pins[ref["package_manager"]]["version"], "install": INSTALL[ref["package_manager"]][:-1]}
+    want = installation(ref, pins)
     try:
         with open(stamp, encoding="utf-8") as f:
             if json.load(f) == want:
@@ -540,7 +576,7 @@ def describe(ref, home=None):
     """Everything about a project that must be the same on every machine. `home` is where the
     generated project is; a reference is in its own place, and checked first."""
     home = home or check_reference(ref)
-    args = [os.path.join(TYPESCRIPT, "lib", "tsc"), "-p", ref["config"], "--pretty", "false"]
+    args = [os.path.join(TYPESCRIPT, "lib", "tsc"), "-p", ref["config"]] + OUTPUT
     cwd = os.path.join(home, ref["directory"])
     counted, text = run(args + ["--extendedDiagnostics"], cwd)
     diagnostics = parse_diagnostics(text)
@@ -579,7 +615,7 @@ def time_in_turn(described):
     """Runs the compiler on every project in turn, in the opposite order every other round, so that
     heat and other work affect all of them alike. Returns each project's runs."""
     runs, order = {ref["name"]: [] for ref, _ in described}, 0
-    for kind, extra in (("plain", []), ("diagnostics", ["--extendedDiagnostics"])):
+    for kind, extra in KINDS:
         for n in range(1 + RUNS):
             for ref, (args, cwd, facts, _, _) in (described[::-1] if n % 2 else described):
                 sample, text = run(args + extra, cwd)
@@ -593,8 +629,7 @@ def time_in_turn(described):
     return runs
 
 
-def summarize(ref, described, runs):
-    _, _, facts, content, graph = described
+def cost_of(runs, lines):
     plain = [r for r in runs if r["kind"] == "plain" and not r["warmup"]]
     counted = [r for r in runs if r["kind"] == "diagnostics" and not r["warmup"]]
     cost = {
@@ -605,7 +640,12 @@ def summarize(ref, described, runs):
         "check_ns": statistics([r["check_ns"] for r in counted]),
     }
     # Diagnostics only: the limits are on the totals, which are what a machine must supply.
-    cost["median_per_1000_lines"] = {k: cost[k] and 1000 * cost[k]["median"] / facts["lines"] for k in ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")}
+    cost["median_per_1000_lines"] = {k: cost[k] and 1000 * cost[k]["median"] / lines for k in ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")}
+    return cost
+
+
+def summarize(ref, described, runs):
+    _, _, facts, content, graph = described
     return dict({k: ref.get(k) for k in ("name", "role", "repository", "version", "commit", "lockfile_sha256")}, **{
         "known_errors": len(facts["errors"]),
         "complexity": dict({k: facts[k] for k in ("files", "lines", "symbols", "types", "instantiations", "inputs_sha256")},
@@ -613,7 +653,7 @@ def summarize(ref, described, runs):
                            instantiations_per_1000_lines=1000 * facts["instantiations"] / facts["lines"],
                            files_by_origin=content["files_by_origin"], lines_by_origin=content["lines_by_origin"]),
         "topology": graph,
-        "cost": cost,
+        "cost": cost_of(runs, facts["lines"]),
         "runs": runs,
     })
 
@@ -676,37 +716,50 @@ def wait_until_quiet(allow_busy):
     return host, os.getloadavg()[0]
 
 
+BUSY = "Measured without waiting for the machine to be quiet: do not use these times."
+LOW_POWER = "Measured on battery or in low power mode."
+
+
+def compared(projects):
+    """What follows from the projects' figures alone."""
+    against = {p["name"]: compare(p, projects[0]) for p in projects[1:]}
+    return {"against_primary": against, "peak_against_primary": {p["name"]: peak_check(p, projects[0]) for p in projects[1:]},
+            "generated_passes": all(row["within"] for row in against["generated"])}
+
+
 def measure(allow_busy):
+    provenance = program("calibration/provenance.py")
+    # Before waiting, because reading every installed file is work too.
+    record = provenance.Record("calibration", {"allow_busy": allow_busy, "rounds": RUNS, "warmup_rounds": 1, "generations": GENERATIONS, "timeout_s": TIMEOUT_S, "quiet_wait_s": QUIET_WAIT_S,
+                                               "arguments": OUTPUT, "variants": [{"kind": kind, "arguments": extra} for kind, extra in KINDS]})
     host, load_at_start = wait_until_quiet(allow_busy)
-    warnings = []
-    if allow_busy:
-        warnings.append("Measured without waiting for the machine to be quiet: do not use these times.")
+    warnings = [BUSY] * allow_busy
     if host["power_source"] == "battery" or host["power_mode"] == "low_power":
-        warnings.append("Measured on battery or in low power mode.")
+        warnings.append(LOW_POWER)
     # The generated project is measured next to the primary reference.
     primary, *others = load("references.json")["references"]
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         home, generator = generate(tmp)
+        record.note_generated(home, generator)
+        for ref in [primary] + others:
+            record.require_state(ref)
         generated = dict(GENERATED, commit=generator["commit"])
         described = [(primary, describe(primary)), (generated, describe(generated, home))] + [(ref, describe(ref)) for ref in others]
         for ref, (_, _, facts, _, _) in described:
             require_expected(ref, facts)
         runs = time_in_turn(described)
+        load_at_end = os.getloadavg()[0]
+        record.require_generated(home)
     projects = [summarize(ref, about, runs[ref["name"]]) for ref, about in described]
     result = {
         "schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),
-        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": os.getloadavg()[0], "warnings": warnings,
-        "generator": generator, "projects": projects,
-        "against_primary": {p["name"]: compare(p, projects[0]) for p in projects[1:]},
-        "peak_against_primary": {p["name"]: peak_check(p, projects[0]) for p in projects[1:]},
+        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": load_at_end, "warnings": warnings,
+        "provenance": record.finish(), "generator": generator, "projects": projects,
     }
+    result.update(compared(projects))
+    provenance.write("calibration.json", to_json(result), provenance.calibration_problem)
     missed = [row["measure"] for row in result["against_primary"]["generated"] if not row["within"]]
-    result["generated_passes"] = not missed
-    path = os.path.join(ROOT, "results", "calibration.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(to_json(result))
     print(to_markdown(result))
     print("Wrote results/calibration.json, with every raw run.")
     if missed:
@@ -721,10 +774,37 @@ def to_json(value):
     return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
 
+def origin_notes(result):
+    """What whoever reads a result has to know about where it comes from."""
+    origin = result.get("provenance")
+    if not origin:
+        return ["**Which commit of Redline and which programs measured this is not recorded, and cannot be found out now.**"]
+    source, build, out = origin["source"], origin["build"], []
+    if source["changed_files"]:
+        out.append("**Measured with changes that are not committed: %s.**" % ", ".join(source["changed"] + ["added files"] * source["added_files"]))
+    if not build:
+        out.append("**From which sources and by which compiler build/redline was built is not recorded.**")
+    elif build["compiler"]["overridden"]:
+        out.append("**Redline was not built by the compiler that it pins.**")
+    return out + ["The references' installed packages were the same before and after. Whether they are the right ones has not been checked against an independent record."]
+
+
+def show(path):
+    with open(path, encoding="utf-8") as f:
+        result = json.load(f)
+    schema = result.get("schema") if isinstance(result, dict) else None
+    if schema not in FIRST_SCHEMAS:
+        wrong = program("calibration/provenance.py").calibration_problem(result)
+        if wrong:
+            raise Stop("not a sound calibration result: %s" % wrong)
+    print(to_markdown(result))
+
+
 def to_markdown(result):
     projects = result["projects"]
     out = ["Measured %s on %s, %s %s, TypeScript %s." % (result["date"], result["host"]["cpu_model"], result["host"]["os"], result["host"]["os_version"], result["typescript"]), ""]
-    out += ["**%s**" % w for w in result["warnings"]] + [""] * bool(result["warnings"])
+    notes = ["**%s**" % w for w in result["warnings"]] + origin_notes(result)
+    out += [line for note in notes for line in (note, "")]
 
     def table(rows):
         out.append("| | %s |" % " | ".join(p["name"] for p in projects))
@@ -809,19 +889,25 @@ def main(args):
     elif args == ["accept"]:
         accept()
     elif len(args) == 2 and args[0] == "show":
-        with open(args[1], encoding="utf-8") as f:
-            print(to_markdown(json.load(f)))
+        show(args[1])
+    elif args in (["building"], ["built"]):
+        getattr(program("calibration/provenance.py"), args[0])()
     else:
         sys.stderr.write(__doc__)
         return 2
     return 0
 
 
-if __name__ == "__main__":
+def start(args):
     try:
-        sys.exit(main(sys.argv[1:]))
+        return main(args)
     except Stop as e:
         sys.stderr.write("calibrate: %s\n" % e)
-        sys.exit(1)
+        return 1
     except KeyboardInterrupt:
-        sys.exit(130)
+        return 130
+
+
+if __name__ == "__main__":
+    # Once more from its own file, so that the digest is that of the bytes that do the work.
+    sys.exit(program("calibration/calibrate.py").start(sys.argv[1:]))

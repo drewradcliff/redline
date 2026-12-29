@@ -8,8 +8,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import calibrate as c
 import known_errors
+
+c = known_errors.c
 
 BURN = "import time\nwhile time.process_time() < %s: pass\n"
 
@@ -300,6 +301,8 @@ class Generated(unittest.TestCase):
                 about = ([], "", {}, {}, {})
                 patches = [mock.patch.object(c, "ROOT", tmp), mock.patch.object(c, "STATE", tmp), mock.patch.object(c, "wait_until_quiet", lambda busy: ({"power_source": "ac", "power_mode": "automatic"}, 0.1)),
                            mock.patch.object(c, "generate", lambda into: (into, {"commit": "a"})), mock.patch.object(c, "describe", lambda ref, home=None: about), mock.patch.object(c, "require_expected", lambda ref, facts: None),
+                           # Where a result comes from has tests of its own, in test_provenance.py.
+                           mock.patch.object(c, "program", lambda path: mock.Mock(**{"Record.return_value.finish.return_value": {}, "write": lambda name, text, problem: known_errors.write(os.path.join(tmp, "results", name), text)})),
                            mock.patch.object(c, "time_in_turn", lambda described: {ref["name"]: [] for ref, _ in described}), mock.patch.object(c, "summarize", lambda ref, about, runs: {"name": ref["name"]}),
                            mock.patch.object(c, "compare", lambda project, primary: rows), mock.patch.object(c, "peak_check", lambda project, primary: None), mock.patch.object(c, "to_markdown", lambda result: ""), mock.patch("builtins.print")]
                 for p in patches:
@@ -336,10 +339,9 @@ class KnownErrors(unittest.TestCase):
                 c.command(["git"] + args, home)
             facts = {"exit_status": 2, "errors": self.ERRORS}
 
-            def correct(home, errors):
-                known_errors.write(os.path.join(home, "a.ts"), "fixed")
-                known_errors.write(os.path.join(home, "added.ts"), "")
-                return [os.path.join(home, "added.ts")]
+            def correct(home, errors, edits):
+                edits.write(os.path.join(home, "a.ts"), "fixed")
+                edits.write(os.path.join(home, "added.ts"), "")
 
             def compiler(args, cwd):
                 corrected = known_errors.read(os.path.join(home, "a.ts")) == "fixed"
@@ -355,7 +357,7 @@ class KnownErrors(unittest.TestCase):
             for p in patches:
                 p.start()
             try:
-                return known_errors.measure({"name": "fake", "directory": ".", "config": "tsconfig.json", "config_from": None}), seen
+                return known_errors.measure({"name": "fake", "directory": ".", "config": "tsconfig.json", "config_from": None}, mock.Mock()), seen
             finally:
                 for p in patches:
                     p.stop()
@@ -400,7 +402,7 @@ class KnownErrors(unittest.TestCase):
             for text in ("nothing", "old old"):
                 known_errors.write(path, text)
                 with self.assertRaisesRegex(c.Stop, "cannot correct a.ts"):
-                    known_errors.replace(path, "old", "new")
+                    known_errors.replace(known_errors.Edits(), path, "old", "new")
                 self.assertEqual(known_errors.read(path), text)
 
 

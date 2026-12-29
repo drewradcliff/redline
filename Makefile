@@ -16,6 +16,7 @@ repair-tools:
 
 build:
 	@mkdir -p build
+	@rm -f build/built-from.json
 	$(BLOOD) build redline.main -o build/redline
 	$(BLOOD) build redline.generate.main -o build/generate-project
 
@@ -34,17 +35,24 @@ verify: check test e2e
 # Measures the reference projects that the TypeScript fixture must resemble. Never part of a
 # benchmark. Downloads them the first time; see docs/calibration.md. CALIBRATE=--allow-busy
 # measures without waiting for a quiet machine.
-.PHONY: calibrate calibrate-errors test-calibrate
-calibrate: build
+.PHONY: calibrate calibrate-errors test-calibrate noted-build
+calibrate: noted-build
 	python3 -I calibration/calibrate.py fetch
 	python3 -I calibration/calibrate.py measure $(CALIBRATE)
 
+# The same build, with a note of what it was made from. A result refuses other sources than those.
+noted-build:
+	BLOOD='$(BLOOD)' python3 -I -B calibration/calibrate.py building
+	$(MAKE) build
+	BLOOD='$(BLOOD)' python3 -I -B calibration/calibrate.py built
+
 # How much the references' known compiler errors change the result. Run `make calibrate` first.
-calibrate-errors: build
-	python3 -B calibration/known_errors.py $(CALIBRATE)
+calibrate-errors: noted-build
+	python3 -I -B calibration/known_errors.py $(CALIBRATE)
 
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
+	python3 -B calibration/test_provenance.py
 
 # The held-out reference, Tailwind CSS: installs it once, then runs its tests without a network and
 # requires the recorded outcomes. Never times or measures anything; see docs/calibration.md.
