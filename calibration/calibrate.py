@@ -51,6 +51,8 @@ KINDS = (("plain", []), ("diagnostics", ["--extendedDiagnostics"]))
 OUTPUT = ["--pretty", "false"]
 GENERATIONS = 3
 PEAK_FACTOR = 1.5
+# How the pinned compiler exits when it reports errors in a project that writes no output.
+WITH_ERRORS = 2
 TIMEOUT_S = 300
 QUIET_WAIT_S = 600
 
@@ -82,6 +84,25 @@ def program(path):
     sys.modules[module.__name__] = module
     exec(compile(data, at, "exec", dont_inherit=True), module.__dict__)
     return module
+
+
+def in_place(home, path):
+    """Whether PATH is below HOME without a link on the way, HOME included. PATH may be a link itself."""
+    at = os.path.dirname(path)
+    return not os.path.islink(home) and os.path.realpath(at) == os.path.normpath(os.path.join(os.path.realpath(home), os.path.relpath(at, home)))
+
+
+def replace_file(path, data):
+    """Puts a file there in one step. It writes only to a new file of its own, so never through a link."""
+    handle, new = tempfile.mkstemp(prefix=".redline-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(handle, "wb") as f:
+            f.write(data)
+        os.chmod(new, 0o644)
+        os.replace(new, path)
+    except BaseException:
+        os.remove(new)
+        raise
 
 
 def sha256_file(path):
@@ -275,6 +296,9 @@ def check_reference(ref):
     home = os.path.join(STATE, ref["name"])
     if not os.path.exists(os.path.join(STATE, ref["name"] + ".installed.json")):
         raise Stop("%s is not installed: use `make calibrate`" % ref["name"])
+    # Before Git starts: `git status` writes to the index, wherever a link leads.
+    if not os.path.isdir(os.path.join(home, ".git")) or not in_place(home, os.path.join(home, ".git", "index")):
+        raise Stop("%s is not a directory of its own with its own .git: delete .toolchain/calibration/%s*" % (ref["name"], ref["name"]))
     if command(["git", "rev-parse", "HEAD"], home).strip() != ref["commit"]:
         raise Stop("%s is not at the pinned commit" % ref["name"])
     if command(["git", "status", "--porcelain", "--untracked-files=no"], home).strip() or unlike_commit(home, ref["commit"]):
@@ -282,7 +306,11 @@ def check_reference(ref):
     if sha256_file(os.path.join(home, ref["lockfile"])) != ref["lockfile_sha256"]:
         raise Stop("%s: the lockfile is not the pinned one" % ref["name"])
     if ref["config_from"]:
-        shutil.copyfile(os.path.join(HERE, ref["config_from"]), os.path.join(home, ref["directory"], ref["config"]))
+        path = os.path.join(home, ref["directory"], ref["config"])
+        if not in_place(home, path) or os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+            raise Stop("%s: %s is not a file of its own. Nothing was written there" % (ref["name"], ref["config"]))
+        with open(os.path.join(HERE, ref["config_from"]), "rb") as f:
+            replace_file(path, f.read())
     return home
 
 
@@ -550,6 +578,10 @@ def statistics(values):
     return {"count": len(values), "median": middle, "min": min(values), "max": max(values), "mad": median([abs(v - middle) for v in values])}
 
 
+def generator_cost(runs):
+    return {"cpu_ns": statistics([r["user_cpu_ns"] + r["system_cpu_ns"] for r in runs]), "wall_ns": statistics([r["wall_ns"] for r in runs]), "peak_rss_bytes": statistics([r["peak_rss_bytes"] for r in runs])}
+
+
 def generate(into):
     """Writes the project with build/generate-project several times. Each must be the recorded one.
     Returns the first, and what the generator reported and cost."""
@@ -565,8 +597,7 @@ def generate(into):
             shutil.rmtree(home)
     if any(r != reports[0] for r in reports):
         raise Stop("the generator did not make the same project every time")
-    return os.path.join(into, "generated-0"), dict(reports[0], runs=runs, cpu_ns=statistics([r["user_cpu_ns"] + r["system_cpu_ns"] for r in runs]),
-                                                   wall_ns=statistics([r["wall_ns"] for r in runs]), peak_rss_bytes=statistics([r["peak_rss_bytes"] for r in runs]))
+    return os.path.join(into, "generated-0"), dict(reports[0], runs=runs, **generator_cost(runs))
 
 
 GENERATED = {"name": "generated", "role": "candidate", "directory": "repo", "config": "tsconfig.json"}
@@ -611,21 +642,23 @@ def require_expected(ref, facts):
                       else "If its files were changed, delete .toolchain/calibration/%s* to install it again." % ref["name"]))
 
 
+def turns(projects):
+    """(kind, its arguments, round, project) of every timed run, in order. Round 0 is the warmup."""
+    return [(kind, extra, n, project) for kind, extra in KINDS for n in range(1 + RUNS) for project in (projects[::-1] if n % 2 else projects)]
+
+
 def time_in_turn(described):
     """Runs the compiler on every project in turn, in the opposite order every other round, so that
     heat and other work affect all of them alike. Returns each project's runs."""
-    runs, order = {ref["name"]: [] for ref, _ in described}, 0
-    for kind, extra in KINDS:
-        for n in range(1 + RUNS):
-            for ref, (args, cwd, facts, _, _) in (described[::-1] if n % 2 else described):
-                sample, text = run(args + extra, cwd)
-                require_answer("%s, timed" % ref["name"], sample, text, facts["exit_status"], facts["errors"])
-                if extra:
-                    sample.update(parse_diagnostics(text))
-                    if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):
-                        raise Stop("%s: a timed run counted differently" % ref["name"])
-                runs[ref["name"]].append(dict(kind=kind, warmup=n == 0, order=order, **sample))
-                order += 1
+    runs = {ref["name"]: [] for ref, _ in described}
+    for order, (kind, extra, n, (ref, (args, cwd, facts, _, _))) in enumerate(turns(described)):
+        sample, text = run(args + extra, cwd)
+        require_answer("%s, timed" % ref["name"], sample, text, facts["exit_status"], facts["errors"])
+        if extra:
+            sample.update(parse_diagnostics(text))
+            if any(sample[k] != facts[k] for k in ("files", "lines", "symbols", "types", "instantiations")):
+                raise Stop("%s: a timed run counted differently" % ref["name"])
+        runs[ref["name"]].append(dict(kind=kind, warmup=n == 0, order=order, **sample))
     return runs
 
 
@@ -727,15 +760,21 @@ def compared(projects):
             "generated_passes": all(row["within"] for row in against["generated"])}
 
 
+def warnings_about(host, allow_busy):
+    return [BUSY] * allow_busy + [LOW_POWER] * (host["power_source"] == "battery" or host["power_mode"] == "low_power")
+
+
+def settings(allow_busy):
+    """A result with other ones is not comparable, so changing any of them needs a new schema."""
+    return {"allow_busy": allow_busy, "rounds": RUNS, "warmup_rounds": 1, "generations": GENERATIONS, "timeout_s": TIMEOUT_S, "quiet_wait_s": QUIET_WAIT_S,
+            "arguments": OUTPUT, "variants": [{"kind": kind, "arguments": extra} for kind, extra in KINDS]}
+
+
 def measure(allow_busy):
     provenance = program("calibration/provenance.py")
     # Before waiting, because reading every installed file is work too.
-    record = provenance.Record("calibration", {"allow_busy": allow_busy, "rounds": RUNS, "warmup_rounds": 1, "generations": GENERATIONS, "timeout_s": TIMEOUT_S, "quiet_wait_s": QUIET_WAIT_S,
-                                               "arguments": OUTPUT, "variants": [{"kind": kind, "arguments": extra} for kind, extra in KINDS]})
+    record = provenance.Record("calibration", settings(allow_busy))
     host, load_at_start = wait_until_quiet(allow_busy)
-    warnings = [BUSY] * allow_busy
-    if host["power_source"] == "battery" or host["power_mode"] == "low_power":
-        warnings.append(LOW_POWER)
     # The generated project is measured next to the primary reference.
     primary, *others = load("references.json")["references"]
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
@@ -754,7 +793,7 @@ def measure(allow_busy):
     result = {
         "schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),
-        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": load_at_end, "warnings": warnings,
+        "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": load_at_end, "warnings": warnings_about(host, allow_busy),
         "provenance": record.finish(), "generator": generator, "projects": projects,
     }
     result.update(compared(projects))

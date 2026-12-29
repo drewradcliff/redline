@@ -56,9 +56,9 @@ class Edits(collections.OrderedDict):
     """{path: text} of every file that a correction writes, noted before it is written, with what was
     there. So a correction that stops halfway can be undone too."""
 
-    def __init__(self):
+    def __init__(self, home):
         super().__init__()
-        self.originals = {}
+        self.home, self.originals = home, {}
 
     def write(self, path, text):
         if path not in self:
@@ -71,6 +71,8 @@ class Edits(collections.OrderedDict):
 
     def undo(self):
         for path, data in self.originals.items():
+            if not c.in_place(self.home, path):
+                continue  # A directory became a link. What it leads to is not touched, and the check that follows fails.
             if os.path.islink(path) or data is None and os.path.lexists(path):
                 os.remove(path)
             if data is None:
@@ -160,7 +162,8 @@ def measure(ref, record):
     args, cwd, expected, _, _ = c.describe(ref)
     if c.differences(expected, c.load("expected", ref["name"] + ".json")):
         raise c.Stop("%s is not the project that was calibrated: run `make calibrate`" % ref["name"])
-    home, edits, runs, facts = os.path.join(c.STATE, ref["name"]), Edits(), [], {}
+    home, runs, facts = os.path.join(c.STATE, ref["name"]), [], {}
+    edits = Edits(home)
 
     def put_back():
         try:
@@ -218,17 +221,18 @@ def problem(result):
         wrong = v.mismatch({k: x for k, x in result.items() if k != "provenance"}, spec, "result") or p.origin_problem(result, "known-errors")
         if wrong:
             return wrong
-        settings = result["provenance"]["settings"]
-        if result["allowed_busy"] != settings["allow_busy"]:
+        if result["provenance"]["settings"] != settings(result["allowed_busy"]):
             return "the settings are not those of the record"
         for project in result["projects"]:
             runs, versions = project["runs"], project["versions"]
-            want = [(KINDS[corrected], off, n < settings["warmup_rounds"]) for n in range(settings["warmup_rounds"] + settings["rounds"]) for corrected in ((False, True) if n % 2 else (True, False)) for off in (False, True)]
+            want = [(KINDS[corrected], off, n == 0) for n in range(1 + ROUNDS) for corrected in ((False, True) if n % 2 else (True, False)) for off in (False, True)]
             if [(r["kind"], r["declaration_off"], r["warmup"]) for r in runs] != want:
                 return "%s does not have every run in its order" % project["name"]
-            if len({(r["kind"], r["exit_status"]) for r in runs}) != len(KINDS) or any(r["exit_status"] for r in runs if r["kind"] == KINDS[True]):
+            if any(r["exit_status"] != (0 if r["kind"] == KINDS[True] else c.WITH_ERRORS) for r in runs):
                 return "%s: a run did not exit as its version should" % project["name"]
-            if len(versions) != len(KINDS) or versions != versions_of(runs, versions, versions[0]["errors"]):
+            if len(versions) != len(KINDS) or not versions[0]["errors"] or not all(x[k] for x in versions for k in ("lines", "types", "instantiations", "live_heap_bytes")) or not all(x[k]["median"] for x in versions for k in ("cpu_ns", "cpu_ns_declaration_off")):
+                return "%s: a figure that cannot be zero is" % project["name"]
+            if versions != versions_of(runs, versions, versions[0]["errors"]):
                 return "%s: the summary does not follow from the runs" % project["name"]
     except (AttributeError, KeyError, TypeError, IndexError):
         return "a part is missing or of another kind"
@@ -260,6 +264,12 @@ def show(path):
     print(to_markdown(result))
 
 
+def settings(allow_busy):
+    """A result with other ones is not comparable, so changing any of them needs a new schema."""
+    return {"allow_busy": allow_busy, "rounds": ROUNDS, "warmup_rounds": 1, "generations": None, "timeout_s": c.TIMEOUT_S, "quiet_wait_s": c.QUIET_WAIT_S, "arguments": c.OUTPUT,
+            "variants": [{"kind": kind, "arguments": extra} for kind in KINDS for extra in ([], DECLARATION_OFF)]}
+
+
 def main(args):
     if len(args) == 2 and args[0] == "show":
         show(args[1])
@@ -269,8 +279,7 @@ def main(args):
         return 2
     provenance = c.program("calibration/provenance.py")
     # Before waiting, because reading every installed file is work too.
-    record = provenance.Record("known-errors", {"allow_busy": bool(args), "rounds": ROUNDS, "warmup_rounds": 1, "generations": None, "timeout_s": c.TIMEOUT_S, "quiet_wait_s": c.QUIET_WAIT_S, "arguments": c.OUTPUT,
-                                                "variants": [{"kind": kind, "arguments": extra} for kind in KINDS for extra in ([], DECLARATION_OFF)]})
+    record = provenance.Record("known-errors", settings(bool(args)))
     host, load = c.wait_until_quiet(bool(args))
     projects = [measure(ref, record) for ref in c.load("references.json")["references"]]
     result = {"schema": SCHEMA, "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "host": host, "typescript": "7.1.2", "node": "24.24.0", "python": platform.python_version(),

@@ -230,7 +230,8 @@ PROBLEM = {"calibration": p.calibration_problem, "known-errors": known_errors.pr
 
 class Real(unittest.TestCase):
     def each(self, cases, check):
-        """CHECK for every case, each in a copy of its own, several at a time."""
+        """CHECK for every case, each in a copy of its own, several at a time. They share this process, so
+        CHECK must not patch or change a module."""
         def one(case):
             with tempfile.TemporaryDirectory() as tmp:
                 place = os.path.join(os.path.realpath(tmp), "place")
@@ -491,7 +492,7 @@ class References(Real):
         ("mkdir -p E/apps/desktop/node_modules/x; echo > E/apps/desktop/node_modules/x/a.js", "where its lockfile has none: apps/desktop/node_modules"), ("mkdir -p P/packages/node_modules; echo > P/packages/node_modules/a.js", "where its lockfile has none"),
         ("ln -s /usr E/node_modules/out", "leads out"), ("ln -s ../../../../.. E/node_modules/out", "leads out"), ("ln -s ../.git/config E/node_modules/out", "leads out"), ("ln -s $PWD/E/node_modules/.pnpm E/node_modules/same", "leads out"),
         ("mv P/node_modules P/packages/core/node_modules; ln -s packages/core/node_modules P/node_modules", "not a directory with packages"), ("rm -rf P/node_modules", "not a directory with packages"), ("mkfifo P/node_modules/pipe", "neither a file"),
-        ("echo x > E/apps/web/src/more.ts", "not in the pinned commit: apps/web/src/more.ts"), ("echo x > E/apps/web/src/hidden.ts", "not in the pinned commit"), ("mv P/.git P/git; ln -s git P/.git", "not in the pinned commit"),
+        ("echo x > E/apps/web/src/more.ts", "not in the pinned commit: apps/web/src/more.ts"), ("echo x > E/apps/web/src/hidden.ts", "not in the pinned commit"), ("mv P/.git P/git; ln -s git P/.git", "directory of its own"),
         ("cd E; git update-index --assume-unchanged .gitignore; echo >> .gitignore", "changed files"), ("cd E; git update-index --skip-worktree pnpm-lock.yaml; echo >> pnpm-lock.yaml", "changed files"),
         ("mv P/ .toolchain/moved; ln -s ../moved .toolchain/calibration/playwright", "directory of its own"), ("sed -i.old 's/v1.66.1/v1.66.2/' calibration/references.json; rm calibration/references.json.old", "not installed as references.json says"),
         ("ln -s main.blood src/link.blood", "include a link: src/link.blood"), ("mv src real; ln -s real src", "include a link: src"), ("rm calibration/expected/playwright.json", "missing: calibration/expected/playwright.json"), ("rm -rf .git", "git failed|Git checkout"),
@@ -549,9 +550,7 @@ class Corrections(Real):
             self.assertEqual(isinstance(said, dict), harmless, said)
             if not harmless:
                 self.assertRegex(said, "changed during the measurement|different errors|exited with|index.lock|No such file")
-            with mock.patch.object(c, "ROOT", at.root):
-                pinned = git(os.path.join(at.place, "origin", "element-web"), "rev-parse", "HEAD")
-                self.assertEqual(c.unlike_commit(home, pinned), [])
+            self.assertEqual(c.unlike_commit(home, git(os.path.join(at.place, "origin", "element-web"), "rev-parse", "HEAD")), [])
             self.assertFalse(os.path.exists(home + "/apps/web/@types/redline.d.ts"))
             self.assertEqual(sha256(home + "/apps/web/tsconfig.redline.json"), sha256(at.at("calibration/element-web.tsconfig.json")))
         # Start 3 is the first run of the corrected version and 4 the last before the next correction.
@@ -561,7 +560,7 @@ class Corrections(Real):
         def check(at, _):
             home = os.path.join(at.state, "element-web")
             before = p.tree(home, "it")
-            edits = known_errors.Edits()
+            edits = known_errors.Edits(home)
             write(os.path.join(home, "apps/web/tsconfig.redline.json"), "{}")
             with self.assertRaisesRegex(c.Stop, "cannot correct tsconfig.redline.json"):
                 known_errors.correct_element_web(home, [], edits)
@@ -570,6 +569,73 @@ class Corrections(Real):
             after = p.tree(home, "it")
             self.assertEqual({x for x in set(before) | set(after) if before.get(x) != after.get(x)}, {"apps/web/tsconfig.redline.json"})
         self.each([None], check)
+
+
+class Links(Real):
+    """Something of the user's that a link leads to. Nothing may write there."""
+
+    def test_the_configuration_is_never_written_through_a_link(self):
+        def check(at, case):
+            what, kind = case
+            home, outside = os.path.join(at.state, "element-web"), os.path.join(at.place, "outside")
+            config = home + "/apps/web/tsconfig.redline.json"
+            if what in ("file", "hard link", "dangling"):
+                os.remove(config)
+                write(outside + "/kept", "mine\n")
+                os.link(outside + "/kept", config) if what == "hard link" else os.symlink(outside + ("/kept" if what == "file" else "/new"), config)
+            else:
+                linked = {"directory": home + "/apps/web", "parent": home + "/apps", "reference": home, "git": home + "/.git"}[what]
+                write(config, "mine\n")
+                os.rename(linked, outside)
+                os.symlink(outside, linked)
+            before = p.tree(outside, "it", skip=None)
+            if what == "hard link":
+                # It gets a file of its own, so the other name keeps what it had.
+                self.assertIsInstance(self.result(at, kind), dict)
+            else:
+                self.refused(at, kind, "not a file of its own|changed files|directory of its own")
+            self.assertEqual(p.tree(outside, "it", skip=None), before)
+        self.each([(what, "calibration") for what in ("file", "hard link", "dangling", "directory", "parent", "reference", "git")] + [("file", "known-errors"), ("reference", "known-errors")], check)
+
+    def test_a_result_and_a_build_note_are_never_written_through_a_link(self):
+        def check(at, kind):
+            outside = os.path.join(at.place, "kept")
+            write(outside, "mine\n")
+            os.makedirs(at.at("results"), exist_ok=True)
+            links = ["results/%s.json.new" % kind, "build/building.json", "build/built-from.json"]
+            for path in links:
+                if os.path.lexists(at.at(path)):
+                    os.remove(at.at(path))
+                os.symlink(outside, at.at(path))
+            done = at.start(["make", MAKE[kind], "CALIBRATE=--allow-busy"])
+            result = at.at("results/%s.json" % kind)
+            self.assertTrue(os.path.exists(result), done.stderr)
+            os.remove(result)
+            os.symlink(outside, result)
+            at.start(["make", MAKE[kind], "CALIBRATE=--allow-busy"])
+            self.assertFalse(os.path.islink(result))
+            self.assertEqual(sorted(os.listdir(at.at("results"))), ["%s.json" % kind, "%s.json.new" % kind])
+            with open(outside) as f:
+                self.assertEqual(f.read(), "mine\n")
+        self.each(MAKE, check)
+
+    def test_undoing_does_not_follow_a_directory_that_became_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, outside = os.path.join(tmp, "home"), os.path.join(tmp, "outside")
+            write(home + "/src/a.ts", "old")
+            edits = known_errors.Edits(home)
+            edits.write(home + "/src/a.ts", "new")
+            os.rename(home + "/src", outside)
+            os.symlink(outside, home + "/src")
+            edits.undo()
+            self.assertEqual(known_errors.read(outside + "/a.ts"), "new")
+
+    def test_a_failed_replacement_leaves_the_older_file_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp + "/a", "old")
+            with mock.patch.object(c.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+                c.replace_file(tmp + "/a", b"new")
+            self.assertEqual((os.listdir(tmp), known_errors.read(tmp + "/a")), (["a"], "old"))
 
 
 class Results(Real):
@@ -599,10 +665,56 @@ class Results(Real):
             shown = at.python(PROGRAM[kind][0], "show", path)
             self.assertEqual((shown.returncode, shown.stdout), (1, ""))
             self.assertRegex(shown.stderr, "not a sound")
-            # What only this machine can know.
-            for value, words, wrong in (("CPU of alice", {"alice"}, True), ("CPU of malice", {"alice"}, False), ("see /home", set(), True)):
-                with mock.patch.object(p.v, "private_words", lambda: words):
-                    self.assertEqual(p.private_problem(altered(value, "host", "cpu_model")) is not None, wrong)
+        self.each(MAKE, check)
+
+    def test_what_only_this_machine_can_know(self):
+        for value, words, wrong in (("CPU of alice", {"alice"}, True), ("CPU of malice", {"alice"}, False), ("see /home", set(), True)):
+            result = {"host": dict(HOST, cpu_model=value), "python": "3.9", "provenance": {"source": {"changed": []}}}
+            with mock.patch.object(p.v, "private_words", lambda: words):
+                self.assertEqual(p.private_problem(result) is not None, wrong)
+
+    def test_show_refuses_evidence_that_is_missing_or_contradicts_itself(self):
+        def swap_orders(r):
+            first, second = r["projects"][0]["runs"][0], r["projects"][1]["runs"][0]
+            first["order"], second["order"] = second["order"], first["order"]
+
+        def fail_all(r, status):
+            for q in r["projects"]:
+                for run in q["runs"]:
+                    if run["exit_status"]:
+                        run["exit_status"] = status
+        origin = lambda r: r["provenance"]
+        both = {
+            "no projects": lambda r: (r["projects"].clear(), origin(r)["projects"].clear()), "projects in another order": lambda r: (r["projects"].reverse(), origin(r)["projects"].reverse()),
+            "one project less": lambda r: (r["projects"].pop(), origin(r)["projects"].pop()), "another project": lambda r: (r["projects"][0].update(name="other"), origin(r)["projects"][0].update(name="other")),
+            "another commit": lambda r: (r["projects"][0].update({"commit": "1" * 40} if "commit" in r["projects"][0] else {}), origin(r)["projects"][0].update(commit="1" * 40)),
+            "no variants": lambda r: origin(r)["settings"]["variants"].clear(), "a variant without its arguments": lambda r: origin(r)["settings"]["variants"][1]["arguments"].clear(), "no arguments": lambda r: origin(r)["settings"]["arguments"].clear(),
+            "another time limit": lambda r: origin(r)["settings"].update(timeout_s=1), "no installed packages": lambda r: origin(r)["projects"][0]["installed"]["roots"].clear(), "no installed files": lambda r: origin(r)["projects"][-1]["installed"].update(files=0),
+            "no configuration": lambda r: origin(r)["projects"][0]["config"].clear(), "errors but another exit": lambda r: fail_all(r, 1), "errors but a clean exit": lambda r: fail_all(r, 0), "no runs": lambda r: r["projects"][0]["runs"].clear(),
+            "runs in another order": lambda r: r["projects"][0]["runs"].reverse(),
+        }
+        cases = {
+            "calibration": dict(both, **{
+                "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": lambda r: r["generator"].update(peak_rss_bytes=None),
+                "a failed generation": lambda r: r["generator"]["runs"][0].update(exit_status=1), "one generation less": lambda r: r["generator"]["runs"].pop(), "another role": lambda r: r["projects"][1].update(role="primary"), "errors not counted": lambda r: r["projects"][0].update(known_errors=0),
+                "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear()}),
+            "known-errors": dict(both, **{
+                "no corrected files": lambda r: origin(r)["projects"][0]["corrections"]["files"].clear(), "no known errors": lambda r: r["projects"][0]["versions"][0].update(errors=0), "no types": lambda r: r["projects"][0]["versions"][1].update(types=0),
+                "corrected but with errors": lambda r: [run.update(exit_status=2) for run in r["projects"][0]["runs"]]}),
+        }
+
+        def check(at, kind):
+            whole = self.result(at, kind, make=True)
+            show = lambda: at.python(PROGRAM[kind][0], "show", "results/%s.json" % kind)
+            self.assertEqual(show().returncode, 0)
+            for name, change in cases[kind].items():
+                result = copy.deepcopy(whole)
+                change(result)
+                self.assertNotEqual(result, whole, name)
+                write(at.at("results/%s.json" % kind), json.dumps(result))
+                shown = show()
+                self.assertEqual((shown.returncode, shown.stdout), (1, ""), name)
+                self.assertRegex(shown.stderr, "not a sound", name)
         self.each(MAKE, check)
 
     # They stay as they are, and none is added without its origin.
@@ -644,11 +756,10 @@ class Results(Real):
                              "corrections": {"files": ["a.ts"], "sha256": digest} if kind == "known-errors" else None} for q in result["projects"]]
                 for q, about in zip(result["projects"], projects):
                     about["lockfile_sha256"] = q.get("lockfile_sha256", about["lockfile_sha256"])
-                variants = [{"kind": k, "arguments": a} for k, a in c.KINDS] if kind == "calibration" else [{"kind": k, "arguments": a} for k in known_errors.KINDS for a in ([], known_errors.DECLARATION_OFF)]
                 result.update(schema=c.SCHEMA if kind == "calibration" else known_errors.SCHEMA, date="2026-12-25", node="24.24.0", python="3.9.6", provenance={
                     "source": {"commit": "b" * 40, "source_tree": "c" * 40, "changed_files": False, "changed": [], "added_files": False}, "build": None, "files": {path: digest for path in p.MEASURING[kind]},
                     "executables": {path: digest for path in p.STARTED[kind] + ("typescript/lib/tsc",)}, "tools": {"typescript": {"version": "7.1.2", "sha256": digest}, "node": {"version": "24.24.0", "sha256": digest}}, "projects": projects,
-                    "settings": {"allow_busy": False, "rounds": c.RUNS if kind == "calibration" else known_errors.ROUNDS, "warmup_rounds": 1, "generations": c.GENERATIONS if kind == "calibration" else None, "timeout_s": 300, "quiet_wait_s": 600, "arguments": c.OUTPUT, "variants": variants}})
+                    "settings": (c if kind == "calibration" else known_errors).settings(False)})
                 self.assertIsNone(PROBLEM[kind](result))
 
     def test_a_compiler_configuration_with_comments(self):

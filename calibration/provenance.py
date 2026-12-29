@@ -29,6 +29,9 @@ BUILT_FROM = ("src", "package.blood", "Makefile")
 BINARIES = ("build/redline", "build/generate-project")
 STARTED = {"calibration": BINARIES, "known-errors": BINARIES[:1]}
 BUILDING, BUILT = os.path.join("build", "building.json"), os.path.join("build", "built-from.json")
+# The projects of each kind of result, in its order.
+PROJECTS = {"calibration": ["element-web", "generated", "playwright"], "known-errors": ["element-web", "playwright"]}
+ROLES = {"element-web": "primary", "generated": "candidate", "playwright": "second opinion"}
 TOOLS = {"typescript": c.TYPESCRIPT, "node": c.NODE}
 # What a package manager writes that depends on the place and time of the installation, as in
 # held_out.py. A change to it is noticed, but the published digest leaves it out.
@@ -125,8 +128,7 @@ def ingredients():
 
 def save(path, value):
     os.makedirs(os.path.join(c.ROOT, "build"), exist_ok=True)
-    with open(os.path.join(c.ROOT, path), "w", encoding="utf-8") as f:
-        json.dump(value, f)
+    c.replace_file(os.path.join(c.ROOT, path), json.dumps(value).encode("ascii"))
 
 
 def saved(path):
@@ -473,11 +475,45 @@ def origin_problem(result, kind):
         return "it names a changed file that is not one of Redline's"
     if any(origin["tools"][name]["version"] != result[name] for name in TOOLS):
         return "the tools are not those of the record"
+    if not [p["name"] for p in origin["projects"]] == [p["name"] for p in result["projects"]] == PROJECTS[kind]:
+        return "the projects are not the intended ones in their order"
+    build_ = origin["build"]
+    if build_ and build_["compiler"]["overridden"] and build_["compiler"]["version"]:
+        return "it names a version for a compiler that is not the pinned one"
     for p in origin["projects"]:
+        if p["installed"] and ("node_modules" not in p["installed"]["roots"] or p["installed"]["roots"] != sorted(set(p["installed"]["roots"])) or any(not root.endswith("node_modules") for root in p["installed"]["roots"]) or not p["installed"]["files"]):
+            return "what is installed for %s is not recorded" % p["name"]
+        if p["corrections"] and not p["corrections"]["files"]:
+            return "no corrected file is recorded for %s" % p["name"]
         if not p["config"] or (p["name"] == "generated") == bool(p["installed"]) or bool(p["installed"]) != bool(p["lockfile_sha256"]) or bool(p["installed"]) == bool(p["packages_sha256"]) or (kind == "known-errors") != bool(p["corrections"]):
             return "what is recorded about %s is incomplete" % p["name"]
-    if [p["name"] for p in origin["projects"]] != [p["name"] for p in result["projects"]]:
-        return "the projects are not those of the record"
+    return pins_problem(origin)
+
+
+def pins_problem(origin):
+    """The projects are the pinned ones, when the pins are still those that were used."""
+    if origin["files"]["calibration/references.json"] != c.sha256_file(os.path.join(c.HERE, "references.json")):
+        return None
+    pinned = {ref["name"]: ref for ref in c.load("references.json")["references"]}
+    if any((p["commit"], p["lockfile_sha256"]) != (pinned[p["name"]]["commit"], pinned[p["name"]]["lockfile_sha256"]) for p in origin["projects"] if p["name"] in pinned):
+        return "a project is not the pinned one"
+    return None
+
+
+def shape_problem(p):
+    """What is shown about a project's code but has no raw runs has to agree with itself."""
+    code, graph = p["complexity"], p["topology"]
+    if not all(code[k] for k in COUNTS) or (sum(code["files_by_origin"].values()), sum(code["lines_by_origin"].values())) != (code["files"], code["lines"]):
+        return "the files do not add up"
+    if (code["types_per_1000_lines"], code["instantiations_per_1000_lines"]) != (1000 * code["types"] / code["lines"], 1000 * code["instantiations"] / code["lines"]):
+        return "the complexity does not follow from the counts"
+    if not graph["source_files"] or graph["source_files"] + graph["test_files"] != graph["files"] or not graph["files_in_cycles_percent"] <= 100:
+        return "the graph's files do not add up"
+    for key in ("imports_per_source_file", "importers_per_source_file", "affected_by_changing_a_source_file"):
+        if sum(count for _, count in graph[key]["distribution"]) != graph["source_files"] or graph[key] != json.loads(json.dumps(c.spread([value for value, count in graph[key]["distribution"] for _ in range(count)]))):
+            return "%s does not follow from its distribution" % key
+    if graph["affected_median_percent"] != 100 * graph["affected_by_changing_a_source_file"]["median"] / graph["files"]:
+        return "the affected files do not follow from their distribution"
     return None
 
 
@@ -496,34 +532,33 @@ def calibration_problem(result):
         wrong = v.mismatch(plain, CALIBRATION, "result") or origin_problem(result, "calibration")
         if wrong:
             return wrong
-        settings, orders = result["provenance"]["settings"], []
-        if (result["runs_per_kind"], c.BUSY in result["warnings"], len(result["generator"]["runs"])) != (settings["rounds"], settings["allow_busy"], settings["generations"]):
+        settings = result["provenance"]["settings"]
+        if settings != c.settings(settings["allow_busy"]) or result["runs_per_kind"] != settings["rounds"] or result["warnings"] != c.warnings_about(result["host"], settings["allow_busy"]):
             return "the settings are not those of the record"
-        if not result["generator"]["expected"] or [x["kind"] for x in settings["variants"]] != [kind for kind, _ in c.KINDS]:
-            return "the generated project or the variants are not the expected ones"
+        generator, turns = result["generator"], list(enumerate(c.turns(PROJECTS["calibration"])))
         for p, about in zip(result["projects"], result["provenance"]["projects"]):
-            if (p["commit"], p["lockfile_sha256"]) != (about["commit"], about["lockfile_sha256"]) or not p["complexity"]["lines"]:
+            if (p["role"], p["commit"], p["lockfile_sha256"]) != (ROLES[p["name"]], about["commit"], about["lockfile_sha256"]) or p["name"] == "generated" and p["known_errors"]:
                 return "%s is not the project of the record" % p["name"]
-            for kind, _ in c.KINDS:
-                runs = [r for r in p["runs"] if r["kind"] == kind]
-                more = {} if kind == "plain" else {k: v.WHOLE for k in tuple(c.COUNTS.values()) + tuple(c.TIMES.values())}
-                wrong = v.mismatch(runs, [dict(SAMPLE, kind=v.WORDS, warmup=v.BOOLEAN, order=v.WHOLE, **more)], "%s, %s runs" % (p["name"], kind))
+            more = dict.fromkeys(tuple(c.COUNTS.values()) + tuple(c.TIMES.values()), v.WHOLE)
+            for run in p["runs"]:
+                wrong = v.mismatch(run, dict(SAMPLE, kind=v.WORDS, warmup=v.BOOLEAN, order=v.WHOLE, **(more if run["kind"] == "diagnostics" else {})), "a run of %s" % p["name"])
                 if wrong:
                     return wrong
-                if [r["warmup"] for r in runs] != [True] * settings["warmup_rounds"] + [False] * settings["rounds"]:
-                    return "%s does not have every run" % p["name"]
-                if more and any(r[k] != p["complexity"][k] for r in runs for k in COUNTS):
+                if run["kind"] == "diagnostics" and any(run[k] != p["complexity"][k] for k in COUNTS):
                     return "%s: a run counted differently" % p["name"]
-            if len(p["runs"]) != len(c.KINDS) * (settings["warmup_rounds"] + settings["rounds"]) or len({r["exit_status"] for r in p["runs"]}) != 1:
-                return "%s has runs of another kind or outcome" % p["name"]
-            orders += [r["order"] for r in p["runs"]]
-            if p["cost"] != c.cost_of(p["runs"], p["complexity"]["lines"]):
+                if run["exit_status"] != (c.WITH_ERRORS if p["known_errors"] else 0):
+                    return "%s: a run did not exit as it should" % p["name"]
+            if [(r["kind"], r["warmup"], r["order"]) for r in p["runs"]] != [(kind, n == 0, order) for order, (kind, _, n, name) in turns if name == p["name"]]:
+                return "%s does not have every run in its order" % p["name"]
+            wrong = shape_problem(p)
+            if wrong:
+                return "%s: %s" % (p["name"], wrong)
+            if p["cost"] != c.cost_of(p["runs"], p["complexity"]["lines"]) or not p["cost"]["wall_ns"]["median"]:
                 return "%s: the cost does not follow from the runs" % p["name"]
-        generator = result["generator"]
-        if (generator["commit"], generator["packages_sha256"]) != next((p["commit"], p["packages_sha256"]) for p in result["provenance"]["projects"] if p["name"] == "generated"):
+        if (generator["commit"], generator["packages_sha256"]) != next((p["commit"], p["packages_sha256"]) for p in result["provenance"]["projects"] if p["name"] == "generated") or not generator["expected"]:
             return "the generated project is not that of the record"
-        if sorted(orders) != list(range(len(orders))):
-            return "the order of the runs is not whole"
+        if len(generator["runs"]) != settings["generations"] or any(r["exit_status"] for r in generator["runs"]) or {k: generator[k] for k in c.generator_cost(generator["runs"])} != c.generator_cost(generator["runs"]):
+            return "the generator's figures do not follow from its runs"
         if {k: result.get(k) for k in derived[1:]} != json.loads(json.dumps(c.compared(result["projects"]))):
             return "the comparison does not follow from the projects"
     except (AttributeError, KeyError, TypeError, StopIteration, ArithmeticError, IndexError, ValueError):
@@ -551,10 +586,4 @@ def write(name, text, problem):
     require(not wrong, "not written: %s" % wrong)
     path = os.path.join(c.ROOT, "results", name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        with open(path + ".new", "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(path + ".new", path)
-    finally:
-        if os.path.exists(path + ".new"):
-            os.remove(path + ".new")
+    c.replace_file(path, text.encode("utf-8"))

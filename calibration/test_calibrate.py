@@ -402,7 +402,7 @@ class KnownErrors(unittest.TestCase):
             for text in ("nothing", "old old"):
                 known_errors.write(path, text)
                 with self.assertRaisesRegex(c.Stop, "cannot correct a.ts"):
-                    known_errors.replace(known_errors.Edits(), path, "old", "new")
+                    known_errors.replace(known_errors.Edits(tmp), path, "old", "new")
                 self.assertEqual(known_errors.read(path), text)
 
 
