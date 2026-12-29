@@ -83,6 +83,15 @@ Needs one complete mix set from each machine, of the same source tree and compil
 
 **Variation = largest *R(n)* / smallest *R(n)* − 1.** It is the same whichever machine comes first. **Above 10%, the total must not be used to rank machines.** If some *R(n)* are above 1 and others below, the order of the machines reverses, and that is reported whatever the variation.
 
+**The tool compares only two complete acceptance mix sets that show all of this,** and otherwise says why not:
+
+- No rehearsal, and no void, incomplete or repeat set.
+- No run and no iteration in common, by file, by start and by its times. So a copy is found also after it was relabelled, re-dated or partly edited.
+- Different machine labels, and hardware that differs in model, processor, CPUs or memory. **Two machines of one model are refused too,** because the sets cannot show that they are two.
+- The same source tree, compiler, protocol and plan. Within and between the sets also the same configuration, fixture, test selection, expected results, bundle and tools.
+
+Publishing finds copies as well. A set's name has to follow from its date, machine and kind, and it has to name every earlier set of that kind.
+
 ### Failures
 
 - A run that fails or is interrupted ends the set and makes it **void**. So do changed power conditions and a machine that does not become quiet.
@@ -156,7 +165,7 @@ python3 -B validation/validate.py compare SET_A SET_B
    make check-validation
    ```
 
-   CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, which refuses sets of different source or compiler.
+   CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, under [these rules](#comparing-two-machines).
 
 A set holds a manifest and each run's untouched JSON. Every field in both must be a known one with a plain value, so a path or a name has no place to hide, and import also refuses this machine's and user's names. What a failed tool printed stays in `results/validation-logs`, which is never imported.
 

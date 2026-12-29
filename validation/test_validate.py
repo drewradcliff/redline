@@ -4,9 +4,11 @@ named. The results are a real one from a rehearsal, with other times."""
 import copy
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import tempfile
@@ -25,6 +27,7 @@ PATHS = ["test/a/t-%03d.test.ts" % n for n in range(400)]
 FAKE = {n: (n * 10, min(n, 85), hashlib.sha256("".join(p + "\n" for p in PATHS[:n]).encode()).hexdigest()) for n in v.SIZES}
 BASE = 100_000_000
 MAC = {"load_average": 1.0, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None, "linux_power": None}
+UNIQUE = itertools.count(1)
 # What a ThinkPad with Ubuntu 24.04 says on mains power.
 LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "battery": True}
 
@@ -41,7 +44,8 @@ def summarize(r):
 
 
 def result(files, warmup, iterations, duration):
-    """Every step takes `duration(step, i)` in iteration i."""
+    """Every step takes `duration(step, i)` in iteration i. Two short edits differ by a few nanoseconds
+    that cancel out, so that no two iterations are alike, as in real runs, and every total is exact."""
     r = copy.deepcopy(REAL)
     r["environment"]["load_average_before"] = 1.0
     r["configuration"].update(iterations=iterations, warmup_iterations=warmup)
@@ -49,6 +53,9 @@ def result(files, warmup, iterations, duration):
     r["iterations"] = []
     for i in range(warmup + iterations):
         steps = [{"step": s, "category": c, "duration_ns": duration(s, i)} for s, c in v.STEPS]
+        n = next(UNIQUE)
+        steps[2]["duration_ns"] += n
+        steps[4]["duration_ns"] -= n
         r["iterations"].append({"index": i, "warmup": i < warmup, "status": "completed", "steps": steps, "total_ns": sum(s["duration_ns"] for s in steps), "failure": None})
     summarize(r)
     return r
@@ -69,11 +76,11 @@ class Case(unittest.TestCase):
         name = "2026-01-01-%s-%s-%d" % (label, kind, number)
         home = os.path.join(self.tmp.name, name)
         os.mkdir(home)
-        clock = 0.0
-        manifest = {"schema": v.SCHEMA, "set": name, "kind": kind, "purpose": "acceptance", "created_at": "2026-01-01T00:00:00Z", "earlier_sets": [],
+        clock = next(UNIQUE) / 1e6
+        manifest = {"schema": v.SCHEMA, "set": name, "kind": kind, "purpose": "acceptance", "created_at": "2026-01-01T00:00:00Z", "earlier_sets": ["2026-01-01-%s-%s-%d" % (label, kind, n) for n in range(1, number)],
                     "protocol": {"warmup": settings["warmup"], "iterations": settings["iterations"], "quiet_below_load": 2.5, "quiet_wait_s": 600},
                     "source": {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64},
-                    "machine": {"label": label, "host": copy.deepcopy(REAL["environment"]["host"]), "model": "Mac16,10", "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None},
+                    "machine": {"label": label, "host": copy.deepcopy(REAL["environment"]["host"]), "model": "Mac16,10" if label == "mac-a" else label, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None},
                     "plan": plan, "attempts": [], "state": "complete", "void_reason": None}
         for p in plan[:attempts]:
             r = result(p["test_files"], settings["warmup"], settings["iterations"], lambda s, i: duration(p, s, i))
@@ -103,6 +110,16 @@ class Case(unittest.TestCase):
         edit(r)
         self.put(home, manifest, number, json.dumps(r).encode())
         self.manifest(home, manifest)
+
+    def rehearsal(self, home, m):
+        """The same set as a rehearsal, sound in itself."""
+        m["purpose"], m["earlier_sets"] = "rehearsal", []
+        m["set"] = m["set"].rsplit("-", 1)[0] + "-rehearsal"
+        self.manifest(home, m)
+        target = os.path.join(self.tmp.name, m["set"])
+        os.rename(home, target)
+        self.assertEqual(v.read_set(target)[2], [])
+        return target
 
     def assertProblem(self, home, pattern):
         problems = v.read_set(home)[2]
@@ -230,6 +247,24 @@ class Damage(Case):
             self.put(home, m, 2, f.read() + b"\n")
         self.manifest(home, m)
         self.assertProblem(home, "same moment")
+
+    def test_a_name_that_does_not_fit_and_an_earlier_set_that_is_hidden(self):
+        for n, (edit, pattern) in enumerate([(lambda m: m["machine"].update(label="mac-b"), "name does not follow"), (lambda m: m.update(created_at="2026-01-02T00:00:00Z"), "name does not follow"),
+                                             (lambda m: m["earlier_sets"].pop(), "every earlier one"), (lambda m: m["earlier_sets"].append("2026-01-01-mac-a-mix-1"), "every earlier one")]):
+            home, m = self.build(number=n + 1)
+            edit(m)
+            self.manifest(home, m)
+            self.assertProblem(home, pattern)
+
+    def test_an_iteration_that_is_there_twice(self):
+        home, m = self.build()
+        with open(os.path.join(home, "attempt-01.json")) as f:
+            copied = json.load(f)["iterations"][7]
+        def edit(r):
+            r["iterations"][7] = copied
+            summarize(r)
+        self.change(home, m, 4, edit)
+        self.assertProblem(home, "two iterations have exactly the same times")
 
     def test_malformed_documents(self):
         for n, (data, pattern) in enumerate([(b"{", "not a JSON"), (b"[]", "expected fields"), (b'{"a": 1, "a": 2}', "not a JSON"), (b'{"a": NaN}', "not a JSON"), (b"\xff", "not a JSON")]):
@@ -518,16 +553,12 @@ class Privacy(Case):
         self.manifest(home, m)
         with mock.patch.object(v, "private_words", lambda: {"zaphod"}), self.assertRaisesRegex(v.Stop, "name"):
             v.import_set(home)
-        m["purpose"] = "rehearsal"
-        self.manifest(home, m)
-        with self.assertRaisesRegex(v.Stop, "rehearsal"):
-            v.import_set(home)
+        with self.assertRaisesRegex(v.Stop, "it is a rehearsal"):
+            v.import_set(self.rehearsal(home, m))
 
     def test_published_sets_must_include_the_earlier_ones(self):
         first, _ = self.build(number=1)
-        second, m = self.build(number=2)
-        m["earlier_sets"] = [os.path.basename(first)]
-        self.manifest(second, m)
+        second, _ = self.build(number=2)
         with mock.patch.object(v, "private_words", set), mock.patch("builtins.print"):
             v.import_set(second)
             self.assertTrue(v.check_published())
@@ -585,11 +616,97 @@ class Mix(Case):
             edit(m)
             self.manifest(home, m)
             return home
-        cases = [(other(lambda m: m["source"].update(source_tree="d" * 40), "one"), "same source"), (other(lambda m: m["source"].update(compiler="blood 0.0.23"), "two"), "same source"),
-                 (other(lambda m: None, "three", "repeat"), "not a complete mix"), (a, "same machine")]
+        void, m = self.build("mix", label="four", attempts=24)
+        m.update(state="void", void_reason="interrupted while waiting for run 25")
+        self.manifest(void, m)
+        cut, m = self.build("mix", label="five", attempts=24)
+        m.update(state="in_progress")
+        self.manifest(cut, m)
+        cases = [(other(lambda m: m["source"].update(source_tree="d" * 40), "one"), "same source$"), (other(lambda m: m["source"].update(compiler="blood 0.0.23"), "two"), "same compiler$"),
+                 (other(lambda m: None, "three", "repeat"), "not a complete mix"), (void, "not a complete mix"), (cut, "not a complete mix"), (a, "the same runs"),
+                 (self.build("mix", label="mac-a", number=2)[0], "same machine"), (other(lambda m: m["machine"].update(model="Mac16,10"), "six"), "nothing shows")]
         for b, pattern in cases:
-            with self.assertRaisesRegex(v.Stop, pattern):
-                v.compare(a, b)
+            for pair in ((a, b), (b, a)):
+                with self.assertRaisesRegex(v.Stop, pattern):
+                    v.compare(*pair)
+
+    def test_rehearsals_rank_nothing(self):
+        a, b = (self.rehearsal(*self.build("mix", label=label)) for label in ("mac-a", "other"))
+        with self.assertRaisesRegex(v.Stop, "is a rehearsal"):
+            v.compare(a, b)
+        with self.assertRaisesRegex(v.Stop, "is a rehearsal"):
+            v.compare(self.build("mix", label="mac-a")[0], b)
+        # A rehearsal that is only called something else.
+        home, m = self.build("mix", label="third")
+        m["protocol"].update(v.MIX, warmup=1, iterations=1, quiet_wait_s=0)
+        del m["protocol"]["rounds"]
+        self.manifest(home, m)
+        self.assertProblem(home, "not the one in the protocol")
+
+    def copy(self, home, label, edit=lambda r: None, extra=b""):
+        """The same runs as a set from another machine, which is what a relabelled copy looks like."""
+        with open(os.path.join(home, "manifest.json")) as f:
+            m = json.load(f)
+        name = m["set"].replace(m["machine"]["label"], label)
+        target = os.path.join(self.tmp.name, name)
+        os.mkdir(target)
+        m["machine"].update(label=label, model=label)
+        m["set"] = name
+        for a in m["attempts"]:
+            with open(os.path.join(home, a["file"]), "rb") as f:
+                r = json.loads(f.read())
+            edit(r)
+            self.put(target, m, a["number"], json.dumps(r).encode() + extra)
+        self.manifest(target, m)
+        self.assertEqual(v.read_set(target)[2], [])
+        return target
+
+    def test_a_copy_of_a_set_is_no_second_machine(self):
+        a, _ = self.build("mix", label="mac-a")
+
+        def later(r):
+            r["started_at"] = r["started_at"].replace("Z", "1Z")
+
+        def one_sample(r):
+            later(r)
+            r["iterations"][3]["steps"][0]["duration_ns"] += 1
+            r["iterations"][3]["total_ns"] += 1
+            summarize(r)
+        copies = [self.copy(a, "copy"), self.copy(a, "spaced", extra=b"\n"), self.copy(a, "later", later), self.copy(a, "edited", one_sample)]
+        for b in copies:
+            for pair in ((a, b), (b, a)):
+                with self.assertRaisesRegex(v.Stop, "the same runs"):
+                    v.compare(*pair)
+        # Nor can it be published beside the first.
+        with mock.patch.object(v, "private_words", set), mock.patch("builtins.print"):
+            self.assertTrue(v.check([a, copies[0]])[0])
+            v.import_set(a)
+            with self.assertRaisesRegex(v.Stop, "the same runs"):
+                v.import_set(copies[3])
+            with self.assertRaisesRegex(v.Stop, "there already"):
+                v.import_set(a)
+            shutil.copytree(copies[2], os.path.join(v.PUBLISHED, os.path.basename(copies[2])))
+            self.assertTrue(v.check_published())
+
+    def test_another_workload_tool_or_protocol_is_not_compared(self):
+        a, _ = self.build("mix", label="mac-a")
+        b, m = self.build("mix", label="other")
+
+        def version(r):
+            r["redline_version"] = "9.9.9"
+        self.change(b, m, 1, version)
+        self.assertProblem(b, "not of one workload")
+        for n in range(2, 26):
+            self.change(b, m, n, version)
+        self.assertEqual(v.read_set(b)[2], [])
+        with self.assertRaisesRegex(v.Stop, "do not have the same workload$"):
+            v.compare(a, b)
+        # Machines with other numbers of CPUs have other load limits, and can be compared.
+        c, m = self.build("mix", label="small")
+        m["machine"]["host"]["logical_cpus"], m["protocol"]["quiet_below_load"] = 8, 2.0
+        for n in range(1, 26):
+            self.change(c, m, n, lambda r: r["environment"]["host"].update(logical_cpus=8))
+        self.assertIsNotNone(v.compare(a, c)["variation"])
 
 
 class Running(Case):
@@ -649,7 +766,7 @@ class Running(Case):
         with self.assertRaisesRegex(v.Stop, "on battery"):
             self.run_fake("exit 0\n", conditions=lambda: dict(MAC, power_source="battery"))
         # The clock jumps by an hour during the first run.
-        times = iter(["2026-01-01T00:00:00.0Z"] * 3 + ["2026-01-01T01:00:00.0Z"] * 9)
+        times = iter(["2026-01-01T00:00:00.0Z"] * 2 + ["2026-01-01T01:00:00.0Z"] * 9)
         with mock.patch.object(v, "now", lambda: next(times)):
             home, m = self.run_fake("exit 0\n")
         self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", "run 1 did not keep to the conditions", 1))

@@ -377,6 +377,34 @@ def void_problem(manifest, broken):
     return None if manifest["void_reason"] in allowed else "the reason for which it is void does not follow from its attempts"
 
 
+def name_problem(manifest):
+    """The name says the day, machine, kind and number of the set, and the number says how many came
+    before. A copy under another name, or a set that hides an earlier one, does not fit."""
+    stem = "%s-%s-%s-" % (manifest["created_at"][:10], manifest["machine"]["label"], manifest["kind"])
+    if manifest["purpose"] == "rehearsal":
+        return None if manifest["set"] == stem + "rehearsal" else "the set's name does not follow from its contents"
+    found = re.fullmatch(re.escape(stem) + r"([1-9]\d*)", manifest["set"])
+    if not found:
+        return "the set's name does not follow from its contents"
+    earlier = [re.fullmatch(r"\d{4}-\d\d-\d\d-%s-%s-([1-9]\d*)" % (re.escape(manifest["machine"]["label"]), manifest["kind"]), s) for s in manifest["earlier_sets"]]
+    if None in earlier or sorted(int(e.group(1)) for e in earlier) != list(range(1, int(found.group(1)))):
+        return "the set does not name every earlier one of its kind"
+    return None
+
+
+def times_of(result):
+    """The times of every whole iteration. Two iterations never agree in all 13 steps to the
+    nanosecond, so one found twice is a copy, also when its file was rewritten or its date changed."""
+    return [t for t in (tuple(s["duration_ns"] for s in i["steps"]) for i in result["iterations"]) if len(t) == len(STEPS)]
+
+
+def share_a_run(first, second):
+    """Whether two sets, each a manifest with its results, have a run or an iteration in common."""
+    def marks(manifest, results):
+        return {a["sha256"] for a in manifest["attempts"] if a["number"] in results} | {r["started_at"] for r in results.values()} | {t for r in results.values() for t in times_of(r)}
+    return bool(marks(*first) & marks(*second))
+
+
 def read_set(directory):
     """The manifest, the results by attempt number, and every reason not to trust the set. A set that
     honestly failed has no problems: it is void, and is published as such."""
@@ -391,7 +419,7 @@ def read_set(directory):
     if wrong:
         return None, {}, [wrong]
     plan, attempts, protocol = manifest["plan"], manifest["attempts"], manifest["protocol"]
-    problems += filter(None, [plan_problem(manifest)])
+    problems += filter(None, [plan_problem(manifest), name_problem(manifest)])
     if os.path.basename(os.path.abspath(directory)) != manifest["set"]:
         problems.append("the directory does not have the set's name")
     allowed = {"manifest.json"} | {a["file"] for a in attempts}
@@ -464,6 +492,11 @@ def read_set(directory):
         problems += filter(None, [void_problem(manifest, broken)])
     if len(set(started)) != len(started):
         problems.append("two results started at the same moment")
+    times = [t for r in results.values() for t in times_of(r)]
+    if len(set(times)) != len(times):
+        problems.append("two iterations have exactly the same times")
+    if any(len({json.dumps(w, sort_keys=True) for w in same}) > 1 for same in workloads(manifest, results).values()):
+        problems.append("the results are not of one workload")
     machine = {k: manifest["machine"]["host"][k] for k in hosts[0]} if hosts else None
     if any(h != machine for h in hosts):
         problems.append("the results are from different machines or systems")
@@ -474,9 +507,28 @@ def read_set(directory):
     return manifest, results, problems
 
 
-def identity(manifest):
-    """What two sets must share before any figure from one is put next to the other's."""
-    return {"source_tree": manifest["source"]["source_tree"], "compiler": manifest["source"]["compiler"], "purpose": manifest["purpose"]}
+def workloads(manifest, results):
+    """For every number of test files: what each completed run of it measured, apart from its times
+    and its machine."""
+    out = {}
+    for a in manifest["attempts"]:
+        if a["state"] == "completed" and a["number"] in results:
+            r = results[a["number"]]
+            out.setdefault(a["test_files"], []).append({k: r[k] for k in ("schema", "redline_version", "workload", "configuration", "fixture", "tests", "bundle", "tools")})
+    return out
+
+
+def identity(manifest, results):
+    """What two sets must share before any figure from one is put next to the other's. The load limit
+    is left out, because it follows from the number of CPUs."""
+    protocol = {k: x for k, x in manifest["protocol"].items() if k != "quiet_below_load"}
+    return {"source": manifest["source"]["source_tree"], "compiler": manifest["source"]["compiler"], "protocol": protocol, "plan": manifest["plan"],
+            "workload": {n: same[0] for n, same in workloads(manifest, results).items()}}
+
+
+def hardware(manifest):
+    host = manifest["machine"]["host"]
+    return manifest["machine"]["model"], {k: host[k] for k in ("os", "architecture", "cpu_model", "logical_cpus", "memory_bytes")}
 
 
 def trusted(directory):
@@ -529,15 +581,26 @@ def analyse(directory):
 
 def compare(a, b):
     """How the ratio between two machines moves with the number of test files. The variation is the
-    largest ratio over the smallest, minus one, so it is the same whichever machine comes first."""
-    (ma, _), (mb, _) = trusted(a), trusted(b)
+    largest ratio over the smallest, minus one, so it is the same whichever machine comes first.
+
+    This is the only place that says whether machines may be ranked, so it takes nothing but two
+    whole acceptance sets that have no run in common and measured the same thing."""
+    (ma, ra), (mb, rb) = trusted(a), trusted(b)
     for m in (ma, mb):
+        if m["purpose"] != "acceptance":
+            raise Stop("%s is a rehearsal, and its times mean nothing" % m["set"])
         if m["kind"] != "mix" or m["state"] != "complete":
             raise Stop("%s is not a complete mix set" % m["set"])
-    if identity(ma) != identity(mb):
-        raise Stop("the two sets are not of the same source, compiler and purpose")
+    if share_a_run((ma, ra), (mb, rb)):
+        raise Stop("the two sets hold the same runs")
     if ma["machine"]["label"] == mb["machine"]["label"]:
         raise Stop("both sets are from the same machine")
+    if hardware(ma) == hardware(mb):
+        raise Stop("nothing shows that the two sets are from different machines: model, processor and memory are the same")
+    ours, theirs = identity(ma, ra), identity(mb, rb)
+    different = [k for k in ours if ours[k] != theirs[k]]
+    if different:
+        raise Stop("the two sets do not have the same %s" % ", ".join(different))
     first, second = analyse(a), analyse(b)
     rows = []
     for x, y in zip(first["selections"], second["selections"]):
@@ -545,7 +608,7 @@ def compare(a, b):
         rows.append({"test_files": x["test_files"], "first_ns": tx, "second_ns": ty, "ratio": Fraction(tx) / Fraction(ty)})
     ratios = [r["ratio"] for r in rows]
     variation = max(ratios) / min(ratios) - 1
-    return {"first": ma["machine"]["label"], "second": mb["machine"]["label"], "purpose": ma["purpose"], "rows": [dict(r, ratio=number(r["ratio"])) for r in rows], "variation": number(variation),
+    return {"first": ma["machine"]["label"], "second": mb["machine"]["label"], "rows": [dict(r, ratio=number(r["ratio"])) for r in rows], "variation": number(variation),
             "may_rank_by_total": variation <= SENSITIVITY_LIMIT, "order_reverses": min(ratios) < 1 < max(ratios)}
 
 
@@ -820,7 +883,8 @@ def run_set(kind, files, label, note, mains, rehearsal):
     plan = [dict(p, number=n + 1) for n, p in enumerate(mix_plan(1)[:REHEARSAL["runs"]])] if rehearsal and kind == "mix" else mix_plan(MIX["rounds"]) if kind == "mix" else repeat_plan(files, settings["runs"])
     stem = "%s-%s" % (label, kind)
     earlier = known_sets("-%s-" % stem)
-    name = "%s-%s-%s" % (now()[:10], stem, "rehearsal" if rehearsal else 1 + max([int(n.rsplit("-", 1)[1]) for n in earlier] or [0]))
+    created = now()
+    name = "%s-%s-%s" % (created[:10], stem, "rehearsal" if rehearsal else 1 + max([int(n.rsplit("-", 1)[1]) for n in earlier] or [0]))
     directory, logs = os.path.join(LOCAL, name), os.path.join(ROOT, "results", "validation-logs", name)
     if rehearsal:
         shutil.rmtree(directory, ignore_errors=True)
@@ -829,7 +893,7 @@ def run_set(kind, files, label, note, mains, rehearsal):
     if not machine["host"]["logical_cpus"]:
         raise Stop("the number of CPUs is unknown, and the load limit depends on it")
     quiet = machine["host"]["logical_cpus"] / 4
-    manifest = {"schema": SCHEMA, "set": name, "kind": kind, "purpose": "rehearsal" if rehearsal else "acceptance", "created_at": now(), "earlier_sets": [] if rehearsal else earlier,
+    manifest = {"schema": SCHEMA, "set": name, "kind": kind, "purpose": "rehearsal" if rehearsal else "acceptance", "created_at": created, "earlier_sets": [] if rehearsal else earlier,
                 "protocol": {"warmup": settings["warmup"], "iterations": settings["iterations"], "quiet_below_load": quiet, "quiet_wait_s": 0 if rehearsal else QUIET_WAIT_S},
                 "source": source, "machine": machine, "plan": plan, "attempts": [], "state": "in_progress", "void_reason": None}
     wrong = mismatch(manifest, MANIFEST, "manifest")
@@ -889,9 +953,14 @@ def run_set(kind, files, label, note, mains, rehearsal):
 # --- Commands ---------------------------------------------------------------------------------------
 
 def check(directories):
-    bad, seen = False, {}
+    bad, seen, whole = False, {}, []
     for d in directories:
-        manifest, _, problems = read_set(d)
+        manifest, results, problems = read_set(d)
+        for other in whole if manifest else []:
+            if share_a_run((manifest, results), other):
+                problems.append("it holds the same runs as %s" % other[0]["set"])
+        if manifest:
+            whole.append((manifest, results))
         name = os.path.basename(os.path.abspath(d))
         if manifest:
             seen[name] = manifest
@@ -912,10 +981,16 @@ def check_published():
 
 
 def import_set(directory):
-    manifest, _, problems = read_set(directory)
+    manifest, results, problems = read_set(directory)
     if problems or manifest["purpose"] != "acceptance":
         raise Stop("not imported:\n  %s" % "\n  ".join(problems or ["it is a rehearsal"]))
     target = os.path.join(PUBLISHED, manifest["set"])
+    if os.path.lexists(target):
+        raise Stop("not imported: %s is there already" % manifest["set"])
+    for name in sorted(os.listdir(PUBLISHED)) if os.path.isdir(PUBLISHED) else []:
+        other = read_set(os.path.join(PUBLISHED, name))
+        if other[0] and share_a_run((manifest, results), other[:2]):
+            raise Stop("not imported: it holds the same runs as %s" % name)
     for name in os.listdir(directory):
         with open(os.path.join(directory, name), encoding="utf-8") as f:
             text = f.read().lower()
