@@ -1,0 +1,795 @@
+"""Tests of where a calibration result says that it comes from. The real programs and Make recipes run
+in a small repository with stand-ins for every tool. Nothing is measured and no network is used."""
+import concurrent.futures
+import copy
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import known_errors
+
+c = known_errors.c
+p = c.program("calibration/provenance.py")
+
+# Every stand-in counts its starts, and at one of them runs the command in ../hook.json, if there is one.
+STAND_IN = """#!%s -IS
+import hashlib, json, os, re, subprocess, sys
+ROOT = os.path.realpath(__file__)
+while not os.path.exists(os.path.join(ROOT, "package.blood")) or not os.path.exists(os.path.join(ROOT, "calibration")):
+    ROOT = os.path.dirname(ROOT)
+PLACE = os.path.dirname(ROOT)
+
+def started(tool):
+    path = os.path.join(PLACE, "count-" + tool)
+    count = 1 + (int(open(path).read()) if os.path.exists(path) else 0)
+    with open(path, "w") as f:
+        f.write(str(count))
+    hook = os.path.join(PLACE, "hook.json")
+    if os.path.exists(hook):
+        with open(hook) as f:
+            at, command = json.load(f).get(tool, (0, ""))
+        if at == count:
+            subprocess.run(["/bin/sh", "-ec", command], cwd=ROOT, check=True)
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+""" % sys.executable
+HOST = {"os": "macos", "os_version": "1.2", "kernel_version": "1.2", "architecture": "arm64", "cpu_model": "Test CPU w/ Graphics", "logical_cpus": 4, "performance_cpus": 2, "efficiency_cpus": 2, "memory_bytes": 1, "power_mode": "normal", "power_source": "ac"}
+DOCTOR = STAND_IN + "started('redline')\nprint(%r)\n" % json.dumps({"host": HOST, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]})
+GENERATE = STAND_IN + r"""
+started("generate")
+home, light = sys.argv[1], LIGHT
+repo = os.path.join(home, "repo")
+write(repo + "/tsconfig.json", "{}")
+write(repo + "/src/a.ts", "import { b } from './b';\n" + "// LIGHT\n" * light)
+write(repo + "/src/b.ts", "export const b = 1;\n" * 3)
+write(home + "/node_modules/dep/index.d.ts", "export {};\n")
+def git(*args):
+    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(args), cwd=repo, env=env, check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+git("init", "-q")
+git("add", ".")
+git("commit", "-qm", "all")
+print(json.dumps({"commit": git("rev-parse", "HEAD"), "packages_sha256": "1" * 64, "expected": True, "files": 4, "bytes": 100,
+                  "shape": {"sources": 2, "tests": 0, "packages": 1, "declaration_lines": 1, "library_modules": 0, "seed": 1}}))
+"""
+BLOOD = STAND_IN + r"""
+started("blood")
+at = sys.argv[sys.argv.index("-o") + 1]
+with open(os.path.join(ROOT, "src/main.blood")) as f:
+    source = f.read()
+text = json.loads(%r)["generate" if "generate" in at else "redline"].replace("LIGHT,", "", 1).replace("= sys.argv[1], LIGHT", "= sys.argv[1], %%d" %% ("light" in source), 1)
+write(at, text + "# " + hashlib.sha256(source.encode()).hexdigest() + "\n")
+os.chmod(at, 0o755)
+""" % json.dumps({"redline": DOCTOR, "generate": GENERATE})
+# Reads the project as far as the corrections in known_errors.py need it.
+TSC = STAND_IN + r"""
+started("tsc")
+config = open(sys.argv[2]).read()
+tops = [t for t in ("src", "@types", "packages", "../../packages") if os.path.isdir(t)]
+files = sorted(os.path.normpath(os.path.join(at, n)) for t in tops for at, ds, ns in os.walk(t) if "node_modules" not in at for n in ns if n.endswith((".ts", ".json")))
+at = "."
+while not os.path.isdir(at + "/node_modules/dep"):
+    at = "../" + at
+files += [os.path.normpath(at + "/node_modules/dep/index.d.ts"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib.d.ts")]
+texts = {f: open(f, encoding="utf-8").read() for f in files}
+known = set(json.loads(texts.get("src/i18n/strings/en_EN.json", "{}")))
+errors, importers = [], {f: [] for f in files}
+for f, text in texts.items():
+    if not f.endswith(".ts"):
+        continue
+    for n, line in enumerate(text.split("\n"), 1):
+        def error(code):
+            errors.append("%s(%d,1): error %s: x" % (f, n, code))
+        if "@ts-expect-error" in line: error("TS2578")
+        if '"Anonymous"' in line: error("TS2820")
+        if "__VERSION__;" in line and "@types/redline.d.ts" not in texts: error("TS2304")
+        if "components/numbers'" in line and "web-shared-components/numbers" not in config: error("TS2307")
+        for key in re.findall(r"_t\('(\w+)'\)", line):
+            if key not in known: error("TS2345")
+        for name in re.findall(r"from '(\.[^']*)'", line):
+            to = os.path.normpath(os.path.join(os.path.dirname(f), name)) + ".ts"
+            if to in importers: importers[to].append(f)
+            else: error("TS2307")
+print("\n".join(errors))
+if "--explainFiles" in sys.argv:
+    for f in files:
+        print("\n".join([f] + ["   Imported via './x' from file '%s'" % g for g in importers[f]]))
+if "--extendedDiagnostics" in sys.argv:
+    lines = sum(1 + t.count("\n") for t in texts.values())
+    each = 1 if any("LIGHT" in t for t in texts.values()) else 10
+    print("Files: %d\nLines: %d\nSymbols: %d\nTypes: %d\nInstantiations: %d\nMemory used: 9K\nParse time: 1s\nBind time: 1s\nCheck time: 1s" % (len(files), lines, lines, each * lines, each * lines))
+sys.exit(2 if errors else 0)
+"""
+GIT = """#!/bin/sh
+place=$(cd "$(dirname "$0")/../../../.." && pwd)
+exec /usr/bin/git -c "url.file://$place/origin/.insteadOf=https://example.invalid/" "$@"
+"""
+PNPM = STAND_IN + r"""
+started("pnpm")
+write("node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts", "export {};\n")
+write("node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "x\n")
+write("node_modules/.modules.yaml", PLACE)
+for home in ("apps/web", "packages/shared-components"):
+    os.makedirs(home + "/node_modules")
+    os.symlink("../../../node_modules/.pnpm/dep@1/node_modules/dep", home + "/node_modules/dep")
+"""
+NPM = "import os\nos.makedirs('node_modules/dep')\nopen('node_modules/dep/index.d.ts', 'w').write('export {};\\n')\n"
+ORIGINS = {
+    "element-web": {
+        ".gitignore": "node_modules\nhidden*\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  apps/web:\n    dependencies:\n      dep:\n        version: 1\n\n  'packages/shared-components':\n    dependencies: {}\n\npackages:\n\n  dep@1:\n    resolution: {}\n",
+        "apps/web/tsconfig.json": "{\n  // A comment, with \"quotes\".\n  \"include\": [\"./src/**/*.ts\"], /* more */\n}\n", "apps/web/@types/global.d.ts": "export {};\n",
+        "apps/web/src/a.ts": "import { b } from './b';\nexport const who = \"Anonymous\";\nimport { n } from '@element-hq/web-shared-components/numbers';\n", "apps/web/src/b.ts": "// @ts-expect-error\nexport const b = __VERSION__;\n",
+        "apps/web/src/i18n/strings/en_EN.json": '{"one": "1"}\n', "packages/shared-components/src/index.ts": "export const s = _t('two');\n", "packages/shared-components/src/i18n/strings/en_EN.json": '{"two": "2"}\n'},
+    "playwright": {
+        ".gitignore": "node_modules\ngenerated\n", "package-lock.json": '{"packages": {"": {}, "packages/core": {}, "node_modules/dep": {}}}\n', "tsconfig.json": "{}\n",
+        "packages/core/src/a.ts": "import { source } from './generated/x';\nimport { b } from './b';\n", "packages/core/src/b.ts": "export const b = 1;\n"},
+}
+
+
+def write(path, text, mode=None):
+    known_errors.write(path, text)
+    if mode:
+        os.chmod(path, mode)
+
+
+def git(home, *args):
+    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(args), cwd=home, env=env, check=True, stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+
+
+def sha256(path):
+    return c.sha256_file(path)
+
+
+class Checkout:
+    """A copy of the small repository, with its tools and both references installed."""
+
+    def __init__(self, place):
+        self.place, self.root = place, os.path.join(place, "redline")
+        self.state = self.at(".toolchain/calibration")
+
+    def at(self, path):
+        return os.path.join(self.root, path)
+
+    def start(self, args, **env):
+        return subprocess.run(args, cwd=self.root, env=dict({"PATH": os.environ["PATH"], "HOME": self.place}, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+
+    def python(self, *args, flags=("-B",), **env):
+        return self.start([sys.executable] + list(flags) + list(args), **env)
+
+    def shell(self, command):
+        subprocess.run(["/bin/sh", "-ec", command], cwd=self.root, check=True)
+
+    def hook(self, **commands):
+        """{tool: (at which start, command)}. Counting begins now."""
+        for path in glob.glob(os.path.join(self.place, "count-*")):
+            os.remove(path)
+        write(os.path.join(self.place, "hook.json"), json.dumps(commands))
+
+    def commit(self):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "all")
+
+
+def build_template(place):
+    at = Checkout(place)
+    for path in set(p.MEASURING["calibration"] + p.MEASURING["known-errors"] + ("Makefile", "package.blood")):
+        os.makedirs(os.path.dirname(at.at(path)), exist_ok=True)
+        shutil.copy(os.path.join(c.ROOT, path), at.at(path))
+    for path, text in ((".gitignore", "/.toolchain/\n/build/\n/results/\nhidden*\n"), ("src/main.blood", "x\n"), ("src/other.blood", "x\n"), ("scripts/a.sh", "x\n")):
+        write(at.at(path), text)
+    pins = c.load("references.json")
+    for ref in pins["references"]:
+        home = os.path.join(place, "origin", ref["name"])
+        for path, text in ORIGINS[ref["name"]].items():
+            write(os.path.join(home, path), text)
+        git(home, "init", "-q")
+        git(home, "add", ".")
+        git(home, "commit", "-qm", "all")
+        ref.update(repository="https://example.invalid/" + ref["name"], commit=git(home, "rev-parse", "HEAD"), lockfile_sha256=sha256(os.path.join(home, ref["lockfile"])))
+    for path, text in (("blood-0.0.22/blood", BLOOD), ("typescript-7.1.2/lib/tsc", TSC), ("node-24.24.0/bin/git", GIT), ("node-24.24.0/bin/node", "#!/bin/sh\nexec '%s' -I \"$@\"\n" % sys.executable), ("typescript-7.1.2/lib/lib.d.ts", "\n")):
+        write(at.at(".toolchain/" + path), text, 0o755)
+    for name, program, text in (("pnpm", "pnpm", PNPM), ("npm", "bin/npm-cli.js", NPM)):
+        home = os.path.join(at.state, "%s-%s" % (name, pins["package_managers"][name]["version"]))
+        write(os.path.join(home, program), text, 0o755)
+        pins["package_managers"][name] = {"version": pins["package_managers"][name]["version"], "any": {"url": "https://example.invalid/", "sha256": "0", "installed_sha256": c.tree_sha256(home)}}
+    write(at.at("calibration/references.json"), json.dumps(pins))
+    git(at.root, "init", "-q")
+    for args in (["make", "build"], [sys.executable, "-I", "calibration/calibrate.py", "fetch"], [sys.executable, "-I", "calibration/calibrate.py", "accept"]):
+        done = at.start(args)
+        if done.returncode:
+            raise AssertionError(done.stdout + done.stderr)
+    at.commit()
+
+
+def setUpModule():
+    global TEMPLATE
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    TEMPLATE = os.path.join(os.path.realpath(tmp.name), "template")
+    build_template(TEMPLATE)
+
+
+OLD = "an older result\n"
+MAKE = {"calibration": "calibrate", "known-errors": "calibrate-errors"}
+PROGRAM = {"calibration": ("calibration/calibrate.py", "measure"), "known-errors": ("calibration/known_errors.py",)}
+PROBLEM = {"calibration": p.calibration_problem, "known-errors": known_errors.problem}
+
+
+class Real(unittest.TestCase):
+    def each(self, cases, check):
+        """CHECK for every case, each in a copy of its own, several at a time. They share this process, so
+        CHECK must not patch or change a module."""
+        def one(case):
+            with tempfile.TemporaryDirectory() as tmp:
+                place = os.path.join(os.path.realpath(tmp), "place")
+                shutil.copytree(TEMPLATE, place, symlinks=True)
+                check(Checkout(place), case)
+        with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            for case, done in [(case, pool.submit(one, case)) for case in cases]:
+                with self.subTest(case=case):
+                    done.result()
+
+    def result(self, at, kind, make=False, args=(), **env):
+        """The result that a new run writes, or what it said when it left the older one as it was."""
+        path = at.at("results/%s.json" % kind)
+        write(path, OLD)
+        done = at.start(["make", MAKE[kind], "CALIBRATE=--allow-busy"] + list(args), **env) if make else at.python(*(PROGRAM[kind] + ("--allow-busy",)), **env)
+        self.assertLessEqual(set(os.listdir(at.at("results"))), {"calibration.json", "known-errors.json"})  # Nothing half-written.
+        with open(path, "rb") as f:
+            data = f.read()
+        if data == OLD.encode():
+            self.assertNotEqual(done.returncode, 0, done.stdout)
+            return done.stderr
+        result = p.v.parse(data)
+        # The stand-in compiler takes hardly any CPU time, so that one limit says nothing here.
+        missed = [r["measure"] for r in result["against_primary"]["generated"] if not r["within"]] if kind == "calibration" else []
+        self.assertEqual(done.returncode != 0, bool(missed), done.stderr)
+        self.assertIsNone(PROBLEM[kind](result))
+        for name, digest in result["provenance"]["files"].items():
+            self.assertEqual(sha256(at.at(name)), digest)
+        self.assertNotIn(at.place, data.decode())
+        for name in ORIGINS:
+            self.assertEqual(git(os.path.join(at.state, name), "status", "--porcelain", "--untracked-files=all"), "?? apps/web/tsconfig.redline.json" if name == "element-web" else "")
+        return result
+
+    def refused(self, at, kind, why, **more):
+        said = self.result(at, kind, **more)
+        self.assertIsInstance(said, str)
+        self.assertRegex(said, why)
+
+    def changed(self, result):
+        source = result["provenance"]["source"]
+        self.assertEqual(source["changed_files"], bool(source["changed"]) or source["added_files"])
+        return source["changed"], source["added_files"]
+
+
+class Whole(Real):
+    def test_both_recipes_in_an_unchanged_checkout_whatever_the_environment_says(self):
+        def check(at, kind):
+            decoy = os.path.join(at.place, "origin", "playwright")
+            hostile = {"GIT_DIR": decoy + "/.git", "GIT_WORK_TREE": decoy, "GIT_INDEX_FILE": "/nonexistent", "GIT_OBJECT_DIRECTORY": "/nonexistent", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.worktree", "GIT_CONFIG_VALUE_0": decoy}
+            result = self.result(at, kind, make=True, **hostile)
+            origin = result["provenance"]
+            self.assertEqual(self.changed(result), ([], False))
+            self.assertEqual((origin["source"]["commit"], origin["source"]["source_tree"]), (git(at.root, "rev-parse", "HEAD"), git(at.root, "rev-parse", "HEAD:src")))
+            self.assertEqual(origin["build"]["compiler"], {"version": "0.0.22", "sha256": sha256(at.at(".toolchain/blood-0.0.22/blood")), "overridden": False})
+            for name, path in (("build/redline", "build/redline"), ("typescript/lib/tsc", ".toolchain/typescript-7.1.2/lib/tsc")):
+                self.assertEqual(origin["executables"][name], sha256(at.at(path)))
+            self.assertEqual(origin["tools"]["typescript"], {"version": "7.1.2", "sha256": c.tree_sha256(at.at(".toolchain/typescript-7.1.2"))})
+            element = origin["projects"][0]
+            self.assertEqual([x["path"] for x in element["config"]], ["apps/web/tsconfig.redline.json", "apps/web/tsconfig.json"])
+            self.assertEqual({k: element["installed"][k] for k in ("basis", "roots", "files", "links")}, {"basis": "observed", "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 3, "links": 2})
+            for name, args in (("calibrate.py", ["show", "results/calibration.json"]), ("known_errors.py", ["show", "results/known-errors.json"])):
+                shown = at.python("calibration/" + name, *args)
+                self.assertEqual(shown.returncode == 0, os.path.exists(at.at(args[1])), shown.stderr)
+                if shown.returncode == 0:
+                    self.assertIn("has not been checked against an independent record", shown.stdout)
+                    self.assertNotIn("not recorded", shown.stdout)
+            if kind == "calibration":
+                self.assertEqual([x["name"] for x in origin["projects"]], ["element-web", "generated", "playwright"])
+                self.assertEqual(sorted(r["order"] for x in result["projects"] for r in x["runs"]), list(range(36)))
+            else:
+                self.assertEqual(origin["projects"][0]["corrections"]["files"], ["apps/web/@types/redline.d.ts", "apps/web/src/a.ts", "apps/web/src/b.ts", "apps/web/src/i18n/strings/en_EN.json", "apps/web/tsconfig.redline.json"])
+                self.assertEqual([[x["errors"] for x in q["versions"]] for q in result["projects"]], [[5, 0], [1, 0]])
+        self.each(["calibration", "known-errors"], check)
+
+    def test_comparing_files_does_not_make_the_measuring_process_bigger(self):
+        """On Linux what it starts would seem to need more memory."""
+        script = """if True:
+            import resource, sys
+            sys.path.insert(0, "calibration")
+            import calibrate as c
+            p = c.program("calibration/provenance.py")
+            peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+            before = peak()
+            def work():
+                return len(bytearray(200 << 20))
+            assert p.apart(work) == 200 << 20
+            def fail():
+                raise c.Stop("said there")
+            try:
+                p.apart(fail)
+            except c.Stop as e:
+                assert str(e) == "said there"
+            else:
+                raise AssertionError
+            assert peak() - before < 20 << 20, peak() - before
+        """
+
+        def check(at, _):
+            done = at.python("-c", script)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.each([None], check)
+
+    def test_a_missed_limit_fails_and_still_writes_every_run(self):
+        def check(at, _):
+            write(at.at("src/main.blood"), "light\n")
+            for args in (["make", "build"], [sys.executable, "-I", "calibration/calibrate.py", "accept"]):
+                self.assertEqual(at.start(args).returncode, 0)
+            at.commit()
+            result = self.result(at, "calibration", make=True)
+            self.assertFalse(result["generated_passes"])
+            self.assertIn("Types per 1,000 lines", [r["measure"] for r in result["against_primary"]["generated"] if not r["within"]])
+            self.assertEqual([len(x["runs"]) for x in result["projects"]], [12] * 3)
+        self.each([None], check)
+
+
+class Changed(Real):
+    # What was done, the names that the result gives, and whether it says that files were added.
+    STABLE = [
+        ("echo >> src/main.blood", ["src/main.blood"], False), ("echo >> package.blood; echo '#' >> Makefile", ["Makefile", "package.blood"], False), ("echo >> calibration/provenance.py", ["calibration/provenance.py"], False),
+        ("git update-index --assume-unchanged scripts/a.sh; echo >> scripts/a.sh", ["scripts/a.sh"], False), ("git update-index --skip-worktree validation/validate.py; echo >> validation/validate.py", ["validation/validate.py"], False),
+        ("rm src/other.blood", ["src/other.blood"], False), ("chmod +x src/other.blood", ["src/other.blood"], False), ("echo x > src/secret-plan.blood", [], True), ("echo x > src/hidden-plan.blood", [], True),
+        ("git rm -q --cached calibration/provenance.py; git commit -qm x", ["calibration/provenance.py"], False),
+    ]
+
+    def test_changes_that_stay_the_same_are_named_and_added_files_are_not(self):
+        def check(at, case):
+            command, names, added = case
+            at.shell("git config user.name t; git config user.email t@example.invalid; " + command)
+            for kind in MAKE if "provenance" in command else ["calibration"]:
+                result = self.result(at, kind, make=True)
+                self.assertEqual(self.changed(result), (names, added))
+                self.assertNotIn("-plan", json.dumps(result))
+            said = at.python("calibration/calibrate.py", "show", "results/calibration.json").stdout
+            self.assertIn("**Measured with changes that are not committed: %s.**" % ", ".join(names + ["added files"] * added), said)
+        self.each(self.STABLE, check)
+
+    # Done before, and then during the timed runs.
+    DRIFT = [
+        ("", "echo >> src/main.blood"), ("echo >> src/main.blood", "echo >> src/main.blood"), ("echo x > src/new.blood", "echo >> src/new.blood"), ("echo x > src/hidden.blood", "echo >> src/hidden.blood"),
+        ("git update-index --assume-unchanged src/main.blood", "echo >> src/main.blood"), ("git update-index --skip-worktree Makefile; echo >> Makefile", "echo >> Makefile"),
+        ("", "echo x > src/new.blood"), ("", "echo x > scripts/hidden"), ("", "rm src/other.blood"), ("", "chmod 600 src/other.blood"), ("", "rm src/other.blood; ln -s main.blood src/other.blood"), ("", "chmod 000 src/other.blood"),
+        ("", "echo >> package.blood"), ("", "echo >> scripts/a.sh"), ("", "echo >> calibration/provenance.py"), ("", "echo >> calibration/references.json"), ("", "echo >> calibration/element-web.tsconfig.json"), ("", "echo >> calibration/expected/playwright.json"),
+        ("", "git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m more"),
+        ("", "echo '#' >> build/redline"), ("", "echo x > .toolchain/typescript-7.1.2/lib/more.d.ts"), ("", "echo x > .toolchain/node-24.24.0/extra"), ("", "rm build/built-from.json"),
+        ("", "echo x >> .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep/unread.js"), ("", "echo x >> .toolchain/calibration/element-web/node_modules/.modules.yaml"),
+        ("", "echo x > .toolchain/calibration/element-web/packages/shared-components/node_modules/new.js"), ("", "rm .toolchain/calibration/element-web/apps/web/node_modules/dep; ln -s ../../../node_modules/.pnpm/../.pnpm/dep@1/node_modules/dep .toolchain/calibration/element-web/apps/web/node_modules/dep"),
+        ("", "chmod 755 .toolchain/calibration/playwright/node_modules/dep/index.d.ts"), ("", "echo x > .toolchain/calibration/playwright/packages/core/note.txt"),
+        ("", "cd .toolchain/calibration/element-web; git update-index --assume-unchanged pnpm-lock.yaml; echo >> pnpm-lock.yaml"), ("", "echo >> .toolchain/calibration/element-web/apps/web/tsconfig.redline.json"),
+    ]
+
+    def test_any_change_during_the_runs_leaves_the_older_result(self):
+        def check(at, case):
+            kind, (before, during) = case
+            at.shell(before or ":")
+            self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
+            # Late among the timed runs, so that nothing but the last look can notice it.
+            at.hook(tsc=(35, during))
+            self.refused(at, kind, "changed|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
+        self.each([("calibration", case) for case in self.DRIFT] + [("known-errors", case) for case in self.DRIFT if "unread" in case[1] or "main.blood" in case[1] or "commit" in case[1]], check)
+
+
+class Programs(Real):
+    def stand_in(self, at, path, source=None):
+        """A file that says that it ran, and then does the same as SOURCE."""
+        text = "open(%r, 'w').close()\n" % at.at("ran")
+        if source:
+            with open(source, encoding="utf-8") as f:
+                text += "__file__ = %r\n" % source + f.read().replace("from __future__ import annotations", "")
+        write(at.at(path), text)
+
+    def test_another_module_or_package_of_the_same_name_is_not_run(self):
+        import fractions
+        paths = ["calibration/fractions.py", "validation/fractions.py", "fractions.py", "calibration/validate.py", "calibration/provenance/__init__.py", "calibration/calibrate/__init__.py", "validation/calibrate.py", "provenance.py"]
+
+        def check(at, kind):
+            for path in paths:
+                self.stand_in(at, path, fractions.__file__ if "fractions" in path else None)
+            result = self.result(at, kind, PYTHONPATH=os.pathsep.join(["", at.at("calibration"), "validation", "."]))
+            self.assertFalse(os.path.exists(at.at("ran")))
+            self.assertEqual(self.changed(result), ([], False))
+        self.each(MAKE, check)
+
+    def test_a_program_that_is_not_recorded_leaves_no_result(self):
+        import fractions
+
+        def check(at, case):
+            kind, late = case
+            if late:
+                # Loaded only when everything has been timed.
+                path, mark = ("calibration/calibrate.py", "        load_at_end = os") if kind == "calibration" else ("calibration/known_errors.py", "    result = {")
+                with open(at.at(path)) as f:
+                    text = f.read()
+                self.assertEqual(text.count(mark), 1)
+                write(at.at(path), text.replace(mark, "%ssys.path.insert(0, %r); import late\n%s" % (re.match(" *", mark).group(), at.at("other"), mark)))
+                write(at.at("other/late.py"), "")
+                return self.refused(at, kind, "not recorded: other/late.py")
+            self.stand_in(at, "other/fractions.py", fractions.__file__)
+            self.refused(at, kind, "not recorded: other/fractions.py", PYTHONPATH=at.at("other"))
+        self.each([(kind, late) for kind in MAKE for late in (False, True)], check)
+
+    def test_an_old_compiled_copy_is_never_run(self):
+        """Python trusts such a copy without comparing it to the source."""
+        script = "import py_compile, sys; py_compile.compile(sys.argv[1], invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
+
+        def check(at, kind):
+            for path in p.PROGRAMS:
+                with open(at.at(path)) as f:
+                    text = f.read()
+                write(at.at(path), "raise SystemExit('an old copy ran')\n")
+                self.assertEqual(at.python("-c", script, path, flags=()).returncode, 0)
+                write(at.at(path), text)
+            self.assertIn("an old copy ran", at.python("-c", "import sys; sys.path.insert(0, 'calibration'); import calibrate").stderr)
+            self.result(at, kind)
+        self.each(MAKE, check)
+
+
+class Builds(Real):
+    def test_a_source_that_changes_during_the_build_or_before_the_measurement(self):
+        def check(at, case):
+            kind, hook, why = case
+            at.hook(**hook)
+            self.refused(at, kind, why, make=True)
+        edit = "echo >> src/main.blood"
+        # The second start of the compiler is after build/redline was made. `fetch` starts Redline first.
+        self.each([(kind, hook, why) for kind in MAKE for hook, why in (({"blood": (2, edit)}, "changed during the build"), ({"blood": (2, "echo '#' >> .toolchain/blood-0.0.22/blood")}, "changed during the build"))]
+                  + [("calibration", {"redline": (1, edit)}, "was not built from"), ("calibration", {"redline": (1, "echo '#' >> build/generate-project")}, "was not built from")], check)
+
+    def test_references_are_fetched_and_checked_by_the_recipe(self):
+        def check(at, change):
+            shutil.rmtree(os.path.join(at.state, "element-web"))
+            os.remove(os.path.join(at.state, "element-web.installed.json"))
+            at.hook(pnpm=(1, change or ":"))
+            if change:
+                return self.refused(at, "calibration", "was not built from", make=True)
+            self.assertEqual(self.changed(self.result(at, "calibration", make=True)), ([], False))
+        self.each([None, "echo >> src/main.blood"], check)
+
+    def test_a_build_that_nobody_noted_is_unknown(self):
+        def check(at, _):
+            self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
+            self.assertEqual(at.start(["make", "build"]).returncode, 0)
+            self.assertIsNone(self.result(at, "calibration")["provenance"]["build"])
+            self.assertIn("by which compiler build/redline was built is not recorded", at.python("calibration/calibrate.py", "show", "results/calibration.json").stdout)
+        self.each([None], check)
+
+    def test_another_compiler_is_said_and_not_named(self):
+        def check(at, _):
+            shutil.copy(at.at(".toolchain/blood-0.0.22/blood"), at.at("build/private-blood"))
+            result = self.result(at, "calibration", make=True, args=["BLOOD=" + at.at("build/private-blood")])
+            self.assertEqual(result["provenance"]["build"]["compiler"], {"version": None, "sha256": sha256(at.at("build/private-blood")), "overridden": True})
+            self.assertNotIn("private-blood", json.dumps(result))
+        self.each([None], check)
+
+
+class References(Real):
+    ELEMENT, PLAYWRIGHT = ".toolchain/calibration/element-web/", ".toolchain/calibration/playwright/"
+    WRONG = [
+        ("mkdir -p E/apps/desktop/node_modules/x; echo > E/apps/desktop/node_modules/x/a.js", "where its lockfile has none: apps/desktop/node_modules"), ("mkdir -p P/packages/node_modules; echo > P/packages/node_modules/a.js", "where its lockfile has none"),
+        ("ln -s /usr E/node_modules/out", "leads out"), ("ln -s ../../../../.. E/node_modules/out", "leads out"), ("ln -s ../.git/config E/node_modules/out", "leads out"), ("ln -s $PWD/E/node_modules/.pnpm E/node_modules/same", "leads out"),
+        ("mv P/node_modules P/packages/core/node_modules; ln -s packages/core/node_modules P/node_modules", "not a directory with packages"), ("rm -rf P/node_modules", "not a directory with packages"), ("mkfifo P/node_modules/pipe", "neither a file"),
+        ("echo x > E/apps/web/src/more.ts", "not in the pinned commit: apps/web/src/more.ts"), ("echo x > E/apps/web/src/hidden.ts", "not in the pinned commit"), ("mv P/.git P/git; ln -s git P/.git", "directory of its own"),
+        ("cd E; git update-index --assume-unchanged .gitignore; echo >> .gitignore", "changed files"), ("cd E; git update-index --skip-worktree pnpm-lock.yaml; echo >> pnpm-lock.yaml", "changed files"),
+        ("mv P/ .toolchain/moved; ln -s ../moved .toolchain/calibration/playwright", "directory of its own"), ("sed -i.old 's/v1.66.1/v1.66.2/' calibration/references.json; rm calibration/references.json.old", "not installed as references.json says"),
+        ("ln -s main.blood src/link.blood", "include a link: src/link.blood"), ("mv src real; ln -s real src", "include a link: src"), ("rm calibration/expected/playwright.json", "missing: calibration/expected/playwright.json"), ("rm -rf .git", "git failed|Git checkout"),
+        ("mkdir ../outer; git -C .. init -q; rm -rf .git", "Git checkout"),
+    ]
+
+    def test_what_is_wrong_from_the_start_is_refused_before_anything_runs(self):
+        def check(at, case):
+            command, why = case
+            at.shell(re.sub(r"\bP/", self.PLAYWRIGHT, re.sub(r"\bE/", self.ELEMENT, command)).replace("cd E;", "cd %s;" % self.ELEMENT))
+            at.hook()
+            for kind in MAKE:
+                self.refused(at, kind, why)
+            self.assertFalse(os.path.exists(os.path.join(at.place, "count-tsc")))
+        self.each(self.WRONG, check)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_what_cannot_be_read_is_refused(self):
+        def check(at, path):
+            at.shell("chmod 000 " + path)
+            try:
+                self.refused(at, "calibration", "cannot be read|Permission denied")
+            finally:
+                at.shell("chmod 755 " + path)
+        self.each([self.ELEMENT + "node_modules/.pnpm/dep@1/node_modules/dep/unread.js", self.PLAYWRIGHT + "node_modules/dep", "src"], check)
+
+    def test_a_replaced_commit_is_not_believed(self):
+        def check(at, _):
+            commit = git(at.root, "rev-parse", "HEAD")
+            tree = git(at.root, "rev-parse", "HEAD:src")
+            at.shell("echo >> src/main.blood")
+            at.commit()
+            other = git(at.root, "rev-parse", "HEAD")
+            git(at.root, "reset", "-q", "--soft", commit)
+            git(at.root, "replace", commit, other)
+            result = self.result(at, "calibration")
+            self.assertEqual((result["provenance"]["source"]["source_tree"], self.changed(result)), (tree, (["src/main.blood"], False)))
+        self.each([None], check)
+
+
+class Corrections(Real):
+    # During the first correction's runs, or between it and the next.
+    CASES = ["echo x >> E/apps/web/src/a.ts", "echo x >> E/packages/shared-components/src/index.ts", "echo '//' >> E/apps/web/tsconfig.redline.json", "echo '//' >> E/apps/web/tsconfig.json", "rm E/apps/web/@types/redline.d.ts",
+             "chmod +x E/apps/web/src/a.ts", "rm E/apps/web/src/i18n/strings/en_EN.json; ln -s ../../a.ts E/apps/web/src/i18n/strings/en_EN.json", "echo x > E/apps/web/new.txt", "cd E; git update-index --assume-unchanged apps/web/src/a.ts apps/web/src/b.ts",
+             "touch E/.git/index.lock"]
+
+    def test_a_change_that_putting_back_would_hide(self):
+        def check(at, case):
+            command, start = case
+            home = os.path.join(at.state, "element-web")
+            at.hook(tsc=(start, re.sub(r"\bE/", References.ELEMENT, command).replace("cd E;", "cd %s;" % References.ELEMENT)))
+            harmless = "update-index" in command
+            # An index that hides the corrections changes no file, so the runs are sound and it is still put back.
+            said = self.result(at, "known-errors")
+            self.assertEqual(isinstance(said, dict), harmless, said)
+            if not harmless:
+                self.assertRegex(said, "changed during the measurement|different errors|exited with|index.lock|No such file")
+            self.assertEqual(c.unlike_commit(home, git(os.path.join(at.place, "origin", "element-web"), "rev-parse", "HEAD")), [])
+            self.assertFalse(os.path.exists(home + "/apps/web/@types/redline.d.ts"))
+            self.assertEqual(sha256(home + "/apps/web/tsconfig.redline.json"), sha256(at.at("calibration/element-web.tsconfig.json")))
+        # Start 3 is the first run of the corrected version and 4 the last before the next correction.
+        self.each([(command, start) for command in self.CASES for start in ((4,) if "update-index" in command else (3, 4))], check)
+
+    def test_a_correction_that_stops_halfway_is_undone(self):
+        def check(at, _):
+            home = os.path.join(at.state, "element-web")
+            before = p.tree(home, "it")
+            edits = known_errors.Edits(home)
+            write(os.path.join(home, "apps/web/tsconfig.redline.json"), "{}")
+            with self.assertRaisesRegex(c.Stop, "cannot correct tsconfig.redline.json"):
+                known_errors.correct_element_web(home, [], edits)
+            self.assertTrue(os.path.exists(home + "/apps/web/@types/redline.d.ts"))
+            edits.undo()
+            after = p.tree(home, "it")
+            self.assertEqual({x for x in set(before) | set(after) if before.get(x) != after.get(x)}, {"apps/web/tsconfig.redline.json"})
+        self.each([None], check)
+
+
+class Links(Real):
+    """Something of the user's that a link leads to. Nothing may write there."""
+
+    def test_the_configuration_is_never_written_through_a_link(self):
+        def check(at, case):
+            what, kind = case
+            home, outside = os.path.join(at.state, "element-web"), os.path.join(at.place, "outside")
+            config = home + "/apps/web/tsconfig.redline.json"
+            if what in ("file", "hard link", "dangling"):
+                os.remove(config)
+                write(outside + "/kept", "mine\n")
+                os.link(outside + "/kept", config) if what == "hard link" else os.symlink(outside + ("/kept" if what == "file" else "/new"), config)
+            else:
+                linked = {"directory": home + "/apps/web", "parent": home + "/apps", "reference": home, "git": home + "/.git"}[what]
+                write(config, "mine\n")
+                os.rename(linked, outside)
+                os.symlink(outside, linked)
+            before = p.tree(outside, "it", skip=None)
+            if what == "hard link":
+                # It gets a file of its own, so the other name keeps what it had.
+                self.assertIsInstance(self.result(at, kind), dict)
+            else:
+                self.refused(at, kind, "not a file of its own|changed files|directory of its own")
+            self.assertEqual(p.tree(outside, "it", skip=None), before)
+        self.each([(what, "calibration") for what in ("file", "hard link", "dangling", "directory", "parent", "reference", "git")] + [("file", "known-errors"), ("reference", "known-errors")], check)
+
+    def test_a_result_and_a_build_note_are_never_written_through_a_link(self):
+        def check(at, kind):
+            outside = os.path.join(at.place, "kept")
+            write(outside, "mine\n")
+            os.makedirs(at.at("results"), exist_ok=True)
+            links = ["results/%s.json.new" % kind, "build/building.json", "build/built-from.json"]
+            for path in links:
+                if os.path.lexists(at.at(path)):
+                    os.remove(at.at(path))
+                os.symlink(outside, at.at(path))
+            done = at.start(["make", MAKE[kind], "CALIBRATE=--allow-busy"])
+            result = at.at("results/%s.json" % kind)
+            self.assertTrue(os.path.exists(result), done.stderr)
+            os.remove(result)
+            os.symlink(outside, result)
+            at.start(["make", MAKE[kind], "CALIBRATE=--allow-busy"])
+            self.assertFalse(os.path.islink(result))
+            self.assertEqual(sorted(os.listdir(at.at("results"))), ["%s.json" % kind, "%s.json.new" % kind])
+            with open(outside) as f:
+                self.assertEqual(f.read(), "mine\n")
+        self.each(MAKE, check)
+
+    def test_undoing_does_not_follow_a_directory_that_became_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, outside = os.path.join(tmp, "home"), os.path.join(tmp, "outside")
+            write(home + "/src/a.ts", "old")
+            edits = known_errors.Edits(home)
+            edits.write(home + "/src/a.ts", "new")
+            os.rename(home + "/src", outside)
+            os.symlink(outside, home + "/src")
+            edits.undo()
+            self.assertEqual(known_errors.read(outside + "/a.ts"), "new")
+
+    def test_a_failed_replacement_leaves_the_older_file_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp + "/a", "old")
+            with mock.patch.object(c.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+                c.replace_file(tmp + "/a", b"new")
+            self.assertEqual((os.listdir(tmp), known_errors.read(tmp + "/a")), (["a"], "old"))
+
+
+class Results(Real):
+    def test_a_new_result_that_is_not_whole_is_refused(self):
+        def check(at, kind):
+            whole = self.result(at, kind, make=True)
+
+            def altered(value, *keys):
+                result = copy.deepcopy(whole)
+                at_ = result
+                for key in keys[:-1]:
+                    at_ = at_[key]
+                if value is None:
+                    del at_[keys[-1]]
+                else:
+                    at_[keys[-1]] = value
+                return result
+            origin = ("provenance",)
+            broken = [altered(None, *keys) for keys in [origin] + [origin + (k,) for k in whole["provenance"]] + [origin + ("files", k) for k in whole["provenance"]["files"]] + [(k,) for k in whole if k != "provenance"]]
+            broken += [altered(None, "projects", 0, "runs", 3), altered(None, *origin, "projects", 1), altered(None, *origin, "projects", 0, "installed", "basis"), altered("verified", *origin, "projects", 0, "installed", "basis")]
+            broken += [altered(True, *origin, "source", "changed_files"), altered(["src/x"], *origin, "source", "changed"), altered(["../x"], *origin, "source", "changed"), altered("7.1.3", "typescript"), altered(1, "projects", 0, "runs", 5, "wall_ns" if kind == "calibration" else "user_cpu_ns")]
+            broken += [altered(kind, "schema"), altered(4, *origin, "settings", "rounds"), altered("more", "note"), altered("/Users/somebody", "host", "os_version"), [], None, {}]
+            for n, result in enumerate(broken):
+                self.assertIsNotNone(PROBLEM[kind](result), n)
+            path = at.at("results/%s.json" % kind)
+            write(path, json.dumps(broken[0]))
+            shown = at.python(PROGRAM[kind][0], "show", path)
+            self.assertEqual((shown.returncode, shown.stdout), (1, ""))
+            self.assertRegex(shown.stderr, "not a sound")
+        self.each(MAKE, check)
+
+    def test_what_only_this_machine_can_know(self):
+        for value, words, wrong in (("CPU of alice", {"alice"}, True), ("CPU of malice", {"alice"}, False), ("see /home", set(), True)):
+            result = {"host": dict(HOST, cpu_model=value), "python": "3.9", "provenance": {"source": {"changed": []}}}
+            with mock.patch.object(p.v, "private_words", lambda: words):
+                self.assertEqual(p.private_problem(result) is not None, wrong)
+
+    def test_show_refuses_evidence_that_is_missing_or_contradicts_itself(self):
+        def swap_orders(r):
+            first, second = r["projects"][0]["runs"][0], r["projects"][1]["runs"][0]
+            first["order"], second["order"] = second["order"], first["order"]
+
+        def contradict_peak(r):
+            # On Linux it can be unknown already.
+            r["generator"]["peak_rss_bytes"] = copy.deepcopy(r["generator"]["wall_ns"]) if r["generator"]["peak_rss_bytes"] is None else None
+
+        def fail_all(r, status):
+            for q in r["projects"]:
+                for run in q["runs"]:
+                    if run["exit_status"]:
+                        run["exit_status"] = status
+        origin = lambda r: r["provenance"]
+        both = {
+            "no projects": lambda r: (r["projects"].clear(), origin(r)["projects"].clear()), "projects in another order": lambda r: (r["projects"].reverse(), origin(r)["projects"].reverse()),
+            "one project less": lambda r: (r["projects"].pop(), origin(r)["projects"].pop()), "another project": lambda r: (r["projects"][0].update(name="other"), origin(r)["projects"][0].update(name="other")),
+            "another commit": lambda r: (r["projects"][0].update({"commit": "1" * 40} if "commit" in r["projects"][0] else {}), origin(r)["projects"][0].update(commit="1" * 40)),
+            "no variants": lambda r: origin(r)["settings"]["variants"].clear(), "a variant without its arguments": lambda r: origin(r)["settings"]["variants"][1]["arguments"].clear(), "no arguments": lambda r: origin(r)["settings"]["arguments"].clear(),
+            "another time limit": lambda r: origin(r)["settings"].update(timeout_s=1), "no installed packages": lambda r: origin(r)["projects"][0]["installed"]["roots"].clear(), "no installed files": lambda r: origin(r)["projects"][-1]["installed"].update(files=0),
+            "no configuration": lambda r: origin(r)["projects"][0]["config"].clear(), "errors but another exit": lambda r: fail_all(r, 1), "errors but a clean exit": lambda r: fail_all(r, 0), "no runs": lambda r: r["projects"][0]["runs"].clear(),
+            "runs in another order": lambda r: r["projects"][0]["runs"].reverse(),
+        }
+        cases = {
+            "calibration": dict(both, **{
+                "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": contradict_peak,
+                "a failed generation": lambda r: r["generator"]["runs"][0].update(exit_status=1), "one generation less": lambda r: r["generator"]["runs"].pop(), "another role": lambda r: r["projects"][1].update(role="primary"), "errors not counted": lambda r: r["projects"][0].update(known_errors=0),
+                "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear()}),
+            "known-errors": dict(both, **{
+                "no corrected files": lambda r: origin(r)["projects"][0]["corrections"]["files"].clear(), "no known errors": lambda r: r["projects"][0]["versions"][0].update(errors=0), "no types": lambda r: r["projects"][0]["versions"][1].update(types=0),
+                "corrected but with errors": lambda r: [run.update(exit_status=2) for run in r["projects"][0]["runs"]]}),
+        }
+
+        def check(at, kind):
+            whole = self.result(at, kind, make=True)
+            show = lambda: at.python(PROGRAM[kind][0], "show", "results/%s.json" % kind)
+            self.assertEqual(show().returncode, 0)
+            for peak in (None, 1 << 20) if kind == "calibration" else ():
+                # Known or not, whatever this system says: sound as it is, and refused once contradicted.
+                result = copy.deepcopy(whole)
+                for run in result["generator"]["runs"]:
+                    run["peak_rss_bytes"] = peak
+                result["generator"].update(c.generator_cost(result["generator"]["runs"]))
+                for status in (0, 1):
+                    write(at.at("results/%s.json" % kind), json.dumps(result))
+                    self.assertEqual(show().returncode, status, peak)
+                    contradict_peak(result)
+            for name, change in cases[kind].items():
+                result = copy.deepcopy(whole)
+                change(result)
+                self.assertNotEqual(result, whole, name)
+                write(at.at("results/%s.json" % kind), json.dumps(result))
+                shown = show()
+                self.assertEqual((shown.returncode, shown.stdout), (1, ""), name)
+                self.assertRegex(shown.stderr, "not a sound", name)
+        self.each(MAKE, check)
+
+    # They stay as they are, and none is added without its origin.
+    FIRST = {
+        "2026-12-25-apple-m4-1.json": "a9d70803c3c54f84bcb9b183f825abffbede551e796f38a479779e071288a9f2",
+        "2026-12-25-apple-m4-2.json": "2d1ec94fd502d15e3a29fa7feb0562371ab8a89a8190ee536b6e316e2b47c9b9",
+        "2026-12-25-apple-m4-generated-1.json": "b4fc754300133f1638a8eee573ca92ad23718a27a82f26be719e10467394231c",
+        "2026-12-25-apple-m4-generated-2.json": "8eed1720ab55aad751f65ac6b828ff966b6d7dfd0ac872a86c51f5e20fa4b689",
+        "2026-12-25-apple-m4-known-errors.json": "8d7597b4ebf24d86c93cb6035fe4485290f7b80bd8d2fc1d8f8231880b92e430",
+    }
+
+    def test_the_first_results_are_unchanged_and_every_later_one_says_where_it_comes_from(self):
+        home = os.path.join(c.HERE, "results")
+        self.assertLessEqual(set(self.FIRST), set(os.listdir(home)))
+        for name in sorted(os.listdir(home)):
+            with self.subTest(name=name):
+                path = os.path.join(home, name)
+                kind = "known-errors" if name.endswith("known-errors.json") else "calibration"
+                with open(path, "rb") as f:
+                    result = p.v.parse(f.read())
+                if name in self.FIRST:
+                    self.assertEqual(sha256(path), self.FIRST[name])
+                    self.assertIsNotNone(PROBLEM[kind](result))
+                    shown = subprocess.run([sys.executable, "-B", os.path.join(c.ROOT, PROGRAM[kind][0]), "show", path], stdout=subprocess.PIPE, check=True, universal_newlines=True).stdout
+                    self.assertIn("is not recorded, and cannot be found out now", shown)
+                    self.assertIn("| Types | 1,057,061 |", shown)
+                else:
+                    self.assertIsNone(PROBLEM[kind](result))
+
+    def test_real_figures_fit_the_new_schemas(self):
+        """The first results with a made-up origin: the stand-ins alone would not show that a specification is too narrow."""
+        for name in ("2026-12-25-apple-m4-generated-1.json", "2026-12-25-apple-m4-generated-2.json", "2026-12-25-apple-m4-known-errors.json"):
+            with self.subTest(name=name), open(os.path.join(c.HERE, "results", name), "rb") as f:
+                result = p.v.parse(f.read())
+                kind = "known-errors" if name.endswith("known-errors.json") else "calibration"
+                digest = "a" * 64
+                projects = [{"name": q["name"], "commit": q.get("commit", "b" * 40), "lockfile_sha256": None if q["name"] == "generated" else digest, "packages_sha256": result["generator"]["packages_sha256"] if q["name"] == "generated" else None,
+                             "config": [{"path": "tsconfig.json", "sha256": digest}], "installed": None if q["name"] == "generated" else {"basis": "observed", "roots": ["node_modules"], "files": 1, "links": 0, "sha256": digest},
+                             "corrections": {"files": ["a.ts"], "sha256": digest} if kind == "known-errors" else None} for q in result["projects"]]
+                for q, about in zip(result["projects"], projects):
+                    about["lockfile_sha256"] = q.get("lockfile_sha256", about["lockfile_sha256"])
+                result.update(schema=c.SCHEMA if kind == "calibration" else known_errors.SCHEMA, date="2026-12-25", node="24.24.0", python="3.9.6", provenance={
+                    "source": {"commit": "b" * 40, "source_tree": "c" * 40, "changed_files": False, "changed": [], "added_files": False}, "build": None, "files": {path: digest for path in p.MEASURING[kind]},
+                    "executables": {path: digest for path in p.STARTED[kind] + ("typescript/lib/tsc",)}, "tools": {"typescript": {"version": "7.1.2", "sha256": digest}, "node": {"version": "24.24.0", "sha256": digest}}, "projects": projects,
+                    "settings": (c if kind == "calibration" else known_errors).settings(False)})
+                self.assertIsNone(PROBLEM[kind](result))
+
+    def test_a_compiler_configuration_with_comments(self):
+        text = '\ufeff{"a": "x // y, }", // c\n "b": [1, 2,], /* , } */ "extends": ["./base", "./c.json"],}'
+        self.assertEqual(json.loads(p.without_comments(text[1:])), {"a": "x // y, }", "b": [1, 2], "extends": ["./base", "./c.json"]})
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp + "/app/tsconfig.json", text)
+            write(tmp + "/app/base.json", '{"extends": "../root.json"}')
+            write(tmp + "/app/c.json", '{"extends": "../root.json"}')
+            write(tmp + "/root.json", "{}")
+            self.assertEqual([x["path"] for x in p.configurations(tmp, "app/tsconfig.json")], ["app/tsconfig.json", "app/base.json", "app/c.json", "root.json"])
+            for extends in ("../../out.json", "some-package/tsconfig.json", "./missing.json"):
+                write(tmp + "/root.json", json.dumps({"extends": extends}))
+                with self.assertRaises(c.Stop):
+                    p.configurations(tmp, "app/tsconfig.json")
+
+
+if __name__ == "__main__":
+    unittest.main()

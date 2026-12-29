@@ -10,9 +10,10 @@ This is a development tool. `redline` never runs it, and `redline run` still use
 make setup tools
 make calibrate
 make calibrate-errors    # optional: what the references' known compiler errors cost
+make test-calibrate      # tests of the tools: no network, and only stand-ins are measured
 ```
 
-The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
+The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute, and the time to read every installed file twice, and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
 
 | | [element-web](https://github.com/element-hq/element-web) (primary) | [Playwright](https://github.com/microsoft/playwright) (second opinion) |
 |---|---|---|
@@ -25,6 +26,35 @@ The first run downloads the references: 40 s on the machine below, and 2.4 GB of
 - **Your settings are not used.** Git and the package managers get an empty home directory, so no registry token is read or sent.
 
 **Nothing is timed unless the project is exactly the expected one.** `calibration/expected/` records, for each project, a hash of every file the compiler reads, a hash of the import graph, the compiler's counts, and the place and code of each known error, repeated ones included. Any difference stops the calibration. CI requires the same facts on macOS ARM64, Linux x86-64 and Linux ARM64.
+
+## Where a result comes from
+
+The results below, of 2026-12-25, do not say which commit of Redline or which programs measured them, and nothing can tell now. They stay as they are, and `show` says so. Since 2026-12-29 the tools write nothing without this record. No new result has been published yet.
+
+| Recorded | How |
+|---|---|
+| Redline | The commit and the tree of `src`. Changed files are named, whatever Git's index says. That files were added is said without their names |
+| The programs that measure | SHA-256 of the very bytes that ran, and of the pins, Redline's compiler settings and the expected facts that they read. If another file of this repository runs as a program, there is no result |
+| The build | `make calibrate` notes the sources and the Blood compiler before it builds, and that they were the same afterwards. **A plain `make build` does not, and then the result says that the build is unknown.** Another compiler than the pinned one is said, without its path |
+| The tools | SHA-256 of `build/redline`, `build/generate-project` and `tsc`, and of all of TypeScript's and Node.js's files |
+| The projects | Commit, lockfile, and every compiler configuration from the one that is used to the last that it extends. For the generated project its commit and packages, and for the known errors which files were corrected, and to what |
+| The settings | Rounds, warmups, time limits, the compiler's arguments, and whether it waited for a quiet machine |
+
+**All of it is read again after the last run, outside the timed part.** If anything differs, in contents or permissions, there is no result and an older one stays. That includes files that already differed from the commit, ignored files, and Redline's commit itself. `calibrate-errors` also looks before each time it puts the references back, which would hide any other change. A missed limit is not such a failure: the result is written with every run, and then the command fails. `calibrate.py show` and `known_errors.py show` refuse a new result that is not whole or whose figures do not follow from its runs.
+
+### The references' installed packages
+
+Both references are covered in full: Playwright's one `node_modules` and element-web's fourteen, of which twelve are neither at its root nor in `apps/web`. Packages may only be where the pinned lockfile lists one of the project's own packages. A link that leads out of the project, a file that is neither the commit's nor a package's, or anything unreadable stops the measurement. The result has the places, the number of files and links, and a digest that leaves out what pnpm [writes differently each time](#what-is-pinned).
+
+**This shows that the packages did not change during a measurement, not that they are the right ones.** The result says `"basis": "observed"`. The package managers checked every package against the lockfile when they installed it, but no digest of the installed files has been recorded independently, and an existing installation must not become its own proof.
+
+**Before a new calibration is published,** that record has to be made and reviewed, as for [the held-out reference](#the-held-out-reference): install both references from nothing, more than once and in different places, on each of the three platforms, require the same digest each time, and pin it.
+
+### Not covered
+
+- Python, its own modules, Git, Clang and the operating system are not recorded, apart from Python's version and the system's.
+- A file that changes and is put back between two looks is not noticed.
+- `make calibrate` cannot show that the compiler used only the sources it was given. It shows that they did not change meanwhile.
 
 ## Results
 

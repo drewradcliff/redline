@@ -360,14 +360,14 @@ A file that already differs from the commit does not stop an experiment. The res
 
 ### Follow-ups for the tooling
 
-Found in review. Number 1 is done. The others are not, and each names what has to wait for it.
+Found in review. Number 1 is done, and number 4 but for one part. The others are not, and each names what has to wait for it.
 
 | | Today | Needed | Before |
 |---|---|---|---|
 | 1. **Origin of exploratory data** | **Done** for `costs.py`, [as described above](#where-a-new-result-comes-from). A test alters each file and requires it to show | | Any new cost, coverage or process measurement |
 | 2. **Process trees on Linux** | `costs.py processes` reads a process's children from `/proc`. Where the kernel does not offer that list, or it cannot be read, **it takes this for "no children" and would report the parent alone.** A process whose memory cannot be read is left out in the same way, on macOS too. The published data is from macOS and shows up to 10 processes | An unreadable list or process stops the experiment, or the figure is null with the reason. "Ended meanwhile" is told apart from "not readable". Children started by other threads are found too. Tests with a missing and an unreadable list | Any process or memory figure from Linux |
 | 3. **Privacy of contributed sets** | Unknown fields and paths are refused. But names are looked for only at import, and only the user name and host name **of the machine that imports.** A contributor's own names are not known there, and `--note` and the machine's label are free words | The check happens where a set is made, before anything is written, with that machine's names: user, full name, host and Git identity. The note becomes a choice from a list or is dropped. Import checks again, and does not count as the only check. A person reads every contributed file before it is published | Accepting sets from anybody outside the project |
-| 4. **Origin of calibration results** | `calibrate.py` and `known_errors.py` write their own results, which name the references' commits but neither Redline's commit nor the programs | The same record as in number 1 | Any new published calibration, and part C of [the design](design-test-cost.md#part-c-provisional-limits) |
+| 4. **Origin of calibration results** | **Done** for `calibrate.py` and `known_errors.py`, [with more than number 1](calibration.md#where-a-result-comes-from): the build, the tools and every installed package too. The published results stay without it | **An independent record of the references' installed packages.** Today a result shows only that they [did not change](calibration.md#the-references-installed-packages) | Any new published calibration, and part C of [the design](design-test-cost.md#part-c-provisional-limits) |
 | 5. **Changes that Git overlooks, in acceptance sets** | `validate.py` asks `git status` whether the source has changes. A file marked `assume-unchanged` or `skip-worktree` would be missed | The comparison with the commit's contents that `costs.py` now makes | Any new acceptance set |
 
 Until number 3 is done, the only sets published are from the project's own machines.
