@@ -141,7 +141,7 @@ python3 -B validation/validate.py compare SET_A SET_B
 
 **Nothing has been measured on physical Linux yet, so this part of the validation is open.** A ThinkPad is ready for it: Intel i5-6200U with 4 logical CPUs, 8 GB, Ubuntu 24.04. On 2026-12-28 the tool read from it mains power, a mode that is not low-power (`intel_pstate`, `powersave`, `balance_performance`), no virtual machine and a load of 0.0 against its limit of 1.0. That was only a reading, without a run. **No set is started there, or repeated on the Mac, before the cost of the tests is decided.**
 
-Anybody with another machine can do it too. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
+Anybody with another machine can follow the same steps, but **sets from outside the project are not accepted yet:** [the privacy checks](#follow-ups-for-the-tooling) have to be stronger first. It needs a desktop, laptop or server that runs Linux directly on x86-64 or ARM64, with 8 GB of memory or more, 5 GB of free disk, Git, Clang, `curl`, `make` and Python 3.9 or newer. A virtual machine, a container, WSL or a rented cloud instance does not count. Nothing here needs root.
 
 1. Get the exact source, and the pinned tools. Both `make` commands check every download against a recorded hash:
 
@@ -162,16 +162,16 @@ Anybody with another machine can do it too. It needs a desktop, laptop or server
    make validate-repeat MACHINE=linux-desktop FILES=60
    ```
 
-4. **Send every set, also a void one or one that did not pass.** Check and copy each, read the files, and open a pull request with them:
+4. **Send every set, also a void one or one that did not pass.** Check and copy each, and read the files before you propose to publish them:
 
    ```sh
    python3 -B validation/validate.py import results/validation/SET
    make check-validation
    ```
 
-   CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, under [these rules](#comparing-two-machines).
+   For the project's own machines, a pull request follows, and CI repeats the check. Whoever reviews it compares the machines with `validate.py compare`, under [these rules](#comparing-two-machines).
 
-A set holds a manifest and each run's untouched JSON. Every field in both must be a known one with a plain value, so a path or a name has no place to hide, and import also refuses this machine's and user's names. What a failed tool printed stays in `results/validation-logs`, which is never imported.
+A set holds a manifest and each run's untouched JSON. Every field in both must be a known one with a plain value, so a path has no place to hide. A name could still be in the note or the label. Import refuses the user and host name of the machine it runs on, and [no others](#follow-ups-for-the-tooling). What a failed tool printed stays in `results/validation-logs`, which is never imported.
 
 ## Results
 
@@ -307,7 +307,17 @@ One of the test processes starts the others. So Node.js ran nine files at once, 
 
 **None of this says how many agents fit on a machine.**
 
-The raw exploratory data is in [`validation/costs`](../validation/costs), and `make validation-coverage validation-costs` repeats it. The first attempt at the test costs stopped without a result: the tool expected no passing test when no case is selected, while Node.js reports each file as one. That check was corrected before the attempt shown here. The files name the commit before that correction.
+The raw exploratory data is in [`validation/costs`](../validation/costs), and `make validation-coverage validation-costs` repeats it. The first attempt at the test costs stopped without a result: the tool expected no passing test when no case is selected, while Node.js reports each file as one. That check was corrected before the attempt shown here.
+
+**Which code made this data is only partly recorded.** Each file names a commit and says whether files had changed, but that check never looked at `validation/costs.py`, the program that measured. All five files name `d1dcde4`. What is known otherwise:
+
+| File | Made by `costs.py` | Is that version in the history? |
+|---|---|---|
+| `coverage`, `graph`, `processes` | As in `d1dcde4` | Yes, but the files do not prove it |
+| `tests` | `d1dcde4` with the corrected check. **The file says that nothing had changed, which is wrong** | No. `25b2ae4` has the same correction, together with later additions |
+| `bundles` | With the `bundles` experiment added | It should be `25b2ae4`, but no digest was taken |
+
+Nor do they record a digest of `calibration/calibrate.py`, which starts and times every command. Only `tests` names element-web's commit and its sample. **So this data stays exploratory, and no decision may rest on it alone.** It is not measured again to repair this. The repeat and mix sets are not affected: they record the commit, the source tree, the program's digest, and whether `validate.py` had changed.
 
 ## Recommendation
 
@@ -328,6 +338,18 @@ The raw exploratory data is in [`validation/costs`](../validation/costs), and `m
 | A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers | Open |
+
+### Follow-ups for the tooling
+
+Found in review, and not done yet. Each names what has to wait for it.
+
+| | Today | Needed | Before |
+|---|---|---|---|
+| 1. **Origin of exploratory data** | `costs.py` records no version of itself, [as described above](#workers-and-memory-exploratory) | Every result holds digests of `costs.py`, `calibrate.py` and `validate.py` as they ran, the references' commits and samples, and counts a change to any of these files as a change. A test alters each file and requires it to show | Any new cost, coverage or process measurement |
+| 2. **Process trees on Linux** | `costs.py processes` reads a process's children from `/proc`. Where the kernel does not offer that list, or it cannot be read, **it takes this for "no children" and would report the parent alone.** A process whose memory cannot be read is left out in the same way, on macOS too. The published data is from macOS and shows up to 10 processes | An unreadable list or process stops the experiment, or the figure is null with the reason. "Ended meanwhile" is told apart from "not readable". Children started by other threads are found too. Tests with a missing and an unreadable list | Any process or memory figure from Linux |
+| 3. **Privacy of contributed sets** | Unknown fields and paths are refused. But names are looked for only at import, and only the user name and host name **of the machine that imports.** A contributor's own names are not known there, and `--note` and the machine's label are free words | The check happens where a set is made, before anything is written, with that machine's names: user, full name, host and Git identity. The note becomes a choice from a list or is dropped. Import checks again, and does not count as the only check. A person reads every contributed file before it is published | Accepting sets from anybody outside the project |
+
+Until number 3 is done, the only sets published are from the project's own machines.
 
 ### Milestone 2.1's conditions
 
