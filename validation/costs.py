@@ -13,31 +13,55 @@ runs during a repeat or mix set. element-web must be there already: `make calibr
 tests run in a copy, so that the calibrated files stay as they are, and on macOS without a network.
 Each command writes results/costs-COMMAND.json.
 """
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+# Python looks beside the program first, so a file here could replace one of its own modules.
+sys.path[:] = [p for p in sys.path if os.path.realpath(p) not in {os.path.realpath(d) for d in (HERE, ROOT, os.path.join(ROOT, "calibration"))}]
 import collections
 import ctypes
 import datetime
 import glob
 import hashlib
 import json
-import os
 import platform
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
+import types
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "calibration"))
-sys.path.insert(0, HERE)
-import calibrate as c
-import validate as v
+
+def program(path):
+    """Runs one of this repository's programs as a module, and returns it with the digest of the very
+    bytes that ran. `import` would take the first module or package of that name that it finds, or an
+    old compiled copy."""
+    at = os.path.join(ROOT, path)
+    with open(at, "rb") as f:
+        data = f.read()
+    module = types.ModuleType(os.path.basename(path)[:-len(".py")])
+    module.__file__ = at
+    sys.modules[module.__name__] = module
+    exec(compile(data, at, "exec", dont_inherit=True), module.__dict__)
+    return module, hashlib.sha256(data).hexdigest()
+
+
+c, CALIBRATE = program("calibration/calibrate.py")
+v, VALIDATE = program("validation/validate.py")
 
 NODE = os.path.join(c.NODE, "bin", "node")
 ESBUILD = os.path.join(c.TOOLCHAIN, "esbuild-0.28.2", "bin", "esbuild")
-SCHEMA = "redline.validation-costs/1"
+SCHEMA = "redline.validation-costs/2"
+# The five results of 2026-12-26. They do not say which programs measured, and nothing can tell now.
+FIRST_SCHEMA = "redline.validation-costs/1"
+# Every file of this repository that decides what is measured here and how: the programs, and what
+# they read. The rest is Redline itself, which `source` describes.
+MEASURING = ("validation/costs.py", "validation/validate.py", "calibration/calibrate.py", "calibration/references.json", "calibration/element-web.tsconfig.json")
+BUILT_FROM = ("src", "package.blood", "Makefile", "scripts")
 EDITED = "src/shared/album/imported-album.ts"
 ENTRY_TEST = "test/main.test.ts"
 RUNS = 5
@@ -86,13 +110,114 @@ def require(ok, what):
         raise v.Stop(what)
 
 
+# --- Where a result comes from ----------------------------------------------------------------------
+
+def digests():
+    return {path: c.sha256_file(os.path.join(ROOT, path)) for path in MEASURING}
+
+
+# What was loaded: the bytes that ran, and the other files as they are now.
+LOADED = dict(digests(), **{"calibration/calibrate.py": CALIBRATE, "validation/validate.py": VALIDATE})
+
+
+def unrecorded_programs():
+    """Files of this repository that run here and are not among those whose digests are recorded."""
+    root, known = os.path.realpath(ROOT), {os.path.realpath(os.path.join(ROOT, p)) for p in MEASURING}
+    # A module can change its __file__, so where Python found it counts as well.
+    running = {__file__}
+    for module in list(sys.modules.values()):
+        spec = getattr(module, "__spec__", None)
+        running |= {getattr(module, "__file__", None), spec.origin if spec and spec.has_location else None}
+    running = {os.path.realpath(at) for at in running if at}
+    return sorted(os.path.relpath(p, root) for p in running - known if p.startswith(root + os.sep))
+
+
+def require_recorded():
+    found = unrecorded_programs()
+    require(not found, "not written: a program runs that is not recorded: %s" % ", ".join(found))
+
+
+def contents():
+    """{path: (mode, object name)} of every file that measures or that Redline is built from, read from
+    the disk. Names of changed files cannot show that one of them changed again, and Git can be told
+    to overlook files, added ones too."""
+    out = {}
+
+    def refuse(error):
+        raise error
+    try:
+        for top in MEASURING + BUILT_FROM:
+            found = [top]
+            for at, directories, names in os.walk(os.path.join(ROOT, top), onerror=refuse) if os.path.isdir(os.path.join(ROOT, top)) else ():
+                found += [os.path.relpath(os.path.join(at, name), ROOT) for name in directories + names]
+            for path in found:
+                # What a link leads to could change unseen.
+                require(not os.path.islink(os.path.join(ROOT, path)), "Redline's files include a link: %s" % path)
+                if not os.path.isdir(os.path.join(ROOT, path)):
+                    out[path] = c.on_disk(os.path.join(ROOT, path))
+    except OSError as e:
+        raise v.Stop("Redline's files cannot be read: %s" % e.strerror)
+    return out
+
+
+def origin(files):
+    """The commit, and how FILES, the contents now, differ from it."""
+    source = v.source_facts()
+    changed = [line[3:] for line in c.unlike_commit(ROOT, source["commit"], *(MEASURING + BUILT_FROM))]
+    committed = set(c.committed(ROOT, source["commit"], *(MEASURING + BUILT_FROM)))
+    changed = sorted(set(changed) | set(MEASURING) - committed)
+    return {"source": dict(source, changed_files=source["changed_files"] or bool(changed) or not set(files) <= committed), "measured_by": {"files": digests(), "changed": changed}}
+
+
+class Inputs:
+    """The projects and test files that an experiment really used, noted where they are used."""
+
+    def __init__(self):
+        self.projects, self.selections = [], []
+
+    def project(self, name, commit, lockfile_sha256=None):
+        self.projects.append({"name": name, "commit": commit, "lockfile_sha256": lockfile_sha256})
+
+    def files(self, project, paths):
+        """Notes a selection, and returns it for the command."""
+        found = {"project": project, "test_files": len(paths), "paths_sha256": hashlib.sha256("".join(p + "\n" for p in paths).encode()).hexdigest()}
+        if found not in self.selections:
+            self.selections.append(found)
+        return list(paths)
+
+
+ORIGIN = {
+    "source": v.MANIFEST["source"], "measured_by": {"files": {path: v.SHA256 for path in MEASURING}, "changed": [re.compile(r"[A-Za-z0-9_./-]+")]},
+    "inputs": {"projects": [{"name": v.WORDS, "commit": v.GIT_ID, "lockfile_sha256": v.Maybe(v.SHA256)}], "selections": [{"project": v.WORDS, "test_files": v.WHOLE, "paths_sha256": v.SHA256}]},
+}
+# Which projects each experiment uses, and of which it runs selected test files.
+USES = {"coverage": (["generated"], ["generated"]), "graph": (["element-web", "generated"], []), "tests": (["element-web", "generated"], ["element-web", "generated"]),
+        "bundles": (["element-web", "generated"], []), "processes": (["element-web", "generated"], ["element-web", "generated"])}
+
+
+def origin_problem(result):
+    """Why a result does not say where it comes from, or None. No result is written without it."""
+    if result.get("schema") != SCHEMA:
+        return "the schema does not record which programs measured"
+    wrong = v.mismatch({k: result.get(k) for k in ORIGIN}, ORIGIN)
+    if wrong:
+        return wrong
+    if result["measured_by"]["changed"] and not result["source"]["changed_files"]:
+        return "files are named as changed, and the source as unchanged"
+    inputs = result["inputs"]
+    if (sorted(p["name"] for p in inputs["projects"]), sorted({s["project"] for s in inputs["selections"]})) != USES.get(result.get("experiment")):
+        return "the projects or selections are not those that the experiment uses"
+    return None
+
+
 # --- The generated project --------------------------------------------------------------------------
 
-def generated_worktree(work):
+def generated_worktree(work, inputs):
     """The recorded project in a worktree where Redline puts its own, with the finished edit."""
     project = os.path.join(work, "project")
     sample, text = c.run([os.path.join(c.ROOT, "build", "generate-project"), project], work)
     require(sample["exit_status"] == 0, "the generated project is not the recorded one")
+    inputs.project("generated", json.loads(text)["commit"])
     tree = os.path.join(project, "worktrees", "w")
     c.command(["git", "-C", os.path.join(project, "repo"), "worktree", "add", "-q", "--detach", tree], work)
     path = os.path.join(tree, EDITED)
@@ -132,10 +257,10 @@ def called(coverage, tree):
     return (tests[0] if len(tests) == 1 else None), EDITED in paths, sorted(set(functions))
 
 
-def coverage(work):
-    tree, order = generated_worktree(work), selection()
+def coverage(work, inputs):
+    tree, order = generated_worktree(work, inputs), selection()
     out = os.path.join(work, "coverage")
-    sample, report = c.run(TEST + order + [ENTRY_TEST], tree, extra=dict(tool_environment(work), NODE_V8_COVERAGE=out))
+    sample, report = c.run(TEST + inputs.files("generated", order + [ENTRY_TEST]), tree, extra=dict(tool_environment(work), NODE_V8_COVERAGE=out))
     require(sample["exit_status"] == 0 and totals(report).get("pass") == 7792, "the tests do not all pass under coverage")
     found = {}
     for path in glob.glob(os.path.join(out, "*.json")):
@@ -146,7 +271,7 @@ def coverage(work):
             require(test not in found, "two processes ran the same test file")
             found[test] = {"loads": loads, "functions": functions}
     require(set(found) == set(order) | {ENTRY_TEST}, "coverage is not there for every test file")
-    rows = [{"test_files": n, "cases": v.SELECTIONS[n][0], "load_edited_module": sum(found[p]["loads"] for p in order[:n]), "call_its_functions": sum(bool(found[p]["functions"]) for p in order[:n])} for n in v.SIZES]
+    rows = [{"test_files": n, "cases": v.SELECTIONS[n][0], "load_edited_module": sum(found[p]["loads"] for p in inputs.files("generated", order[:n])), "call_its_functions": sum(bool(found[p]["functions"]) for p in order[:n])} for n in v.SIZES]
     return {"selections": rows, "entry_test": {"loads": found[ENTRY_TEST]["loads"], "calls": bool(found[ENTRY_TEST]["functions"])},
             "calling": [{"position": i + 1, "test_file": p, "functions": found[p]["functions"]} for i, p in enumerate(order) if found[p]["functions"]]}
 
@@ -155,6 +280,20 @@ def coverage(work):
 
 def reference():
     return next(r for r in c.load("references.json")["references"] if r["name"] == "element-web")
+
+
+def reference_tests(ref, home):
+    """The project's unit test files, in the fixed order."""
+    listed = c.committed(home, ref["commit"], ref["directory"] + "/src")
+    return sample_order(os.path.relpath(p, ref["directory"]) for p in listed if re.search(r"\.test\.tsx?$", p))
+
+
+def checked_reference(inputs):
+    """Where element-web is, once its files are those of the pinned commit."""
+    ref = reference()
+    home = c.check_reference(ref)
+    inputs.project(ref["name"], ref["commit"], ref["lockfile_sha256"])
+    return ref, home
 
 
 def sample_order(paths):
@@ -171,13 +310,13 @@ def offline(work):
     return ["/usr/bin/sandbox-exec", "-f", profile]
 
 
-def reference_copy(work):
+def reference_copy(work, inputs):
     """A copy of element-web whose own packages are built, which its tests need. Building uses the
     project's own configuration. The only thing added is a link to the TypeScript 6.0.3 that its
     lockfile installs, under the name by which that configuration asks for it."""
-    ref = reference()
+    ref, checked = checked_reference(inputs)
     home = os.path.join(work, "element-web")
-    c.command(["cp", "-cR" if platform.system() == "Darwin" else "-a", c.check_reference(ref), home], work)
+    c.command(["cp", "-cR" if platform.system() == "Darwin" else "-a", checked, home], work)
     wrap = offline(work)
     env = dict(tool_environment(work), PATH=os.path.join(c.NODE, "bin") + ":/usr/bin:/bin")
     for name in ("shared-utils", "module-api", "shared-components"):
@@ -186,8 +325,7 @@ def reference_copy(work):
         sample, text = c.run(wrap + [NODE, "node_modules/vite/bin/vite.js", "build"], package, extra=env)
         require(sample["exit_status"] == 0, "element-web's package %s does not build:\n%s" % (name, text[-2000:]))
     app = os.path.join(home, ref["directory"])
-    listed = c.command(["git", "ls-files", "src"], app).split("\n")
-    return app, sample_order(p for p in listed if re.search(r"\.test\.tsx?$", p)), wrap, env
+    return app, reference_tests(ref, checked), wrap, env
 
 
 def vitest_command(wrap, files, report, *more):
@@ -221,8 +359,8 @@ def summary(samples):
     return {"wall_ns": c.statistics(wall), "cpu_ns": c.statistics(cpu), "cpus_kept_busy": round(c.statistics([a / b for a, b in zip(cpu, wall)])["median"], 2)}
 
 
-def tests(work):
-    tree, order = generated_worktree(work), selection()
+def tests(work, inputs):
+    tree, order = generated_worktree(work, inputs), selection()
     env = tool_environment(work)
     script = os.path.join(work, "strip.mjs")
     with open(script, "w") as f:
@@ -247,7 +385,7 @@ def tests(work):
     js = lambda paths: [re.sub(r"\.ts$", ".mjs", p) for p in paths]
     commands = [("start Node.js", [NODE, "-e", "0"], tree, env, succeeds), ("runner and 1 empty file", TEST + [empty], plain, env, passes(1))]
     for n in PARTS:
-        files = order[:n]
+        files = inputs.files("generated", order[:n])
         # Without a selected case, Node.js reports every file as one test that passes.
         commands += [
             ("generated, %d files" % n, TEST + files, tree, env, passes(v.SELECTIONS[n][0])),
@@ -256,10 +394,10 @@ def tests(work):
         ]
     commands.append(("generated, 60 files, 1 at a time", TEST + ["--test-concurrency=1"] + order[:60], tree, env, passes(v.SELECTIONS[60][0])))
 
-    app, sample_files, wrap, ref_env = reference_copy(work)
+    app, sample_files, wrap, ref_env = reference_copy(work, inputs)
     outcomes, report = {}, os.path.join(work, "vitest.json")
     for n in PARTS:
-        files = sample_files[:n]
+        files = inputs.files("element-web", sample_files[:n])
 
         def check(sample, text, n=n, files=files):
             got = vitest_outcomes(report, app)
@@ -281,9 +419,9 @@ def tests(work):
                           "outcomes": {str(n): dict(sum(o.values(), collections.Counter())) for n, o in outcomes.items()}, "files_with_failures": sorted(p for p, o in biggest.items() if "failed" in o)}}
 
 
-def bundles(work):
-    tree = generated_worktree(work)
-    app, _, wrap, ref_env = reference_copy(work)
+def bundles(work, inputs):
+    tree = generated_worktree(work, inputs)
+    app, _, wrap, ref_env = reference_copy(work, inputs)
     out = {name: os.path.join(work, name) for name in ("app.mjs", "esbuild", "webpack")}
 
     def made(path, least):
@@ -344,10 +482,10 @@ def graph_of(ref, home):
     return {"source_files": len(direct), "test_files": sum(c.is_test(f) for f in imports), "tests_importing_a_source_file": four(direct), "tests_reaching_a_source_file": four(all_)}
 
 
-def graph(work):
-    generated_worktree(work)
+def graph(work, inputs):
+    generated_worktree(work, inputs)
     return {"note": "Type-only imports count here, unlike in Redline's selection, because the compiler reports both alike.",
-            "projects": {"element-web": graph_of(reference(), c.check_reference(reference())), "generated": graph_of(c.GENERATED, os.path.join(work, "project"))}}
+            "projects": {"element-web": graph_of(*checked_reference(inputs)), "generated": graph_of(c.GENERATED, os.path.join(work, "project"))}}
 
 
 # --- Processes and memory at the same moment --------------------------------------------------------
@@ -416,15 +554,15 @@ def sampled(args, cwd, env):
             "highest_memory_bytes": max(l[2] for l in looks)}
 
 
-def processes(work):
-    tree, order = generated_worktree(work), selection()
+def processes(work, inputs):
+    tree, order = generated_worktree(work, inputs), selection()
     env = tool_environment(work)
-    app, sample_files, wrap, ref_env = reference_copy(work)
+    app, sample_files, wrap, ref_env = reference_copy(work, inputs)
     commands = [("type check", [os.path.join(c.TYPESCRIPT, "lib", "tsc"), "--noEmit", "--pretty", "false"], tree, env)]
-    commands += [("generated tests, %d files" % n, TEST + order[:n], tree, env) for n in v.SIZES]
+    commands += [("generated tests, %d files" % n, TEST + inputs.files("generated", order[:n]), tree, env) for n in v.SIZES]
     commands += [("build", BUILD + ["--outfile=" + os.path.join(work, "app.mjs")], tree, env)]
     # Without the wrapper, which would be counted as a process.
-    commands += [("element-web tests, %d files" % n, vitest_command([], sample_files[:n], os.path.join(work, "vitest.json")), app, ref_env) for n in PARTS]
+    commands += [("element-web tests, %d files" % n, vitest_command([], inputs.files("element-web", sample_files[:n]), os.path.join(work, "vitest.json")), app, ref_env) for n in PARTS]
     out = []
     for name, args, cwd, extra in commands:
         runs = [sampled(args, cwd, extra) for _ in range(1 + SAMPLED_RUNS)][1:]
@@ -440,6 +578,10 @@ def to_markdown(r):
     def table(head, rows):
         out.extend(["| %s |" % " | ".join(head), "|%s" % ("---|" * len(head))] + ["| %s |" % " | ".join(map(str, row)) for row in rows] + [""])
     found = r["found"]
+    if r["schema"] == FIRST_SCHEMA:
+        out += ["**Which programs measured this is not recorded, and cannot be found out now.**", ""]
+    elif r["source"]["changed_files"]:
+        out += ["**Measured with changes that are not committed: %s.**" % (", ".join(r["measured_by"]["changed"]) or "files added to Redline's source"), ""]
     if r["experiment"] == "coverage":
         table(["Files", "Cases", "Load the edited module", "Call its functions"], [[s["test_files"], s["cases"], s["load_edited_module"], s["call_its_functions"]] for s in found["selections"]])
         table(["Position", "Test file", "Functions called"], [[s["position"], "`%s`" % s["test_file"], ", ".join(s["functions"])] for s in found["calling"]])
@@ -461,15 +603,21 @@ def names_somebody(text, words):
     return any(p in text for p in ("/Users", "/home", "/private", "/tmp", "/var")) or any(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), text.lower()) for w in words)
 
 
+EXPERIMENTS = {"coverage": coverage, "graph": graph, "tests": tests, "bundles": bundles, "processes": processes}
+
+
 def main(args):
-    experiments = {"coverage": coverage, "graph": graph, "tests": tests, "bundles": bundles, "processes": processes}
     if len(args) == 2 and args[0] == "show":
         with open(args[1], encoding="utf-8") as f:
             print(to_markdown(json.load(f)))
         return 0
-    if len(args) != 1 or args[0] not in experiments:
+    if len(args) != 1 or args[0] not in EXPERIMENTS:
         sys.stderr.write(__doc__)
         return 2
+    require_recorded()
+    files, inputs = contents(), Inputs()
+    before = origin(files)
+    require(before["measured_by"]["files"] == LOADED, "a program changed while it was loaded")
     host = c.require_tools()["host"]
     timed = args[0] in ("tests", "bundles", "processes")
     waited = v.wait_until_quiet(host["logical_cpus"] / 4, v.QUIET_WAIT_S) if timed else 0
@@ -477,8 +625,13 @@ def main(args):
     load = os.getloadavg()[0]
     with tempfile.TemporaryDirectory(prefix="redline-costs-", dir=c.STATE if os.path.isdir(c.STATE) else None) as work:
         os.mkdir(os.path.join(work, "home"))
-        found = experiments[args[0]](os.path.realpath(work))
-    result = {"schema": SCHEMA, "experiment": args[0], "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "source": v.source_facts(), "host": host, "load_average_before": load, "found": found}
+        found = EXPERIMENTS[args[0]](os.path.realpath(work), inputs)
+    require(contents() == files and origin(files) == before, "not written: Redline's files changed during the experiment")
+    require_recorded()  # Again, because an experiment can load more.
+    result = dict({"schema": SCHEMA, "experiment": args[0], "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}, **before,
+                  inputs={"projects": inputs.projects, "selections": inputs.selections}, host=host, load_average_before=load, found=found)
+    wrong = origin_problem(result)
+    require(not wrong, "not written: %s" % wrong)
     text = json.dumps(result, indent=1) + "\n"
     require(not names_somebody(text, v.private_words()), "not written: the result holds a path, or this machine's or user's name")
     path = os.path.join(c.ROOT, "results", "costs-%s.json" % args[0])

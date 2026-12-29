@@ -184,6 +184,56 @@ def require_tools():
     return report
 
 
+def committed(home, commit, *below):
+    """{path: (mode, object name)} of a commit's files, from the commit itself and not Git's index."""
+    # As bytes: reading it as text would turn a carriage return in a name into a line feed.
+    done = subprocess.run(["git", "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + list(below), cwd=home, env=quiet_env(),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if done.returncode != 0:
+        raise Stop("git failed:\n%s" % os.fsdecode(done.stderr)[-2000:])
+    out = {}
+    for line in done.stdout.split(b"\0")[:-1]:
+        facts, path = line.split(b"\t", 1)
+        mode, _, name = facts.decode("ascii").split(" ")
+        out[os.fsdecode(path)] = (mode, name)
+    return out
+
+
+def on_disk(path):
+    """A file's mode and object name as Git would record them, from its bytes. None when there is
+    neither a file nor a link."""
+    try:
+        mode = os.lstat(path).st_mode
+        if stat.S_ISLNK(mode):
+            kind, data = "120000", os.fsencode(os.readlink(path))
+        elif stat.S_ISREG(mode):
+            with open(path, "rb") as f:
+                kind, data = "100755" if mode & 0o100 else "100644", f.read()
+        else:
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return kind, hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def unlike_commit(home, commit, *below):
+    """Which of the commit's files are not on disk exactly as committed, in the words of `git status`.
+
+    `git status` alone cannot say: it believes the index, where a file can be marked as unchanged or
+    not wanted, and the repository's settings, which can filter contents. So this reads every file. It
+    says nothing about files that the commit does not have."""
+    out, real, places = [], os.path.realpath(home), {}
+    for path, want in committed(home, commit, *below).items():
+        at = os.path.dirname(path)
+        if at not in places:
+            # A directory that became a link leads to other files, even if they are the same today.
+            places[at] = os.path.realpath(os.path.join(home, at)) == os.path.normpath(os.path.join(real, at))
+        found = on_disk(os.path.join(home, path)) if places[at] else None
+        if found != want:
+            out.append((" M " if found else " D ") + path)
+    return out
+
+
 def check_reference(ref):
     """The reference's own files are those of the pinned commit, its lockfile included."""
     home = os.path.join(STATE, ref["name"])
@@ -191,7 +241,7 @@ def check_reference(ref):
         raise Stop("%s is not installed: use `make calibrate`" % ref["name"])
     if command(["git", "rev-parse", "HEAD"], home).strip() != ref["commit"]:
         raise Stop("%s is not at the pinned commit" % ref["name"])
-    if command(["git", "status", "--porcelain", "--untracked-files=no"], home).strip():
+    if command(["git", "status", "--porcelain", "--untracked-files=no"], home).strip() or unlike_commit(home, ref["commit"]):
         raise Stop("%s has changed files: delete .toolchain/calibration/%s*" % (ref["name"], ref["name"]))
     if sha256_file(os.path.join(home, ref["lockfile"])) != ref["lockfile_sha256"]:
         raise Stop("%s: the lockfile is not the pinned one" % ref["name"])

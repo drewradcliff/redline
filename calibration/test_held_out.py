@@ -2,6 +2,7 @@
 project and Vitest, in a copy."""
 import copy
 import io
+import json
 import os
 import platform
 import shutil
@@ -80,6 +81,41 @@ class Files(Project):
         os.remove(self.at("p/src/c.test.ts"))
         os.remove(self.at("p/src/a.test.ts"))
         self.refused("D p/src/a.test.ts")
+
+    def test_a_change_that_git_is_told_to_overlook(self):
+        for flag in ("assume-unchanged", "skip-worktree"):
+            for change, why in ((lambda path: write(path, "c\n"), "changed ones:  M p/src/b.ts"), (os.remove, "changed ones:  D p/src/b.ts"), (lambda path: os.chmod(path, 0o755), "changed ones:  M p/src/b.ts")):
+                with self.subTest(flag=flag, why=why):
+                    git(self.home, "update-index", "--" + flag, "p/src/b.ts")
+                    self.check()
+                    change(self.at("p/src/b.ts"))
+                    self.assertEqual(git(self.home, "status", "--porcelain"), "")
+                    self.refused(why)
+                    git(self.home, "update-index", "--no-" + flag, "p/src/b.ts")
+                    git(self.home, "checkout", "-q", ".")
+        self.check()
+
+    def test_a_change_that_the_repositorys_settings_hide(self):
+        write(self.at("p/src/b.ts"), "c\n")
+        write(self.at(".git/info/attributes"), "*.ts filter=hide\n")
+        git(self.home, "config", "filter.hide.clean", "sed s/c/b/")
+        self.assertEqual(git(self.home, "status", "--porcelain"), "")
+        self.refused("changed ones:  M p/src/b.ts")
+
+    def test_a_commit_that_was_replaced(self):
+        write(self.at("p/src/b.ts"), "c\n")
+        git(self.home, "commit", "-qam", "other")
+        other = git(self.home, "rev-parse", "HEAD")
+        git(self.home, "reset", "-q", "--soft", self.ref["commit"])
+        git(self.home, "replace", self.ref["commit"], other)
+        self.assertEqual(git(self.home, "status", "--porcelain"), "")
+        self.refused("changed ones:  M p/src/b.ts")
+
+    def test_a_directory_that_became_a_link_to_the_same_files(self):
+        git(self.home, "update-index", "--skip-worktree", *git(self.home, "ls-files", "p/src").split())
+        os.rename(self.at("p/src"), os.path.join(self.tmp, "src"))
+        os.symlink(os.path.join(self.tmp, "src"), self.at("p/src"))
+        self.refused("D p/src/")
 
     def test_ignored_files_count_too(self):
         write(self.at("p/src/node_modules/x/index.js"), "another x\n")
@@ -175,7 +211,7 @@ class Installing(Project):
 
 class Selecting(unittest.TestCase):
     def setUp(self):
-        self.ref, self.want = h.pins()["reference"], h.expected()
+        self.ref, self.want = h.pins()["reference"], h.expected(h.pins()["reference"])
         self.order = [f["path"] for f in self.want["files"]]
         self.tracked = self.order + list(self.ref["excluded_tests"]) + ["src/index.ts", "src/index.bench.ts", "src/__snapshots__/index.test.ts.snap"]
 
@@ -184,6 +220,27 @@ class Selecting(unittest.TestCase):
         self.assertEqual({n: len(files) for n, files in chosen.items()}, {5: 5, 15: 15, 44: 44})
         self.assertEqual((chosen[5], chosen[15]), (chosen[44][:5], chosen[44][:15]))
         h.require_selections(self.want, chosen)
+
+    def test_a_record_of_another_commit_is_not_used(self):
+        other = dict(self.want, commit="0" * 40)
+        with mock.patch.object(c, "load", lambda *parts: other if parts[0] == "expected" else {"reference": self.ref}), mock.patch.object(c, "require_tools"), \
+                mock.patch.object(h, "examine", lambda *a: self.fail("the tests were started")), redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(h.main(["check"]), 1)
+            del other["commit"]
+            self.assertEqual(h.main(["check"]), 1)
+        self.assertIn("is about commit %s, not the pinned %s" % ("0" * 40, self.ref["commit"]), said.getvalue())
+
+    def test_a_new_record_keeps_other_platforms_only_for_the_same_commit(self):
+        here, there = h.this_platform(), "Plan9 mips"
+        for commit, kept in ((self.ref["commit"], [here, there]), ("0" * 40, [here])):
+            with self.subTest(commit=commit), tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "expected", self.ref["name"] + ".json")
+                write(path, json.dumps({"commit": commit, "installed_sha256": {here: "1" * 64, there: "2" * 64}}))
+                ref = self.ref
+                with mock.patch.object(c, "HERE", tmp), mock.patch.object(h, "pins", return_value={"reference": ref}), mock.patch.object(c, "require_tools"), \
+                        mock.patch.object(h, "examine", return_value=("3" * 64, {})), mock.patch("builtins.print"):
+                    h.accept()
+                    self.assertEqual((sorted(h.expected(ref)["installed_sha256"]), h.expected(ref)["installed_sha256"][here]), (sorted(kept), "3" * 64))
 
     def test_a_missing_added_or_unexplained_test_file(self):
         for tracked, why in ((self.tracked[1:], "43 eligible"), (self.tracked + ["src/new.test.ts"], "45 eligible"), (self.tracked + ["src/new.spec.ts"], "not the declared ones: src/new.spec.ts"),
@@ -329,7 +386,7 @@ class RealProject(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ref = h.pins()["reference"]
-        h.check_files(cls.ref, h.place(cls.ref), h.expected()["installed_sha256"])
+        h.check_files(cls.ref, h.place(cls.ref), h.expected(cls.ref)["installed_sha256"])
         cls.tmp = tempfile.TemporaryDirectory(dir=c.STATE)
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.work, cls.home = os.path.join(cls.tmp.name, "work"), os.path.join(cls.tmp.name, "copy")
@@ -353,10 +410,21 @@ class RealProject(unittest.TestCase):
     def test_it_keeps_no_times(self):
         path = "src/utils/escape.test.ts"
         found = self.run_one(path)
-        self.assertEqual(dict(found[path], path=path), next(f for f in h.expected()["files"] if f["path"] == path))
+        self.assertEqual(dict(found[path], path=path), next(f for f in h.expected(self.ref)["files"] if f["path"] == path))
         with open(os.path.join(self.work, "outcomes.json"), encoding="utf-8") as f:
             self.assertNotRegex(f.read(), "(?i)duration|startTime|heap")
-        h.check_files(self.ref, self.home, h.expected()["installed_sha256"])
+        h.check_files(self.ref, self.home, h.expected(self.ref)["installed_sha256"])
+
+    def test_a_hidden_change_to_the_real_project_is_refused(self):
+        path = self.ref["directory"] + "/src/index.ts"
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                git(self.home, "update-index", "--" + flag, path)
+                self.change("src/index.ts", "import", "\nimport")
+                with self.assertRaisesRegex(c.Stop, "changed ones:  M " + path):
+                    h.check_files(self.ref, self.home)
+                git(self.home, "update-index", "--no-" + flag, path)
+                git(self.home, "checkout", "-q", ".")
 
     def test_a_defect_in_the_source_is_a_failure(self):
         self.change("src/utils/escape.ts", "export function escape(value: string) {", "export function escape(value: string) {\n  if (value) return 'wrong'")
@@ -376,7 +444,7 @@ class RealProject(unittest.TestCase):
             self.run_one("src/intellisense.test.ts")
 
     def test_an_added_test_file_is_noticed(self):
-        order = [f["path"] for f in h.expected()["files"]]
+        order = [f["path"] for f in h.expected(self.ref)["files"]]
         h.require_same_files(self.ref, self.home, order, self.work)
         write(os.path.join(self.package, "src/new.test.ts"), "")
         with self.assertRaisesRegex(c.Stop, "Vitest finds other test files: src/new.test.ts"):

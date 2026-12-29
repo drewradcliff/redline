@@ -157,6 +157,58 @@ class PackageManagers(unittest.TestCase):
         self.refused()
 
 
+class Committed(unittest.TestCase):
+    def test_names_that_differ_only_in_how_a_line_ends(self):
+        with tempfile.TemporaryDirectory() as home:
+            names = ["a\rb", "a\nb", "a\r\nb", "tab\there", "\u00fc"]
+            for name in names:
+                known_errors.write(os.path.join(home, name), json.dumps(name))
+            commit = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "all"]
+            for args in (["init", "-q"], ["add", "."], commit):
+                c.command(["git"] + args, home)
+            self.assertEqual(sorted(c.committed(home, "HEAD")), sorted(names))
+            self.assertEqual(c.unlike_commit(home, "HEAD"), [])
+            for name in names:
+                with self.subTest(name=name):
+                    known_errors.write(os.path.join(home, name), "changed")
+                    self.assertEqual(c.unlike_commit(home, "HEAD"), [" M " + name])
+                    known_errors.write(os.path.join(home, name), json.dumps(name))
+            # Not text at all. macOS cannot store such a file, so only the commit has it.
+            blob = c.committed(home, "HEAD")["a\rb"][1]
+            c.command(["git", "update-index", "--add", "--cacheinfo", b"100644," + blob.encode() + b",\xff"], home)
+            c.command(["git"] + commit, home)
+            self.assertEqual(c.unlike_commit(home, "HEAD"), [" D " + os.fsdecode(b"\xff")])
+
+    def test_a_commit_that_is_not_there(self):
+        with tempfile.TemporaryDirectory() as home:
+            c.command(["git", "init", "-q"], home)
+            with self.assertRaisesRegex(c.Stop, "git failed"):
+                c.committed(home, "1" * 40)
+
+
+class References(unittest.TestCase):
+    def test_a_change_that_git_is_told_to_overlook(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(c, "STATE", tmp):
+            home, path = os.path.join(tmp, "small"), os.path.join(tmp, "small", "a.ts")
+            os.mkdir(home)
+            for name in ("small/a.ts", "small/lock", "small.installed.json"):
+                known_errors.write(os.path.join(tmp, name), "1\n")
+            os.symlink("a.ts", os.path.join(home, "link"))
+            for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "all"]):
+                c.command(["git"] + args, home)
+            ref = {"name": "small", "commit": c.command(["git", "rev-parse", "HEAD"], home).strip(), "lockfile": "lock", "lockfile_sha256": c.sha256_file(os.path.join(home, "lock")), "config_from": None}
+            for flag in ("assume-unchanged", "skip-worktree"):
+                with self.subTest(flag=flag):
+                    self.assertEqual(c.check_reference(ref), home)
+                    c.command(["git", "update-index", "--" + flag, "a.ts"], home)
+                    known_errors.write(path, "2\n")
+                    self.assertEqual(c.command(["git", "status", "--porcelain"], home), "")
+                    with self.assertRaisesRegex(c.Stop, "has changed files"):
+                        c.check_reference(ref)
+                    c.command(["git", "update-index", "--no-" + flag, "a.ts"], home)
+                    c.command(["git", "checkout", "-q", "."], home)
+
+
 class Topology(unittest.TestCase):
     def test_a_graph_worked_out_by_hand(self):
         # test > a > b <> c > d, and e alone.
