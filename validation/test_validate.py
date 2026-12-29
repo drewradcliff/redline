@@ -2,6 +2,7 @@
 """Tests of validate.py. Most build a set on disk, damage it in one way, and require that way to be
 named. The results are a real one from a rehearsal, with other times."""
 import copy
+import datetime
 import hashlib
 import json
 import os
@@ -23,6 +24,13 @@ with open(os.path.join(v.HERE, "testdata", "result.json"), "rb") as f:
 PATHS = ["test/a/t-%03d.test.ts" % n for n in range(400)]
 FAKE = {n: (n * 10, min(n, 85), hashlib.sha256("".join(p + "\n" for p in PATHS[:n]).encode()).hexdigest()) for n in v.SIZES}
 BASE = 100_000_000
+MAC = {"load_average": 1.0, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None, "linux_power": None}
+# What a ThinkPad with Ubuntu 24.04 says on mains power.
+LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "battery": True}
+
+
+def stamp(second):
+    return (datetime.datetime(2026, 1, 1) + datetime.timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def summarize(r):
@@ -32,10 +40,10 @@ def summarize(r):
         r["summary"].append({"step": name, "category": category, "statistics": {"samples": len(s), "median_ns": int(v.median(s)), "min_ns": min(s), "max_ns": max(s), "mad_ns": int(v.mad(s))}})
 
 
-def result(files, warmup, iterations, duration, second):
+def result(files, warmup, iterations, duration):
     """Every step takes `duration(step, i)` in iteration i."""
     r = copy.deepcopy(REAL)
-    r["started_at"] = "2026-01-01T00:%02d:%02d.500000Z" % divmod(second, 60)
+    r["environment"]["load_average_before"] = 1.0
     r["configuration"].update(iterations=iterations, warmup_iterations=warmup)
     r["tests"]["related"] = {"files": files, "loading_edited_module": FAKE[files][1], "cases": FAKE[files][0], "sha256": FAKE[files][2], "paths": PATHS[:files]}
     r["iterations"] = []
@@ -61,17 +69,20 @@ class Case(unittest.TestCase):
         name = "2026-01-01-%s-%s-%d" % (label, kind, number)
         home = os.path.join(self.tmp.name, name)
         os.mkdir(home)
-        condition = {"load_average": 1.0, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None}
+        clock = 0.0
         manifest = {"schema": v.SCHEMA, "set": name, "kind": kind, "purpose": "acceptance", "created_at": "2026-01-01T00:00:00Z", "earlier_sets": [],
                     "protocol": {"warmup": settings["warmup"], "iterations": settings["iterations"], "quiet_below_load": 2.5, "quiet_wait_s": 600},
                     "source": {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64},
                     "machine": {"label": label, "host": copy.deepcopy(REAL["environment"]["host"]), "model": "Mac16,10", "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None},
                     "plan": plan, "attempts": [], "state": "complete", "void_reason": None}
         for p in plan[:attempts]:
-            r = result(p["test_files"], settings["warmup"], settings["iterations"], lambda s, i: duration(p, s, i), 2 * p["number"])
-            stamp = "2026-01-01T00:%02d:%02d" % divmod(2 * p["number"], 60)
-            manifest["attempts"].append(dict(p, state="completed", file="attempt-%02d.json" % p["number"], sha256="", exit_status=0, waited_s=1.0, started_at=stamp + ".100000Z", ended_at=stamp + ".900000Z",
-                                             wall_ns=10, cpu_ns=10, other_cpu_percent=1.5, before=dict(condition), after=dict(condition)))
+            r = result(p["test_files"], settings["warmup"], settings["iterations"], lambda s, i: duration(p, s, i))
+            wall = r["setup"]["fixture_ns"] + sum(i["total_ns"] for i in r["iterations"]) + 10**9
+            start = clock + 30.1
+            clock = start + wall / 1e9
+            r["started_at"] = stamp(start + 0.1)
+            manifest["attempts"].append(dict(p, state="completed", file="attempt-%02d.json" % p["number"], sha256="", exit_status=0, waited_s=30.0, started_at=stamp(start), ended_at=stamp(clock),
+                                             wall_ns=wall, cpu_ns=2 * wall, other_cpu_percent=1.5, before=dict(MAC), after=dict(MAC)))
             self.put(home, manifest, p["number"], json.dumps(r).encode())
         self.manifest(home, manifest)
         return home, manifest
@@ -265,8 +276,9 @@ class Damage(Case):
             m["plan"].pop()
             m["attempts"].pop()
         cases = [(swap, "did not follow the plan"), (fewer, "not the one in the protocol"), (lambda m: m["protocol"].update(iterations=6), "not the one in the protocol"),
-                 (lambda m: m["protocol"].update(quiet_wait_s=6000), "not the one in the protocol"), (lambda m: m["attempts"][1].update(started_at="2026-01-01T00:00:01Z"), "one after another"),
+                 (lambda m: m["protocol"].update(quiet_wait_s=6000), "not the one in the protocol"), (lambda m: m["attempts"][1].update(started_at="2026-01-01T00:00:01Z"), "one after another"), (lambda m: m["attempts"][1].update(started_at="2026-02-31T00:00:01Z"), "do not fit its duration"),
                  (lambda m: m["attempts"][1].update(state="failed"), "went on after"), (lambda m: m.update(state="void"), "state does not follow"),
+                 (lambda m: m["protocol"].update(quiet_below_load=8.0), "not the one in the protocol"), (lambda m: m["machine"]["host"].update(logical_cpus=None), "not the one in the protocol"),
                  (lambda m: m["attempts"][0]["before"].update(load_average=2.5), "busy machine"), (lambda m: m["source"].update(changed_files=True), "source had changes"),
                  (lambda m: m["attempts"][1].update(exit_status=1), "exit status 1")]
         for n, (edit, pattern) in enumerate(cases):
@@ -282,10 +294,205 @@ class Damage(Case):
             m["machine"].update(edit)
             self.manifest(home, m)
             self.assertProblem(home, pattern)
-        host = {"power_source": None, "power_mode": "performance"}
-        self.assertEqual(len(v.power_problems(host, False)), 1)
-        self.assertEqual(v.power_problems(host, True), [])
-        self.assertEqual(len(v.power_problems({"power_source": "battery", "power_mode": "low_power"}, True)), 2)
+
+
+class Conditions(Case):
+    """Mains power, load and time, from what a set recorded about every run."""
+    def linux(self, number=1, **power):
+        """A set from a Linux laptop, on mains power unless `power` says otherwise."""
+        home, m = self.build(number=number)
+        state = dict(MAC, power_source="ac", linux_power=dict(LINUX, **power))
+        state["power_mode"] = v.linux_mode(state["linux_power"])
+        m["machine"]["host"].update(os="linux", power_source=None, power_mode=state["linux_power"]["governor"])
+        for a in m["attempts"]:
+            a.update(before=copy.deepcopy(state), after=copy.deepcopy(state))
+            self.change(home, m, a["number"], lambda r: r["environment"].update(host=dict(m["machine"]["host"])))
+        return home, m
+
+    def test_every_run_needs_mains_power_and_no_low_power_mode(self):
+        for n, (when, edit, pattern) in enumerate([
+            ("before", {"power_source": "battery"}, "attempt 4: before it ran: it is on battery"), ("after", {"power_source": "battery"}, "attempt 4: after it ran: it is on battery"),
+            ("before", {"power_source": None}, "before it ran: its power source is unknown"), ("after", {"power_source": None}, "after it ran: its power source is unknown"),
+            ("before", {"power_mode": "low_power"}, "before it ran: it is in low power"), ("after", {"power_mode": "low_power"}, "after it ran: it is in low power"),
+            ("before", {"power_mode": None}, "before it ran: whether"), ("after", {"power_mode": None}, "after it ran: whether"),
+            ("after", {"linux_power": LINUX}, "on another system"),
+        ]):
+            home, m = self.build(number=n + 1)
+            m["attempts"][3][when].update(edit)
+            self.manifest(home, m)
+            self.assertProblem(home, pattern)
+
+    def test_the_operators_word_replaces_only_an_unknown_source_without_a_battery(self):
+        def stated(number, battery, source=None):
+            home, m = self.linux(number, battery=battery)
+            m["machine"]["mains_stated_by_operator"] = True
+            for a in m["attempts"]:
+                a["before"]["power_source"] = a["after"]["power_source"] = source
+            self.manifest(home, m)
+            return home
+        self.assertEqual(v.read_set(stated(1, False))[2], [])
+        self.assertProblem(stated(2, True), "power source is unknown")
+        self.assertProblem(stated(3, None), "power source is unknown")
+        self.assertProblem(stated(4, False, "battery"), "on battery")
+        home, m = self.build(number=5)
+        m["machine"]["mains_stated_by_operator"] = True
+        m["attempts"][0]["before"]["power_source"] = None
+        self.manifest(home, m)
+        self.assertProblem(home, "power source is unknown")
+
+    def test_a_linux_laptop_on_mains_power_is_accepted(self):
+        home, _ = self.linux()
+        self.assertEqual(v.read_set(home)[2], [])
+        self.assertTrue(v.analyse(home)["repeatable"])
+
+    def test_linux_must_show_what_its_power_mode_comes_from(self):
+        home, m = self.linux(1, energy_preference="power")
+        self.assertProblem(home, "low power mode")
+        # Called normal all the same.
+        for a in m["attempts"]:
+            a["before"]["power_mode"] = a["after"]["power_mode"] = "normal"
+        self.manifest(home, m)
+        self.assertProblem(home, "does not follow from Linux's settings")
+        self.assertProblem(self.linux(2, energy_preference=None)[0], "whether it is in a low power mode is unknown")
+        home, m = self.linux(3)
+        m["attempts"][2]["before"]["linux_power"] = None
+        self.manifest(home, m)
+        self.assertProblem(home, "does not follow from Linux's settings")
+        # The first form of a set had no place for these settings.
+        home, m = self.linux(4)
+        m["schema"] = v.FIRST_SCHEMA
+        for a in m["attempts"]:
+            del a["before"]["linux_power"], a["after"]["linux_power"]
+        self.manifest(home, m)
+        self.assertProblem(home, "does not follow from Linux's settings")
+
+    def test_what_linuxs_settings_mean(self):
+        def mode(**settings):
+            return v.linux_mode(dict({k: None for k in LINUX}, **settings))
+        self.assertEqual(v.linux_mode(LINUX), "normal")
+        for settings, expected in [
+            ({"driver": "intel_pstate", "governor": "powersave", "energy_preference": "power"}, "low_power"), ({"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_power"}, "low_power"),
+            ({"driver": "intel_pstate", "governor": "performance", "energy_preference": "performance"}, "high_power"), ({"driver": "intel_pstate", "governor": "powersave"}, None),
+            ({"driver": "amd-pstate-epp", "governor": "powersave", "energy_preference": "balance_performance"}, "normal"), ({"driver": "acpi-cpufreq", "governor": "powersave"}, "low_power"),
+            ({"driver": "acpi-cpufreq", "governor": "schedutil"}, "normal"), ({"driver": "acpi-cpufreq", "governor": "userspace"}, None), ({"governor": "schedutil"}, None), ({}, None),
+            (dict(LINUX, platform_profile="low-power"), "low_power"), (dict(LINUX, platform_profile="custom"), None), (dict(LINUX, platform_profile="balanced"), "normal"),
+        ]:
+            self.assertEqual(mode(**settings), expected, settings)
+        self.assertIsNone(v.linux_mode(None))
+
+    def test_reading_linuxs_files(self):
+        def tree(name, supplies, preferences=("balance_performance",) * 2):
+            root = os.path.join(self.tmp.name, name)
+            files = {"class/power_supply/%s/%s" % (s, f): t for s, facts in supplies.items() for f, t in facts.items()}
+            for n, p in enumerate(preferences):
+                files.update({"devices/system/cpu/cpu%d/cpufreq/%s" % (n, f): t for f, t in (("scaling_driver", "intel_pstate"), ("scaling_governor", "powersave"), ("energy_performance_preference", p))})
+            files["class/power_supply/.keep"] = ""
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+                with open(os.path.join(root, path), "w") as f:
+                    f.write(text + "\n")
+            os.remove(os.path.join(root, "class/power_supply/.keep"))
+            return v.linux_power(root)
+        plugged, battery, mouse = {"type": "Mains", "online": "1"}, {"type": "Battery", "status": "Full"}, {"type": "Battery", "scope": "Device"}
+        self.assertEqual(tree("a", {"AC": plugged, "BAT0": battery}), ("ac", LINUX))
+        self.assertEqual(tree("b", {"AC": dict(plugged, online="0"), "BAT0": battery})[0], "battery")
+        # The adapter's own entry decides, not a USB port that also says it is online.
+        self.assertEqual(tree("c", {"AC": dict(plugged, online="0"), "BAT0": battery, "usb": {"type": "USB", "online": "1"}})[0], "battery")
+        source, settings = tree("d", {"mouse": mouse})
+        self.assertEqual((source, settings["battery"]), (None, False))
+        source, settings = tree("e", {"BAT0": battery})
+        self.assertEqual((source, settings["battery"]), (None, True))
+        self.assertIsNone(tree("f", {"AC": plugged}, ("balance_performance", "power"))[1]["energy_preference"])
+        self.assertEqual(v.linux_power(os.path.join(self.tmp.name, "none")), (None, {k: None for k in LINUX}))
+
+    def test_the_load_limit_comes_from_the_machine(self):
+        home, m = self.build(number=1)
+        # A busy machine, with a limit in the manifest that lets it through.
+        m["protocol"]["quiet_below_load"] = 100.0
+        for a in m["attempts"]:
+            a["before"]["load_average"] = 50.0
+        self.manifest(home, m)
+        self.assertProblem(home, "not the one in the protocol")
+        home, m = self.build(number=2)
+        m["attempts"][4]["before"]["load_average"] = 2.499
+        self.change(home, m, 5, lambda r: r["environment"].update(load_average_before=2.499))
+        self.assertEqual(v.read_set(home)[2], [])
+        m["attempts"][4]["before"]["load_average"] = 2.5
+        self.manifest(home, m)
+        self.assertProblem(home, "attempt 5: it started on a busy machine")
+        for n, load in enumerate((9.0, None)):
+            home, m = self.build(number=3 + n)
+            self.change(home, m, 2, lambda r: r["environment"].update(load_average_before=load))
+            self.assertProblem(home, "attempt 2: Redline saw a busy machine, or did not see")
+
+    def test_times_that_do_not_fit_each_other(self):
+        def wait(m, waited, gap):
+            """Run 2 and all after it start `gap` seconds later."""
+            m["attempts"][1]["waited_s"] = waited
+            for a in m["attempts"][1:]:
+                for k in ("started_at", "ended_at"):
+                    a[k] = stamp((v.moment(a[k]) - datetime.datetime(2026, 1, 1)).total_seconds() + gap)
+        def results_too(home, m, gap):
+            for a in m["attempts"][1:]:
+                self.change(home, m, a["number"], lambda r: r.update(started_at=stamp((v.moment(r["started_at"]) - datetime.datetime(2026, 1, 1)).total_seconds() + gap)))
+        # The longest wait that the protocol allows, and one that is too long.
+        for n, (waited, gap, pattern) in enumerate([(600.0, 570, None), (900.0, 870, "waited longer"), (30.0, 3600, "not the time it waited"), (300.0, 0, "not the time it waited")]):
+            home, m = self.build(number=n + 1)
+            wait(m, waited, gap)
+            results_too(home, m, gap)
+            if pattern:
+                self.assertProblem(home, pattern)
+            else:
+                self.assertEqual(v.read_set(home)[2], [])
+        for n, (edit, pattern) in enumerate([
+            (lambda a: a.update(wall_ns=a["wall_ns"] * 3), "do not fit its duration"), (lambda a: a.update(wall_ns=1, cpu_ns=1), "iterations took longer"),
+            (lambda a: a.update(cpu_ns=a["wall_ns"] * 11), "more CPU time"),
+        ]):
+            home, m = self.build(number=n + 5)
+            edit(m["attempts"][2])
+            self.manifest(home, m)
+            self.assertProblem(home, "attempt 3: .*" + pattern)
+        home, m = self.build(number=8)
+        self.change(home, m, 1, lambda r: r.update(started_at="2025-06-01T00:00:00.000000000Z"))
+        self.assertProblem(home, "not started during the attempt")
+
+    def test_redline_and_the_tool_must_have_seen_the_same_power(self):
+        for n, edit in enumerate(({"power_source": "battery"}, {"power_source": None}, {"power_mode": "low_power"}, {"power_mode": None})):
+            home, m = self.build(number=n + 1)
+            self.change(home, m, 5, lambda r: r["environment"]["host"].update(edit))
+            self.assertProblem(home, "attempt 5: Redline saw another power")
+
+    def test_a_void_set_must_say_why_and_a_finished_one_cannot_be_called_void(self):
+        home, m = self.build(number=1)
+        for reason in ("run 5 failed", "power conditions changed during run 5", "the machine did not become quiet before run 6", "too slow"):
+            m.update(state="void", void_reason=reason)
+            self.manifest(home, m)
+            self.assertProblem(home, "does not follow from its attempts")
+        # The last run did break a condition, and is kept.
+        m["attempts"][4]["after"]["power_source"] = "battery"
+        m["void_reason"] = "power conditions changed during run 5"
+        self.manifest(home, m)
+        self.assertEqual(v.read_set(home)[2], [])
+        self.assertIsNone(v.analyse(home)["repeatable"])
+        # A condition broken earlier is no reason that ended the set.
+        m["attempts"][1]["after"]["power_source"] = "battery"
+        self.manifest(home, m)
+        self.assertProblem(home, "attempt 2: after it ran: it is on battery")
+        home, m = self.build(number=2, attempts=2)
+        m.update(state="void", void_reason="the machine did not become quiet before run 3")
+        self.manifest(home, m)
+        self.assertEqual(v.read_set(home)[2], [])
+
+    def test_the_sets_from_before_are_still_read(self):
+        home, m = self.build()
+        m["schema"] = v.FIRST_SCHEMA
+        for a in m["attempts"]:
+            del a["before"]["linux_power"], a["after"]["linux_power"]
+        self.manifest(home, m)
+        self.assertEqual(v.read_set(home)[2], [])
+        m["schema"] = v.SCHEMA
+        self.manifest(home, m)
+        self.assertProblem(home, "expected fields")
 
 
 class Privacy(Case):
@@ -396,14 +603,14 @@ class Running(Case):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def run_fake(self, body, kind="repeat", files=1, rehearsal=False, load=(0.1, 0, 0)):
+    def run_fake(self, body, kind="repeat", files=1, rehearsal=False, load=(0.1, 0, 0), conditions=None):
         """Runs a set whose Redline is `body`."""
         self.fake(body)
         machine = {"label": "mac-a", "host": copy.deepcopy(REAL["environment"]["host"]), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
         source = {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64}
         with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda: source), mock.patch.object(v, "ROOT", self.tmp.name), \
                 mock.patch("os.getloadavg", lambda: load), mock.patch("builtins.print"), \
-                mock.patch.object(v, "conditions", lambda: {"load_average": load[0], "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None}):
+                mock.patch.object(v, "conditions", conditions or (lambda: dict(MAC, load_average=load[0]))):
             return v.run_set(kind, files, "mac-a", None, False, rehearsal)
 
     def test_a_failed_run_voids_the_set_and_the_next_set_names_it(self):
@@ -434,6 +641,19 @@ class Running(Case):
             _, m = self.run_fake("exit 0\n", load=(9.0, 0, 0))
         self.assertEqual((m["state"], m["attempts"]), ("void", []))
 
+    def test_a_run_that_breaks_a_condition_ends_the_set_which_can_still_be_published(self):
+        # Mains power until the first run has ended. The first reading is made before the set starts.
+        readings = iter([dict(MAC), dict(MAC), dict(MAC, power_source="battery")])
+        home, m = self.run_fake("exit 0\n", conditions=lambda: next(readings))
+        self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", "power conditions changed during run 1", 1))
+        with self.assertRaisesRegex(v.Stop, "on battery"):
+            self.run_fake("exit 0\n", conditions=lambda: dict(MAC, power_source="battery"))
+        # The clock jumps by an hour during the first run.
+        times = iter(["2026-01-01T00:00:00.0Z"] * 3 + ["2026-01-01T01:00:00.0Z"] * 9)
+        with mock.patch.object(v, "now", lambda: next(times)):
+            home, m = self.run_fake("exit 0\n")
+        self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", "run 1 did not keep to the conditions", 1))
+
     def test_waiting(self):
         clock = [0.0]
         def sleep(s):
@@ -443,6 +663,9 @@ class Running(Case):
         clock[0] = 0.0
         self.assertIsNone(v.wait_until_quiet(2.5, 600, lambda: 2.5, sleep, lambda: clock[0]))
         self.assertEqual(clock[0], 600)
+        # The machine slept through the wait, and is quiet only long after the ten minutes.
+        clock[0], loads = 0.0, iter([4, 1])
+        self.assertIsNone(v.wait_until_quiet(2.5, 600, lambda: next(loads), lambda s: sleep(4000), lambda: clock[0]))
 
     def test_other_work_is_what_is_left(self):
         with mock.patch("os.cpu_count", lambda: 10):

@@ -39,7 +39,9 @@ ROOT = os.path.dirname(HERE)
 PUBLISHED = os.path.join(HERE, "results")
 LOCAL = os.path.join(ROOT, "results", "validation")
 BINARY = os.path.join(ROOT, "build", "redline")
-SCHEMA = "redline.validation/1"
+SCHEMA = "redline.validation/2"
+# Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
+FIRST_SCHEMA = "redline.validation/1"
 
 # The protocol. docs/validation.md declares every number here, and a test compares the two.
 SIZES = (1, 5, 15, 60, 400)
@@ -53,6 +55,10 @@ SPREAD_LIMIT = Fraction(5, 100)
 JUDGED_FROM_NS = 100_000_000
 SHARE_LIMIT = Fraction(60, 100)
 SENSITIVITY_LIMIT = Fraction(10, 100)
+# How far two clocks or two readings of one moment may differ before the evidence contradicts itself.
+# In the first 35 runs they differed by less than 0.3 s.
+CLOCK_SLACK_S = 5
+WAIT_SLACK_S = 1
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
 SELECTIONS = {
@@ -122,7 +128,10 @@ RESULT = {
     "resources": [{"step": WORDS, "cpu_time_ns": Maybe(WHOLE), "cpus_kept_busy": Maybe(NUMBER), "peak_rss_bytes": Maybe(WHOLE)}],
     "warnings": [SENTENCE],
 }
-CONDITIONS = {"load_average": NUMBER, "power_source": Maybe(re.compile("ac|battery")), "power_mode": Maybe(WORDS), "speed_limit_percent": Maybe(WHOLE), "throttle_events": Maybe(WHOLE)}
+# What Linux says about its power mode, each the same on every CPU or null. See `linux_mode`.
+LINUX_POWER = {"driver": Maybe(WORDS), "governor": Maybe(WORDS), "energy_preference": Maybe(WORDS), "platform_profile": Maybe(WORDS), "battery": Maybe(BOOLEAN)}
+FIRST_CONDITIONS = {"load_average": NUMBER, "power_source": Maybe(re.compile("ac|battery")), "power_mode": Maybe(WORDS), "speed_limit_percent": Maybe(WHOLE), "throttle_events": Maybe(WHOLE)}
+CONDITIONS = dict(FIRST_CONDITIONS, linux_power=Maybe(LINUX_POWER))
 PLANNED = {"number": WHOLE, "round": WHOLE, "test_files": WHOLE}
 ATTEMPT = dict(PLANNED, state=re.compile("completed|failed|interrupted"), file=re.compile(r"attempt-\d\d\.json"), sha256=SHA256, exit_status=WHOLE,
                waited_s=NUMBER, started_at=TIME, ended_at=TIME, wall_ns=WHOLE, cpu_ns=WHOLE, other_cpu_percent=Maybe(NUMBER), before=CONDITIONS, after=CONDITIONS)
@@ -134,6 +143,7 @@ MANIFEST = {
     "machine": {"label": LABEL, "host": HOST, "model": Maybe(WORDS), "virtual": Maybe(BOOLEAN), "container": BOOLEAN, "shared_ci": BOOLEAN, "mains_stated_by_operator": BOOLEAN, "note": Maybe(WORDS)},
     "plan": [PLANNED], "attempts": [ATTEMPT], "state": re.compile("in_progress|complete|void"), "void_reason": Maybe(WORDS),
 }
+FIRST_MANIFEST = dict(MANIFEST, schema=re.compile(re.escape(FIRST_SCHEMA)), attempts=[dict(ATTEMPT, before=FIRST_CONDITIONS, after=FIRST_CONDITIONS)])
 
 
 def mismatch(value, spec, at="document"):
@@ -251,7 +261,120 @@ def plan_problem(manifest):
         ok = plan == mix_plan(MIX["rounds"]) and got == {k: MIX[k] for k in got}
     else:
         ok = bool(plan) and plan[0]["test_files"] in SIZES and plan == repeat_plan(plan[0]["test_files"], REPEAT["runs"]) and got == {k: REPEAT[k] for k in got}
-    return None if ok and protocol["quiet_wait_s"] == QUIET_WAIT_S else "the plan is not the one in the protocol"
+    # The limit follows from the machine. The manifest only repeats it.
+    cpus = manifest["machine"]["host"]["logical_cpus"]
+    quiet = cpus is not None and cpus > 0 and protocol["quiet_below_load"] == cpus / 4
+    return None if ok and quiet and protocol["quiet_wait_s"] == QUIET_WAIT_S else "the plan is not the one in the protocol"
+
+
+def moment(stamp):
+    form = "%Y-%m-%dT%H:%M:%S.%fZ" if "." in stamp else "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        # Redline writes nanoseconds, which Python does not read.
+        return datetime.datetime.strptime(re.sub(r"(\.\d{6})\d+", r"\1", stamp), form)
+    except ValueError:
+        return None
+
+
+def seconds(first, second):
+    """From the one time to the other. None when one of them is no real time."""
+    a, b = moment(first), moment(second)
+    return (b - a).total_seconds() if a and b else None
+
+
+def linux_mode(power):
+    """The power mode that Linux's settings amount to, or None when they do not say.
+
+    The governor alone does not tell. With a driver that lets the processor choose its speed,
+    `powersave` is the ordinary governor and the energy preference decides. With any other driver,
+    `powersave` holds the lowest speed."""
+    if power is None:
+        return None
+    if power["platform_profile"] in ("low-power", "quiet", "cool"):
+        return "low_power"
+    if power["platform_profile"] not in (None, "balanced", "balanced-performance", "performance"):
+        return None
+    if power["driver"] in ("intel_pstate", "amd-pstate-epp"):
+        if power["governor"] not in ("powersave", "performance"):
+            return None
+        return {"power": "low_power", "balance_power": "low_power", "balance_performance": "normal", "performance": "high_power"}.get(power["energy_preference"])
+    if power["driver"] is None:
+        return None
+    return {"powersave": "low_power", "performance": "high_power", "schedutil": "normal", "ondemand": "normal", "conservative": "normal"}.get(power["governor"])
+
+
+def power_problems(state, stated):
+    """What one reading shows against the condition "mains power, and no low-power mode". What is not
+    known counts against it. The operator's word replaces only a missing power source, and only on a
+    machine without a battery."""
+    out, linux = [], state.get("linux_power")
+    if state["power_source"] == "battery":
+        out.append("it is on battery")
+    if state["power_source"] is None and not (stated and linux is not None and linux["battery"] is False):
+        out.append("its power source is unknown" + (": pass --mains if it is on mains power" if linux is not None and linux["battery"] is False else ""))
+    if state["power_mode"] == "low_power":
+        out.append("it is in low power mode")
+    if state["power_mode"] is None:
+        out.append("whether it is in a low power mode is unknown")
+    return out
+
+
+def condition_problems(manifest, a, result):
+    """What the recorded evidence of one attempt shows against the protocol's conditions. The runner
+    asks the same after every run, and ends the set as void, so an honest set never fails here."""
+    out, host, protocol = [], manifest["machine"]["host"], manifest["protocol"]
+
+    def need(ok, what):
+        if not ok:
+            out.append(what)
+    for when, state in (("before", a["before"]), ("after", a["after"])):
+        out.extend("%s it ran: %s" % (when, p) for p in power_problems(state, manifest["machine"]["mains_stated_by_operator"]))
+        if host["os"] == "linux":
+            linux = state.get("linux_power")
+            need(linux is not None and linux_mode(linux) == state["power_mode"], "%s it ran: the power mode does not follow from Linux's settings" % when)
+        else:
+            need(state.get("linux_power") is None, "%s it ran: Linux's settings on another system" % when)
+    # Load. `quiet_below_load` itself is checked with the plan.
+    need(a["before"]["load_average"] < protocol["quiet_below_load"], "it started on a busy machine")
+    # Time.
+    earlier = [b for b in manifest["attempts"] if b["number"] < a["number"]]
+    gap = seconds(earlier[-1]["ended_at"] if earlier else manifest["created_at"], a["started_at"])
+    span = seconds(a["started_at"], a["ended_at"])
+    need(a["waited_s"] <= protocol["quiet_wait_s"] + WAIT_SLACK_S, "it waited longer than the protocol allows")
+    need(gap is not None and abs(gap - a["waited_s"]) <= CLOCK_SLACK_S, "the time since the run before is not the time it waited")
+    need(span is not None and abs(span - a["wall_ns"] / 1e9) <= CLOCK_SLACK_S, "its start and end do not fit its duration")
+    cpus = host["logical_cpus"]
+    need(cpus is not None and a["cpu_ns"] <= 1.01 * cpus * a["wall_ns"], "it used more CPU time than there was")
+    if result is None:
+        return out
+    # What Redline itself saw, against what this tool saw.
+    seen, inside = result["environment"]["host"], seconds(a["started_at"], result["started_at"])
+    need(inside is not None and span is not None and 0 <= inside <= span, "the result was not started during the attempt")
+    need(result["setup"]["fixture_ns"] + sum(i["total_ns"] or 0 for i in result["iterations"]) <= a["wall_ns"], "its iterations took longer than the attempt")
+    load = result["environment"]["load_average_before"]
+    # Both read the load within a second. The kernel may update it once in between, which with every
+    # CPU busy adds 8% of the number of CPUs.
+    need(load is not None and cpus is not None and load < protocol["quiet_below_load"] + 0.08 * cpus, "Redline saw a busy machine, or did not see the load")
+    # Redline reads these at the end. On Linux it reports no power source, and the governor as mode.
+    need(seen["power_source"] == a["after"]["power_source"] or host["os"] == "linux" and seen["power_source"] is None, "Redline saw another power source")
+    mode = a["after"]["power_mode"] if host["os"] != "linux" else (a["after"].get("linux_power") or {}).get("governor")
+    need(mode is not None and seen["power_mode"] == mode, "Redline saw another power mode")
+    return out
+
+
+def void_problem(manifest, broken):
+    """Whether the reason that a void set gives follows from its attempts. `broken` says whether the
+    last one broke a condition. Without this, a finished set could be called void for its result."""
+    n, last = len(manifest["attempts"]), manifest["attempts"][-1] if manifest["attempts"] else None
+    if last and last["state"] != "completed":
+        allowed = ["run %d was interrupted" % n if last["state"] == "interrupted" else "run %d failed" % n]
+    elif broken:
+        allowed = ["power conditions changed during run %d" % n, "run %d did not keep to the conditions" % n]
+    elif n < len(manifest["plan"]):
+        allowed = ["interrupted while waiting for run %d" % (n + 1), "the machine did not become quiet before run %d" % (n + 1), "power conditions changed before run %d" % (n + 1)]
+    else:
+        allowed = []
+    return None if manifest["void_reason"] in allowed else "the reason for which it is void does not follow from its attempts"
 
 
 def read_set(directory):
@@ -263,7 +386,8 @@ def read_set(directory):
             manifest = parse(f.read())
     except (OSError, ValueError) as e:
         return None, {}, ["manifest.json cannot be read: %s" % type(e).__name__]
-    wrong = mismatch(manifest, MANIFEST, "manifest")
+    first = isinstance(manifest, dict) and manifest.get("schema") == FIRST_SCHEMA
+    wrong = mismatch(manifest, FIRST_MANIFEST if first else MANIFEST, "manifest")
     if wrong:
         return None, {}, [wrong]
     plan, attempts, protocol = manifest["plan"], manifest["attempts"], manifest["protocol"]
@@ -294,7 +418,7 @@ def read_set(directory):
     finished = len(attempts) == len(plan) and all(a["state"] == "completed" for a in attempts)
     if (manifest["state"] == "complete") != (finished and manifest["void_reason"] is None) or (manifest["state"] == "void") != (manifest["void_reason"] is not None):
         problems.append("the set's state does not follow from its attempts")
-    started, hosts = [], []
+    started, hosts, broken = [], [], False
     for a in attempts:
         what = "attempt %d" % a["number"]
         try:
@@ -328,9 +452,16 @@ def read_set(directory):
             problems.append("%s: it is called %s, but it completed" % (what, a["state"]))
         started.append(result["started_at"])
         hosts.append({k: result["environment"]["host"][k] for k in ("os", "os_version", "kernel_version", "architecture", "cpu_model", "logical_cpus", "memory_bytes")})
-        if manifest["purpose"] == "acceptance" and a["before"]["load_average"] >= protocol["quiet_below_load"]:
-            problems.append("%s: it started on a busy machine" % what)
         results[a["number"]] = result
+    for a in attempts if manifest["purpose"] == "acceptance" else []:
+        wrong = condition_problems(manifest, a, results.get(a["number"]) if a["state"] == "completed" else None)
+        # The last run of a void set may have broken a condition. That is what made the set void.
+        if manifest["state"] == "void" and a is attempts[-1]:
+            broken = bool(wrong)
+        else:
+            problems += ["attempt %d: %s" % (a["number"], w) for w in wrong]
+    if manifest["state"] == "void" and manifest["void_reason"] is not None:
+        problems += filter(None, [void_problem(manifest, broken)])
     if len(set(started)) != len(started):
         problems.append("two results started at the same moment")
     machine = {k: manifest["machine"]["host"][k] for k in hosts[0]} if hosts else None
@@ -521,23 +652,35 @@ def ineligible(machine):
         out.append("it is a container")
     if machine["shared_ci"]:
         out.append("it is a CI machine")
-    return out + power_problems(machine["host"], machine["mains_stated_by_operator"])
-
-
-def power_problems(state, stated):
-    out = []
-    if state["power_source"] == "battery":
-        out.append("it is on battery")
-    if state["power_source"] is None and not stated:
-        out.append("its power source is unknown: pass --mains if it is on mains power")
-    if state["power_mode"] == "low_power":
-        out.append("it is in low power mode")
     return out
+
+
+def linux_power(root="/sys"):
+    """Linux's power source, and the settings that make its power mode."""
+    supplies, cpus = os.path.join(root, "class/power_supply"), os.path.join(root, "devices/system/cpu")
+    found = []
+    for name in sorted(os.listdir(supplies)) if os.path.isdir(supplies) else []:
+        read = lambda f: text_of(os.path.join(supplies, name, f))
+        # A mouse or a headset has a battery too, of which the scope is the device.
+        if read("scope") != "Device":
+            found.append((read("type"), read("online")))
+    battery = any(kind == "Battery" for kind, _ in found) if os.path.isdir(supplies) else None
+    online = [on for kind, on in found if kind == "Mains"] or [on for kind, on in found if kind == "USB"]
+    source = "ac" if "1" in online else "battery" if online and set(online) == {"0"} and battery else None
+
+    def everywhere(name):
+        values = {text_of(os.path.join(cpus, d, "cpufreq", name)) for d in (os.listdir(cpus) if os.path.isdir(cpus) else []) if re.fullmatch(r"cpu\d+", d) and os.path.isdir(os.path.join(cpus, d, "cpufreq"))}
+        value = values.pop() if len(values) == 1 else None
+        return value if value and WORDS.fullmatch(value) else None
+    profile = text_of(os.path.join(root, "firmware/acpi/platform_profile"))
+    settings = {"driver": everywhere("scaling_driver"), "governor": everywhere("scaling_governor"), "energy_preference": everywhere("energy_performance_preference"),
+                "platform_profile": profile if profile and WORDS.fullmatch(profile) else None, "battery": battery}
+    return source, settings
 
 
 def conditions():
     """What can change between runs. Read before and after each one, never during it."""
-    source = mode = limit = events = None
+    source = mode = limit = events = linux = None
     if platform.system() == "Darwin":
         found = re.search(r"'(AC|Battery) Power'", output("pmset", "-g", "batt") or "")
         source = {"AC": "ac", "Battery": "battery"}[found.group(1)] if found else None
@@ -546,14 +689,11 @@ def conditions():
         found = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", output("pmset", "-g", "therm") or "")
         limit = int(found.group(1)) if found else None
     else:
-        supplies = "/sys/class/power_supply"
-        names = os.listdir(supplies) if os.path.isdir(supplies) else []
-        online = [text_of(os.path.join(supplies, n, "online")) for n in names if text_of(os.path.join(supplies, n, "type")) in ("Mains", "USB")]
-        source = "ac" if "1" in online else "battery" if online and any(text_of(os.path.join(supplies, n, "type")) == "Battery" for n in names) else None
-        mode = text_of("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        source, linux = linux_power()
+        mode = linux_mode(linux)
         counts = [text_of("/sys/devices/system/cpu/cpu%d/thermal_throttle/core_throttle_count" % n) for n in range(os.cpu_count() or 0)]
         events = sum(map(int, counts)) if counts and None not in counts else None
-    return {"load_average": os.getloadavg()[0], "power_source": source, "power_mode": mode, "speed_limit_percent": limit, "throttle_events": events}
+    return {"load_average": os.getloadavg()[0], "power_source": source, "power_mode": mode, "speed_limit_percent": limit, "throttle_events": events, "linux_power": linux}
 
 
 def busy_and_all_ticks():
@@ -632,10 +772,12 @@ def wait_until_quiet(limit, wait_s, load=lambda: os.getloadavg()[0], sleep=time.
     """How long it took until the load average was below `limit`, or None if it never was."""
     start = clock()
     while load() >= limit:
-        if clock() - start >= wait_s:
+        left = wait_s - (clock() - start)
+        if left <= 0:
             return None
-        sleep(5)
-    return clock() - start
+        sleep(min(5, left))
+    waited = clock() - start
+    return waited if waited <= wait_s + WAIT_SLACK_S else None
 
 
 def run_once(files, warmup, iterations, out_path, log_path, work):
@@ -671,7 +813,7 @@ def run_once(files, warmup, iterations, out_path, log_path, work):
 def run_set(kind, files, label, note, mains, rehearsal):
     machine, source = machine_facts(label, note, mains), source_facts()
     if not rehearsal:
-        wrong = ineligible(machine) + (["the source has changes that are not committed"] if source["changed_files"] else [])
+        wrong = ineligible(machine) + power_problems(conditions(), mains) + (["the source has changes that are not committed"] if source["changed_files"] else [])
         if wrong:
             raise Stop("no acceptance data can come from this: %s" % "; ".join(wrong))
     settings = REHEARSAL if rehearsal else MIX if kind == "mix" else REPEAT
@@ -684,6 +826,8 @@ def run_set(kind, files, label, note, mains, rehearsal):
         shutil.rmtree(directory, ignore_errors=True)
     os.makedirs(directory)
     os.makedirs(logs, exist_ok=True)
+    if not machine["host"]["logical_cpus"]:
+        raise Stop("the number of CPUs is unknown, and the load limit depends on it")
     quiet = machine["host"]["logical_cpus"] / 4
     manifest = {"schema": SCHEMA, "set": name, "kind": kind, "purpose": "rehearsal" if rehearsal else "acceptance", "created_at": now(), "earlier_sets": [] if rehearsal else earlier,
                 "protocol": {"warmup": settings["warmup"], "iterations": settings["iterations"], "quiet_below_load": quiet, "quiet_wait_s": 0 if rehearsal else QUIET_WAIT_S},
@@ -725,8 +869,18 @@ def run_set(kind, files, label, note, mains, rehearsal):
                 p["number"], len(plan), p["test_files"], waited, before["load_average"], state, wall / 1e9, other), flush=True)
             if state != "completed":
                 return void("run %d was %s" % (p["number"], state) if state == "interrupted" else "run %d failed" % p["number"])
-            if not rehearsal and power_problems(after, mains):
+            if rehearsal:
+                continue
+            if power_problems(after, mains):
                 return void("power conditions changed during run %d" % p["number"])
+            # The same questions as when the set is read, so that a set which broke a condition is kept
+            # and published as void, and not refused later.
+            try:
+                result = parse(data)
+            except ValueError:
+                result = None
+            if condition_problems(manifest, manifest["attempts"][-1], result if mismatch(result, RESULT) is None else None):
+                return void("run %d did not keep to the conditions" % p["number"])
     manifest["state"] = "complete"
     save(directory, manifest)
     return directory, manifest

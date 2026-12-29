@@ -2,7 +2,7 @@
 
 **Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. No physical Linux machine, and no second machine of any kind, has been measured. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
-The protocol was committed before the first set was started and has not changed since. [How to run it](#how-to-run-it) and the results were added later.
+The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How to run it](#how-to-run-it) and the results were added later too.
 
 It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
 
@@ -32,6 +32,28 @@ It asks three separate questions about the [TypeScript workload](design-typescri
 5. The source is committed. The set records the commit, the tree of `src`, the compiler, and a digest of the program.
 
 The tool also records how much CPU time other programs used during each run, and any throttling the system reports. **These decide nothing.** No limit was approved for them, and one set afterwards would be a way to discard unwelcome results.
+
+### How the conditions are checked
+
+From what the set recorded, by `check`, `import`, `report` and `compare` alike. **What is missing or contradicts itself counts as broken.** The runner asks the same after every run and ends the set as void, so a set that broke a condition is kept and published, and never counts.
+
+| Condition | Evidence that every run needs |
+|---|---|
+| Mains power, no low-power mode | Both read before and after the run, and both known. Redline's own reading in the result agrees |
+| Load | Below a quarter of the logical CPUs. The tool works the limit out from the machine and does not trust the set's copy of it. Redline's own reading in the result agrees |
+| At most 10 minutes of waiting | The recorded wait, which must also be the time between the end of one run and the start of the next, to within 5 s. A machine that slept, or a clock that was set, shows here |
+| The run itself | Start and end fit the measured duration. Redline's result was started in between, its iterations fit into it, and it used no more CPU time than there was |
+| Void | The reason follows from the runs. A finished set that kept to the conditions cannot be called void |
+
+**On Linux** the governor alone does not show a low-power mode. Under `intel_pstate`, `powersave` is the ordinary governor and the processor's energy preference decides. Under other drivers it holds the lowest speed. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them:
+
+| Low-power | Not low-power | Unknown, so refused |
+|---|---|---|
+| Profile `low-power`, `quiet` or `cool`; preference `power` or `balance_power`; `powersave` under any other driver | Preference `balance_performance` or `performance`; `schedutil`, `ondemand`, `conservative` or `performance` under any other driver | Anything else, anything that differs between CPUs, and no driver |
+
+The power source comes from the mains adapter's own entry. `--mains`, the operator's word, counts only where Linux names no source **and** says that there is no battery.
+
+The three sets of 2026-12-26 were checked again this way, unchanged, and pass.
 
 ### Repeat sets
 
