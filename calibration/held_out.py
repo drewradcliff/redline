@@ -129,6 +129,8 @@ def check_files(ref, home, installed=None):
         raise Stop("%s is not at the pinned commit. %s" % (ref["name"], again))
     # Ignored files count too: a second node_modules somewhere could replace a package.
     found = set(c.command(["git", "status", "--porcelain", "--untracked-files=all", "--ignored=matching"], home).splitlines())
+    # Git's index can hide a changed file, so the contents are compared without it.
+    found |= set(c.unlike_commit(home, ref["commit"]))
     extra = found - {"!! %s/" % root for root in installed_roots(ref)}
     if extra:
         raise Stop("%s has files that are not in the pinned commit, or changed ones: %s. %s" % (ref["name"], ", ".join(sorted(extra)[:5]), again))
@@ -303,11 +305,15 @@ def outcomes(ref, status, report, files):
 
 # --- What is expected --------------------------------------------------------------------------------
 
-def expected():
+def expected(ref):
+    """What is recorded, which counts only for the commit that it was recorded from."""
     try:
-        return c.load("expected", "tailwindcss.json")
+        want = c.load("expected", ref["name"] + ".json")
     except FileNotFoundError:
         raise Stop("nothing is recorded about the held-out reference: use `held_out.py accept`")
+    if want.get("commit") != ref["commit"]:
+        raise Stop("%s: what is recorded is about commit %s, not the pinned %s" % (ref["name"], want.get("commit"), ref["commit"]))
+    return want
 
 
 def summary(chosen, by_file):
@@ -345,7 +351,7 @@ def examine(ref, want=None):
     """Runs every selection. With WANT, each has to be exactly what is recorded."""
     home = place(ref)
     before = check_files(ref, home, want and want["installed_sha256"])
-    order = eligible(ref, c.command(["git", "ls-files"], os.path.join(home, ref["directory"])).splitlines())
+    order = eligible(ref, [os.path.relpath(p, ref["directory"]) for p in c.committed(home, ref["commit"], ref["directory"])])
     chosen, by_file = selections(ref, order), {}
     if want:
         require_selections(want, chosen)
@@ -369,7 +375,7 @@ def examine(ref, want=None):
 def check():
     c.require_tools()
     ref = pins()["reference"]
-    examine(ref, expected())
+    examine(ref, expected(ref))
     print("%s %s is the pinned one on %s, and its tests did what is recorded, without a network." % (ref["name"], ref["version"], this_platform()))
 
 
@@ -377,9 +383,11 @@ def accept():
     c.require_tools()
     ref = pins()["reference"]
     installed, found = examine(ref)
-    path = os.path.join(c.HERE, "expected", ref["name"] + ".json")
-    known = expected()["installed_sha256"] if os.path.exists(path) else {}
-    with open(path, "w", encoding="utf-8") as f:
+    try:
+        known = expected(ref)["installed_sha256"]
+    except Stop:
+        known = {}  # None yet, or about another commit: that says nothing about this one.
+    with open(os.path.join(c.HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
         f.write(json.dumps(dict({"commit": ref["commit"], "installed_sha256": dict(sorted(dict(known, **{this_platform(): installed}).items()))}, **found), indent=2, ensure_ascii=False) + "\n")
     print("Recorded in calibration/expected/%s.json. Review the change." % ref["name"])
 

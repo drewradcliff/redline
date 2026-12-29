@@ -247,7 +247,8 @@ It has pins (`calibration/held-out.json`) and a program (`calibration/held_out.p
 
 ### What is pinned
 
-- **The project:** its commit, its lockfile and pnpm 11.9.0, the version that the project itself asks for. Another version would try to download that one and start it unchecked.
+- **The project:** its commit, its lockfile and pnpm 11.9.0, the version that the project itself asks for. Another version would try to download that one and start it unchecked. Every file is compared with the commit's own contents, not only through `git status`: Git's index can mark a file so that a change to it is overlooked. The references that `make calibrate` measures are checked in the same way.
+- **The record of outcomes:** it names the commit that it was made from, and is refused for any other.
 - **The installation:** exactly the lockfile, with install scripts and pnpm's hook file off, and only what the package and the root need. Every file and link is hashed before and after the tests, and the hash is recorded for each platform. Two installations in different places gave the same one. File permissions are not covered, and neither are three things that pnpm writes differently each time and nothing here reads: `.bin`, `.modules.yaml` and `.pnpm-workspace-state-v1.json`.
 - **The selections:** the unit test files of `packages/tailwindcss` in the order of the SHA-256 of their path below it, as for element-web. The first 5, the first 15, and all 44. Vitest has to find the same 44. Only `tests/ui.spec.ts` is left out, which needs a browser.
 

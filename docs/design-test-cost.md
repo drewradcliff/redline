@@ -147,7 +147,7 @@ Declared here, before anything is measured:
 7. **A complete session is not repeated because of its result.** Failed and interrupted ones are published as void.
 8. The Mac's session decides. The ThinkPad's is published, and a ratio beyond 1.5 there is brought to review.
 
-The [origin of exploratory data](validation.md#follow-ups-for-the-tooling) has to be recorded properly before the first such session, and process trees on Linux before any memory figure from there.
+The [origin of exploratory data](validation.md#where-a-new-result-comes-from) is now recorded by `costs.py`. Whatever measures part C has to record the same before the first such session, and process trees on Linux before any memory figure from there.
 
 ### Evaluation mode first
 
@@ -247,7 +247,7 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail".
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: only [the record of origin](validation.md#where-a-new-result-comes-from) for `costs.py`, which has to come before any new measurement.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.

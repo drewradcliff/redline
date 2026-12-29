@@ -157,6 +157,29 @@ class PackageManagers(unittest.TestCase):
         self.refused()
 
 
+class References(unittest.TestCase):
+    def test_a_change_that_git_is_told_to_overlook(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(c, "STATE", tmp):
+            home, path = os.path.join(tmp, "small"), os.path.join(tmp, "small", "a.ts")
+            os.mkdir(home)
+            for name in ("small/a.ts", "small/lock", "small.installed.json"):
+                known_errors.write(os.path.join(tmp, name), "1\n")
+            os.symlink("a.ts", os.path.join(home, "link"))
+            for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "all"]):
+                c.command(["git"] + args, home)
+            ref = {"name": "small", "commit": c.command(["git", "rev-parse", "HEAD"], home).strip(), "lockfile": "lock", "lockfile_sha256": c.sha256_file(os.path.join(home, "lock")), "config_from": None}
+            for flag in ("assume-unchanged", "skip-worktree"):
+                with self.subTest(flag=flag):
+                    self.assertEqual(c.check_reference(ref), home)
+                    c.command(["git", "update-index", "--" + flag, "a.ts"], home)
+                    known_errors.write(path, "2\n")
+                    self.assertEqual(c.command(["git", "status", "--porcelain"], home), "")
+                    with self.assertRaisesRegex(c.Stop, "has changed files"):
+                        c.check_reference(ref)
+                    c.command(["git", "update-index", "--no-" + flag, "a.ts"], home)
+                    c.command(["git", "checkout", "-q", "."], home)
+
+
 class Topology(unittest.TestCase):
     def test_a_graph_worked_out_by_hand(self):
         # test > a > b <> c > d, and e alone.

@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Tests of the parts of costs.py that need neither the pinned tools nor element-web."""
+import copy
+import hashlib
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import costs
@@ -52,7 +57,213 @@ class Reports(unittest.TestCase):
         self.assertEqual([len(s) for s in out.values()], [2, 2])
 
 
+# Runs the real `main` of a copy, with an experiment that measures nothing.
+DRIVER = """
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "validation"))
+import costs
+def nothing(work, inputs):
+    inputs.project("generated", "1" * 40)
+    if "forget" not in sys.argv:
+        inputs.project("element-web", "2" * 40, "3" * 64)
+    if "touch" in sys.argv:
+        with open(sys.argv[-1], "a") as f:
+            f.write("\\n")
+    return {"projects": {}}
+costs.EXPERIMENTS["graph"] = nothing
+costs.v.private_words = set  # CI's user is called "runner", which is no secret.
+try:
+    sys.exit(costs.main(["graph"]))
+except costs.v.Stop as e:
+    sys.exit(str(e))
+"""
+DOCTOR = {"host": {"logical_cpus": 1}, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]}
+
+
+class Origin(unittest.TestCase):
+    """In a small repository with the real programs. Nothing is measured."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(os.path.realpath(tmp.name), "redline")
+        for path in costs.MEASURING + ("Makefile", "package.blood"):
+            os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
+            shutil.copy(os.path.join(costs.c.ROOT, path), self.at(path))
+        for path, text in ((".gitignore", "/build/\n/results/\n"), ("src/main.blood", "x\n"), ("scripts/a.sh", "x\n"), ("build/redline", "#!/bin/sh\necho '%s'\n" % json.dumps(DOCTOR))):
+            os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
+            self.write(path, text)
+        os.chmod(self.at("build/redline"), 0o755)
+        self.git("init", "-q")
+        self.commit()
+
+    def at(self, path):
+        return os.path.join(self.root, path)
+
+    def write(self, path, text, mode="w"):
+        with open(self.at(path), mode) as f:
+            f.write(text)
+
+    def git(self, *args):
+        return costs.c.command(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(args), self.root)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "all")
+
+    def main(self, *how):
+        """Its result, or what it said when it wrote none."""
+        path = self.at("results/costs-graph.json")
+        if os.path.exists(path):
+            os.remove(path)
+        done = subprocess.run([sys.executable, "-c", DRIVER] + list(how), cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(done.returncode == 0, os.path.exists(path), done.stderr)
+        if done.returncode:
+            return done.stderr
+        with open(path, "rb") as f:
+            result = v.parse(f.read())
+        self.assertIsNone(costs.origin_problem(result))
+        for name, digest in result["measured_by"]["files"].items():
+            with open(self.at(name), "rb") as f:
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), digest)
+        return result
+
+    def test_an_unchanged_checkout(self):
+        result = self.main()
+        self.assertEqual((result["schema"], result["source"]["changed_files"], result["measured_by"]["changed"]), (costs.SCHEMA, False, []))
+        self.assertEqual(result["source"]["commit"], self.git("rev-parse", "HEAD").strip())
+        self.assertEqual([(p["name"], p["commit"]) for p in result["inputs"]["projects"]], [("generated", "1" * 40), ("element-web", "2" * 40)])
+
+    def test_a_change_to_any_measuring_file_shows(self):
+        for name in ("validation/costs.py", "calibration/calibrate.py", "validation/validate.py"):
+            self.assertIn(name, costs.MEASURING)
+        clean = self.main()["measured_by"]["files"]
+        for path in costs.MEASURING:
+            for flag in (None, "assume-unchanged", "skip-worktree"):
+                with self.subTest(path=path, flag=flag):
+                    if flag:
+                        self.git("update-index", "--" + flag, path)
+                    self.write(path, "\n", "a")
+                    result = self.main()
+                    self.assertEqual((result["source"]["changed_files"], result["measured_by"]["changed"]), (True, [path]))
+                    self.assertEqual([p for p in clean if result["measured_by"]["files"][p] != clean[p]], [path])
+                    self.assertIn("**Measured with changes that are not committed: %s.**" % path, costs.to_markdown(result))
+                    if flag:
+                        self.git("update-index", "--no-" + flag, path)
+                    self.git("checkout", "-q", ".")
+
+    def test_a_change_to_redline_itself_shows(self):
+        for path in ("src/main.blood", "scripts/a.sh", "Makefile", "package.blood"):
+            with self.subTest(path=path):
+                self.git("update-index", "--assume-unchanged", path)
+                self.write(path, "\n", "a")
+                result = self.main()
+                self.assertEqual((result["source"]["changed_files"], result["measured_by"]["changed"]), (True, [path]))
+                self.git("update-index", "--no-assume-unchanged", path)
+                self.git("checkout", "-q", ".")
+        self.write("src/more.blood", "x\n")
+        self.assertTrue(self.main()["source"]["changed_files"])
+
+    def test_a_measuring_file_that_is_not_in_the_commit_shows(self):
+        self.git("rm", "-q", "--cached", "validation/costs.py")
+        self.git("commit", "-qm", "without")
+        self.assertEqual(self.main()["measured_by"]["changed"], ["validation/costs.py"])
+
+    def test_a_file_that_changes_during_the_experiment_leaves_no_result(self):
+        for path in costs.MEASURING + ("src/main.blood",):
+            with self.subTest(path=path):
+                self.assertIn("changed during the experiment", self.main("touch", path))
+                self.git("checkout", "-q", ".")
+
+    def test_an_experiment_that_does_not_note_what_it_used_leaves_no_result(self):
+        self.assertIn("not those that the experiment uses", self.main("forget"))
+
+    def test_an_old_compiled_copy_is_never_run(self):
+        """Python trusts such a copy without comparing it to the source."""
+        script = "import py_compile, sys; py_compile.compile(sys.argv[1], invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
+        path = self.at("calibration/calibrate.py")
+        with open(path) as f:
+            text = f.read()
+        self.write("calibration/calibrate.py", "raise SystemExit('an old copy ran')\n")
+        subprocess.run([sys.executable, "-c", script, path], check=True, env={k: x for k, x in os.environ.items() if not k.startswith("PYTHON")})
+        self.write("calibration/calibrate.py", text)
+        done = subprocess.run([sys.executable, "-c", "import calibrate"], cwd=self.at("calibration"), stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertIn("an old copy ran", done.stderr)
+        self.assertEqual(self.main()["measured_by"]["changed"], [])
+
+    def test_every_program_of_this_repository_that_it_loads_is_recorded(self):
+        script = "import sys; sys.path.insert(0, %r); import costs; print('\\n'.join(m.__file__ for m in list(sys.modules.values()) if getattr(m, '__file__', None)))" % costs.HERE
+        loaded = subprocess.run([sys.executable, "-B", "-c", script], stdout=subprocess.PIPE, check=True, universal_newlines=True).stdout.split("\n")
+        ours = {os.path.relpath(p, costs.c.ROOT) for p in loaded if p.startswith(costs.c.ROOT + os.sep)}
+        self.assertEqual(ours, {p for p in costs.MEASURING if p.endswith(".py")})
+
+    def test_a_result_that_does_not_say_where_it_comes_from(self):
+        whole = self.main()
+        self.assertIsNone(costs.origin_problem(whole))
+
+        def without(*keys):
+            result = copy.deepcopy(whole)
+            at = result
+            for key in keys[:-1]:
+                at = at[key]
+            del at[keys[-1]]
+            return result
+        broken = [without("source"), without("measured_by"), without("inputs"), without("inputs", "selections"), without("inputs", "projects", 0), without("inputs", "projects", 0, "commit"), dict(whole, experiment="tests"),
+                  dict(whole, schema=costs.FIRST_SCHEMA), dict(whole, measured_by=dict(whole["measured_by"], changed=["src/main.blood"]))]
+        broken += [without("measured_by", "files", path) for path in costs.MEASURING]
+        for n, result in enumerate(broken):
+            with self.subTest(n):
+                self.assertIsNotNone(costs.origin_problem(result))
+
+
+class Noting(unittest.TestCase):
+    def test_a_selection_is_noted_as_it_is_given_to_the_command(self):
+        inputs = costs.Inputs()
+        self.assertEqual(inputs.files("generated", ["b", "a"]), ["b", "a"])
+        inputs.files("generated", ["b", "a"])
+        self.assertEqual(inputs.selections, [{"project": "generated", "test_files": 2, "paths_sha256": hashlib.sha256(b"b\na\n").hexdigest()}])
+        inputs.files("generated", ["a", "b"])
+        inputs.files("element-web", ["b", "a"])
+        self.assertEqual(len(inputs.selections), 3)
+
+    def test_the_reference_is_noted_only_after_it_was_checked(self):
+        inputs, ref = costs.Inputs(), costs.reference()
+
+        def refuse(ref):
+            raise costs.c.Stop("changed")
+        with mock.patch.object(costs.c, "check_reference", refuse), self.assertRaises(costs.c.Stop):
+            costs.checked_reference(inputs)
+        self.assertEqual(inputs.projects, [])
+        with mock.patch.object(costs.c, "check_reference", lambda ref: "/somewhere"):
+            costs.checked_reference(inputs)
+        self.assertEqual(inputs.projects, [{"name": "element-web", "commit": ref["commit"], "lockfile_sha256": ref["lockfile_sha256"]}])
+
+
+# The results that do not record what measured them. They stay as they are, and none is added.
+FIRST = {
+    "2026-12-26-mac-m4-bundles.json": "c4f53cf64507f59c8b0e0fabbf2d8fd85c7db38392a06dce34dc448c8100d3c0",
+    "2026-12-26-mac-m4-coverage.json": "5d3e3d0f4064cca281c9429e37cf4baedd2635f3806b38982e101eb2d6d531c4",
+    "2026-12-26-mac-m4-graph.json": "6ce269a7bb9bef2777c2a16cdbdfaa67243c77de95fa63612b211377e1049acf",
+    "2026-12-26-mac-m4-processes.json": "1de12c18af84e75772c98cfea7fe464a8e7643f3f268e5782ada24dc28ee6a12",
+    "2026-12-26-mac-m4-tests.json": "c72259ea1215a3591c5f3ad0f1cd483afab201d22cab1f75897c4db87efbcce7",
+}
+
+
 class Published(unittest.TestCase):
+    def test_the_first_results_are_unchanged_and_every_later_one_says_where_it_comes_from(self):
+        home = os.path.join(costs.HERE, "costs")
+        self.assertLessEqual(set(FIRST), set(os.listdir(home)))
+        for name in os.listdir(home):
+            with open(os.path.join(home, name), "rb") as f:
+                data = f.read()
+            result = v.parse(data)
+            if name in FIRST:
+                self.assertEqual((hashlib.sha256(data).hexdigest(), result["schema"]), (FIRST[name], costs.FIRST_SCHEMA))
+                self.assertIn("is not recorded, and cannot be found out now", costs.to_markdown(result))
+                self.assertIsNotNone(costs.origin_problem(result))
+            else:
+                self.assertIsNone(costs.origin_problem(result), name)
+
     def test_the_published_results_can_be_shown_and_hold_no_path(self):
         home = os.path.join(costs.HERE, "costs")
         names = sorted(os.listdir(home))
@@ -61,7 +272,7 @@ class Published(unittest.TestCase):
             with open(os.path.join(home, name), "rb") as f:
                 data = f.read()
             result = v.parse(data)
-            self.assertEqual((result["schema"], v.mismatch(result["host"], v.HOST)), (costs.SCHEMA, None))
+            self.assertIsNone(v.mismatch(result["host"], v.HOST))
             self.assertTrue(costs.to_markdown(result))
             # Not the names of whoever runs this test: "runner", CI's user, is also a word in the data.
             self.assertFalse(costs.names_somebody(data.decode(), set()))
