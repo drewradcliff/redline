@@ -83,6 +83,8 @@ Needs one complete mix set from each machine, of the same source tree and compil
 
 **Variation = largest *R(n)* / smallest *R(n)* − 1.** It is the same whichever machine comes first. **Above 10%, the total must not be used to rank machines.** If some *R(n)* are above 1 and others below, the order of the machines reverses, and that is reported whatever the variation.
 
+**At or below 10%, only this criterion is met: the ratio hardly depends on the number of test files.** That does not make a ranking by the total valid. Two machines, one workload and one mix cannot show it, and [the mix itself](#2-is-the-mix-realistic-not-shown-and-partly-contradicted) is not confirmed. The tool therefore reports the sensitivity and any reversal, each on its own, and never says that machines may be ranked. (Corrected on 2026-12-28. It used to say so.)
+
 **The tool compares only two complete acceptance mix sets that show all of this,** and otherwise says why not:
 
 - No rehearsal, and no void, incomplete or repeat set.
@@ -323,7 +325,7 @@ The raw exploratory data is in [`validation/costs`](../validation/costs), and `m
 | A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again | Review |
 | Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
 | Redline's own reading of power on Linux | `doctor` shows no source, and results call `powersave` a reduced-power mode, which is wrong under `intel_pstate`. The validation tool does not depend on it. Correcting it changes `src`, after which the sets here cannot be compared with new ones | With the next change to the workload |
-| A mix set from each of the two machines, of one source | Whether the total can rank machines | As above |
+| A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers | Open |
 

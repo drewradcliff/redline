@@ -591,8 +591,9 @@ def compare(a, b):
     """How the ratio between two machines moves with the number of test files. The variation is the
     largest ratio over the smallest, minus one, so it is the same whichever machine comes first.
 
-    This is the only place that says whether machines may be ranked, so it takes nothing but two
-    whole acceptance sets that have no run in common and measured the same thing."""
+    It answers one question: does the ratio depend on that number? Meeting the limit does not show
+    that a ranking by the total is valid. It takes nothing but two whole acceptance sets that have no
+    run in common and measured the same thing."""
     (ma, ra), (mb, rb) = trusted(a), trusted(b)
     for m in (ma, mb):
         if m["purpose"] != "acceptance":
@@ -617,7 +618,7 @@ def compare(a, b):
     ratios = [r["ratio"] for r in rows]
     variation = max(ratios) / min(ratios) - 1
     return {"first": ma["machine"]["label"], "second": mb["machine"]["label"], "rows": [dict(r, ratio=number(r["ratio"])) for r in rows], "variation": number(variation),
-            "may_rank_by_total": variation <= SENSITIVITY_LIMIT, "order_reverses": min(ratios) < 1 < max(ratios)}
+            "sensitivity_within_limit": variation <= SENSITIVITY_LIMIT, "order_reverses": min(ratios) < 1 < max(ratios)}
 
 
 # --- Reports ----------------------------------------------------------------------------------------
@@ -663,10 +664,16 @@ def set_markdown(a):
 
 
 def compare_markdown(c):
-    out = ["| Test files | %s, ms | %s, ms | Ratio |" % (c["first"], c["second"]), "|---|---|---|---|"]
-    out += ["| %d | %s | %s | %.3f |" % (r["test_files"], ms(r["first_ns"]), ms(r["second_ns"]), r["ratio"]) for r in c["rows"]]
-    return "\n".join(out + ["", "The ratio varies by %s. The total %s be used to rank machines.%s" % (
-        percent(c["variation"]), "may" if c["may_rank_by_total"] else "**must not**", " **The faster machine changes with the number of test files.**" if c["order_reverses"] else ""), ""])
+    faster = lambda r: c["first"] if r["first_ns"] < r["second_ns"] else c["second"] if r["first_ns"] > r["second_ns"] else "neither"
+    out = ["| Test files | %s, ms | %s, ms | Ratio | Faster |" % (c["first"], c["second"]), "|---|---|---|---|---|"]
+    out += ["| %d | %s | %s | %.3f | %s |" % (r["test_files"], ms(r["first_ns"]), ms(r["second_ns"]), r["ratio"], faster(r)) for r in c["rows"]]
+    limit = percent(SENSITIVITY_LIMIT)
+    if c["sensitivity_within_limit"]:
+        verdict = "**Sensitivity to the number of test files: within the limit.** The ratio varies by %s, and the limit is %s. This does not show that ranking machines by the total is valid." % (percent(c["variation"]), limit)
+    else:
+        verdict = "**Sensitivity to the number of test files: ABOVE THE LIMIT.** The ratio varies by %s, and the limit is %s. The total must not be used to rank machines." % (percent(c["variation"]), limit)
+    order = "**Reversal: YES.** Which machine is faster depends on the number of test files." if c["order_reverses"] else "Reversal: none among these numbers of test files."
+    return "\n".join(out + ["", verdict, "", order, ""])
 
 
 # --- This machine -----------------------------------------------------------------------------------

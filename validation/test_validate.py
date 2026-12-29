@@ -635,21 +635,30 @@ class Mix(Case):
 
     def test_how_the_ratio_between_two_machines_moves(self):
         a, _ = self.build("mix", duration=self.times(lambda n: 1), label="mac-a")
-        for label, factor, rank, reverses in (("same-ratio", lambda n: 1, True, False), ("slower-tests", lambda n: 2, False, False), ("crossing", lambda n: 0.5 if n == 1 else 2, False, True)):
+        for label, factor, within, reverses in (("same-ratio", lambda n: 1, True, False), ("slower-tests", lambda n: 2, False, False), ("crossing", lambda n: 0.5 if n == 1 else 2, False, True),
+                                                ("close-crossing", lambda n: 0.6 if n == 1 else 1.03, True, True)):
             b, _ = self.build("mix", duration=self.times(factor), label=label)
             there, back = v.compare(a, b), v.compare(b, a)
             self.assertAlmostEqual(there["variation"], back["variation"], places=5)
-            self.assertEqual((there["may_rank_by_total"], there["order_reverses"]), (rank, reverses))
-            self.assertEqual("must not" in v.compare_markdown(there), not rank)
+            for c in (there, back):
+                self.assertEqual((c["sensitivity_within_limit"], c["order_reverses"]), (within, reverses))
+                text = v.compare_markdown(c)
+                self.assertEqual(("within the limit" in text, "ABOVE THE LIMIT" in text, "must not be used to rank" in text), (within, not within, not within))
+                # A reversal is reported on its own, and also when the variation is small.
+                self.assertEqual(("Reversal: YES" in text, "Reversal: none" in text), (reverses, not reverses))
+                # Meeting the limit is never put as permission to rank.
+                self.assertEqual("does not show that ranking machines by the total is valid" in text, within)
+                self.assertNotRegex(text, r"\b(may|can) be used")
+            self.assertFalse([k for k in there if "rank" in k])
 
     def test_the_sensitivity_limit_is_exact(self):
         def total(ns):
             return lambda p, s, i: (ns if p["test_files"] == 400 else 100 * BASE) if s == "build" else BASE
         a, _ = self.build("mix", duration=total(100 * BASE), label="mac-a")
         # Totals of 11.2 s, and 12.32 s with 400 files: 10% apart.
-        for n, (extra, rank) in enumerate(((0, True), (100_000, False))):
+        for n, (extra, within) in enumerate(((0, True), (100_000, False))):
             b, _ = self.build("mix", duration=total(11_120_000_000 + extra), label="mac-%d" % n)
-            self.assertIs(v.compare(a, b)["may_rank_by_total"], rank)
+            self.assertIs(v.compare(a, b)["sensitivity_within_limit"], within)
 
     def test_what_may_not_be_compared(self):
         a, _ = self.build("mix", label="mac-a")
