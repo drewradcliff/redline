@@ -332,7 +332,7 @@ Nor do they record a digest of `calibration/calibrate.py`, which starts and time
 
 | Needed | Why | Who can do it |
 |---|---|---|
-| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again | Review |
+| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [Proposed](design-test-cost.md): heavier ones | Review |
 | Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
 | Redline's own reading of power on Linux | `doctor` shows no source, and results call `powersave` a reduced-power mode, which is wrong under `intel_pstate`. The validation tool does not depend on it. Correcting it changes `src`, after which the sets here cannot be compared with new ones | With the next change to the workload |
 | A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
