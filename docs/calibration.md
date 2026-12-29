@@ -260,6 +260,7 @@ It has pins (`calibration/held-out.json`) and a program (`calibration/held_out.p
 ### Differences between platforms
 
 - **Native programs differ, outcomes do not.** Vitest 4 uses Vite 8, which transforms every file with Rolldown. Some tests format CSS with `lightningcss`, which the project patches to choose its program differently. Both are ready-made in the lockfile for each platform. This is why each has its own hash.
+- **The hashes for Linux come from CI.** Installing for Linux on a Mac gave the same ones, once the packages for musl, another C library, were removed. pnpm adds those there because it cannot tell which library is meant.
 - **Nothing in Rust has to be built.** Only two benchmark files use the project's own scanner, and no test does.
 - **Only Linux with glibc** is recorded, as for Redline's other tools.
 

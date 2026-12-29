@@ -2,8 +2,8 @@
   "commit": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
   "installed_sha256": {
     "Darwin arm64": "7c403672da4208fc272f8288bc94c38dd6defb5d91e89eac18d30fbc07866e3c",
-    "Linux aarch64": "c9ec49a4e39dfd1ecd871e4fd23988d40904c9e1c70549f1aafd0bbeb8ce3173",
-    "Linux x86_64": "6e687d30ed5e96c5c813a54e262842d319934ac85e2ed141852cb6232f2e1ce3"
+    "Linux aarch64": "c695553092675b7b1ed0815c4cdc079a254bf399162bfda5dc599d0a51305215",
+    "Linux x86_64": "a04c3480b9abf59bfe93416bc82aa4eced34ccde1edcdabbdb353572fbe1c29c"
   },
   "selections": {
     "5": {
