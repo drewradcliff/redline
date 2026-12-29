@@ -39,10 +39,10 @@ From what the set recorded, by `check`, `import`, `report` and `compare` alike. 
 
 | Condition | Evidence that every run needs |
 |---|---|
-| Mains power, no low-power mode | Both read before and after the run, and both known. Redline's own reading in the result agrees |
+| Mains power, no low-power mode | Both read before and after the run. The mode must be one of two known ones, `normal` or `high_power`: any other word is refused, like a missing one. Redline's own reading in the result agrees |
 | Load | Below a quarter of the logical CPUs. The tool works the limit out from the machine and does not trust the set's copy of it. Redline's own reading in the result agrees |
 | At most 10 minutes of waiting | The recorded wait, which must also be the time between the end of one run and the start of the next, to within 5 s. A machine that slept, or a clock that was set, shows here |
-| The run itself | Start and end fit the measured duration. Redline's result was started in between, its iterations fit into it, and it used no more CPU time than there was |
+| The run itself | Start and end fit the measured duration. Redline's result was started in between. From that start to the end of the attempt there was time for making the fixture and for every iteration, warmups included, to within 5 s. It used no more CPU time than there was |
 | Void | The reason follows from the runs. A finished set that kept to the conditions cannot be called void |
 
 **On Linux** the governor alone does not show a low-power mode. Under `intel_pstate`, `powersave` is the ordinary governor and the processor's energy preference decides. Under other drivers it holds the lowest speed. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them:

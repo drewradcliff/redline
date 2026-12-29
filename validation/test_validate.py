@@ -357,6 +357,48 @@ class Conditions(Case):
             self.manifest(home, m)
             self.assertProblem(home, pattern)
 
+    def test_only_known_power_modes_are_accepted(self):
+        number = itertools.count(1)
+        for mode in ("turbo", "Normal", "low power", "0", " ", "", "powersave", "performance", "balanced"):
+            for when in ("before", "after"):
+                home, m = self.build(number=next(number))
+                m["attempts"][3][when]["power_mode"] = mode
+                # Redline agrees, in a result with a new hash.
+                self.change(home, m, 4, lambda r: r["environment"]["host"].update(power_mode=mode))
+                self.assertProblem(home, "attempt 4: %s it ran: its power mode is not a known one" % when)
+            home, m = self.build(number=next(number))
+            m["machine"]["host"]["power_mode"] = mode
+            self.manifest(home, m)
+            self.assertProblem(home, "not an acceptable machine: its power mode is not a known one")
+        home, m = self.build(number=next(number))
+        m["machine"]["host"]["power_mode"] = "high_power"
+        for a in m["attempts"]:
+            a["before"]["power_mode"] = a["after"]["power_mode"] = "high_power"
+            self.change(home, m, a["number"], lambda r: r["environment"]["host"].update(power_mode="high_power"))
+        self.assertEqual(v.read_set(home)[2], [])
+
+    def test_the_work_must_fit_between_the_results_start_and_the_attempts_end(self):
+        def starting(number, before_end):
+            """Attempt 3's result starts so many seconds before the attempt ends."""
+            home, m = self.build(number=number)
+            end = (v.moment(m["attempts"][2]["ended_at"]) - datetime.datetime(2026, 1, 1)).total_seconds()
+            self.change(home, m, 3, lambda r: r.update(started_at=stamp(end - before_end)))
+            return home
+        with open(os.path.join(self.build(number=1)[0], "attempt-03.json")) as f:
+            r = json.load(f)
+        work = (r["setup"]["fixture_ns"] + sum(i["total_ns"] for i in r["iterations"])) / 1e9
+        warmups = sum(i["total_ns"] for i in r["iterations"] if i["warmup"]) / 1e9
+        # The slack must not hide what this is about.
+        self.assertGreater(work - warmups, v.CLOCK_SLACK_S)
+        self.assertGreater(warmups + r["setup"]["fixture_ns"] / 1e9, 0.5)
+        pattern = "attempt 3: the attempt ended before the result's work"
+        self.assertProblem(starting(2, 0), pattern)
+        self.assertProblem(starting(3, work - v.CLOCK_SLACK_S - 0.01), pattern)
+        # Enough time for the measured iterations, but not for the fixture and the warmups as well.
+        self.assertProblem(starting(4, work - v.CLOCK_SLACK_S - 0.5), pattern)
+        self.assertEqual(v.read_set(starting(5, work - v.CLOCK_SLACK_S + 0.01))[2], [])
+        self.assertEqual(v.read_set(starting(6, work))[2], [])
+
     def test_the_operators_word_replaces_only_an_unknown_source_without_a_battery(self):
         def stated(number, battery, source=None):
             home, m = self.linux(number, battery=battery)

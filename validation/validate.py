@@ -58,6 +58,8 @@ SENSITIVITY_LIMIT = Fraction(10, 100)
 # How far two clocks or two readings of one moment may differ before the evidence contradicts itself.
 # In the first 35 runs they differed by less than 0.3 s.
 CLOCK_SLACK_S = 5
+# The only power modes that are known not to be low-power. `linux_mode` gives the same names.
+POWER_MODES = ("normal", "high_power")
 WAIT_SLACK_S = 1
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
@@ -314,8 +316,10 @@ def power_problems(state, stated):
         out.append("its power source is unknown" + (": pass --mains if it is on mains power" if linux is not None and linux["battery"] is False else ""))
     if state["power_mode"] == "low_power":
         out.append("it is in low power mode")
-    if state["power_mode"] is None:
+    elif state["power_mode"] is None:
         out.append("whether it is in a low power mode is unknown")
+    elif state["power_mode"] not in POWER_MODES:
+        out.append("its power mode is not a known one")
     return out
 
 
@@ -350,7 +354,11 @@ def condition_problems(manifest, a, result):
     # What Redline itself saw, against what this tool saw.
     seen, inside = result["environment"]["host"], seconds(a["started_at"], result["started_at"])
     need(inside is not None and span is not None and 0 <= inside <= span, "the result was not started during the attempt")
-    need(result["setup"]["fixture_ns"] + sum(i["total_ns"] or 0 for i in result["iterations"]) <= a["wall_ns"], "its iterations took longer than the attempt")
+    # Making the fixture and every iteration, warmups included, come after the result's start.
+    work = result["setup"]["fixture_ns"] + sum(max(i["total_ns"] or 0, sum(s["duration_ns"] for s in i["steps"])) for i in result["iterations"])
+    need(work <= a["wall_ns"], "its iterations took longer than the attempt")
+    left = seconds(result["started_at"], a["ended_at"])
+    need(left is not None and work / 1e9 <= left + CLOCK_SLACK_S, "the attempt ended before the result's work can have been done")
     load = result["environment"]["load_average_before"]
     # Both read the load within a second. The kernel may update it once in between, which with every
     # CPU busy adds 8% of the number of CPUs.
@@ -715,6 +723,9 @@ def ineligible(machine):
         out.append("it is a container")
     if machine["shared_ci"]:
         out.append("it is a CI machine")
+    # On Linux Redline reports the governor here, and no source. There the readings of every run count.
+    if machine["host"]["os"] == "macos":
+        out += power_problems(machine["host"], False)
     return out
 
 
