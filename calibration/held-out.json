@@ -1,0 +1,28 @@
+{
+  "package_managers": {
+    "pnpm": {
+      "version": "11.9.0",
+      "any": {
+        "url": "https://registry.npmjs.org/pnpm/-/pnpm-11.9.0.tgz",
+        "sha256": "2b567aa66026238078ac2e0a33bec3febd60e962987aac697456f3180819b287",
+        "installed_sha256": "0625765ba0b69c37af325b46d317c393405ae0f9ea69ee9373f4e59879c6b4d6",
+        "script": "bin/pnpm.mjs"
+      }
+    }
+  },
+  "reference": {
+    "name": "tailwindcss",
+    "role": "held out",
+    "repository": "https://github.com/tailwindlabs/tailwindcss",
+    "version": "v4.3.5",
+    "commit": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
+    "package_manager": "pnpm",
+    "lockfile": "pnpm-lock.yaml",
+    "lockfile_sha256": "b720bc978233c549453eb6cb31f855dffbef1dd6f69a72a4d113800d4d405310",
+    "directory": "packages/tailwindcss",
+    "installed_packages": ["@tailwindcss/root", "tailwindcss"],
+    "excluded_tests": {"tests/ui.spec.ts": "needs a browser, and Playwright instead of Vitest"},
+    "eligible_test_files": 44,
+    "selections": [5, 15, 44]
+  }
+}

@@ -120,11 +120,13 @@ def package_manager(name, pins):
             os.mkdir(tree)
             command(["tar", "-xzf", archive, "-C", tree, "--strip-components=1"], tmp)
             os.rename(tree, home)
-    program = os.path.join(home, "pnpm" if name == "pnpm" else os.path.join("bin", "npm-cli.js"))
-    if os.path.islink(home) or tree_sha256(home) != pin["installed_sha256"] or (name == "pnpm" and not os.access(program, os.X_OK)):
+    # A pin can name a script for Node.js, as npm's does. Otherwise pnpm is a program of its own.
+    script = pin.get("script") or (None if name == "pnpm" else os.path.join("bin", "npm-cli.js"))
+    program = os.path.join(home, script or "pnpm")
+    if os.path.islink(home) or tree_sha256(home) != pin["installed_sha256"] or not (script or os.access(program, os.X_OK)):
         raise Stop("%s is not the pinned files, or cannot be executed. It was not started. Delete .toolchain/calibration/%s to install it again."
                    % (name, os.path.basename(home)))
-    return [program] if name == "pnpm" else [os.path.join(NODE, "bin", "node"), program]
+    return [os.path.join(NODE, "bin", "node"), program] if script else [program]
 
 
 INSTALL = {

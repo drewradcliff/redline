@@ -337,7 +337,7 @@ Nor do they record a digest of `calibration/calibrate.py`, which starts and time
 | Redline's own reading of power on Linux | `doctor` shows no source, and results call `powersave` a reduced-power mode, which is wrong under `intel_pstate`. The validation tool does not depend on it. Correcting it changes `src`, after which the sets here cannot be compared with new ones | With the next change to the workload |
 | A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
-| A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers. [Tailwind CSS](design-test-cost.md#references) is proposed | Review |
+| A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers. [Tailwind CSS](calibration.md#the-held-out-reference) is installed and held out. Its costs stay unknown until the generator is finished | Later |
 
 ### Follow-ups for the tooling
 

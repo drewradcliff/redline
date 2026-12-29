@@ -1,6 +1,6 @@
 # Design: tests that load what real tests load
 
-**Status: the direction is approved, the details below are not, and nothing is built.** Approved in review on 2026-12-28: heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review, and only the [first step](#order-of-work) is built:** the held-out reference. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
@@ -93,7 +93,7 @@ A median hides that real suites have small tests too. In element-web's 60 files,
 | Primary | [element-web](https://github.com/element-hq/element-web) | v1.12.38 | `61a61fea4fe40a2286908069f552eba017a25519` | Part C is judged against it |
 | Held out | [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | v4.3.5 | `9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19` | **Never tuned against.** Shows how far the result carries |
 
-**The held-out project is chosen and pinned before the generator changes.** Tailwind CSS is the candidate. From reading its source at that commit, with nothing run:
+**The held-out project is chosen and pinned before the generator changes.** Tailwind CSS was the candidate. This is from reading its source at that commit, before anything was run:
 
 | | element-web | Tailwind CSS, `packages/tailwindcss` |
 |---|---|---|
@@ -111,7 +111,7 @@ It is one of the [nine projects](design-typescript-workload.md#the-project) behi
 - **One of its files has 31,755 lines of tests.** Results are therefore given for each file too, and the sample's order is fixed by hash like element-web's.
 - 14 of the 44 load `lightningcss`, a native program that comes ready-made for all three platforms in the lockfile, with a patch by the project. The tests in its other packages, some of which need a Rust build, are left out.
 
-**Still to be shown before it is final,** without timing anything: it installs from its lockfile with scripts off, using a pinned pnpm, and all 44 files pass without a network and with the same outcomes on all three platforms. If not, Dark Reader's unit tests are next. **It can be replaced only for such a reason, and only before any of its costs is known.**
+**It meets the conditions set for it,** [without anything being timed](calibration.md#the-held-out-reference): it installs from its lockfile with scripts off, using a pinned pnpm, and all 44 files pass without a network and with the same outcomes on all three platforms. **It can be replaced only if that stops being so, and only before any of its costs is known.**
 
 How it is used:
 
@@ -244,9 +244,9 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 
 ## Order of work
 
-Each is a pull request of its own and waits for review. **None has begun.**
+Each is a pull request of its own and waits for review.
 
-1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing.
+1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
 2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail".
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
@@ -262,7 +262,7 @@ Each is a pull request of its own and waits for review. **None has begun.**
 | Slower test cases | They are 11% of the cost in element-web |
 | Vitest in Redline | Hundreds of packages to pin. Node.js stays |
 
-## For review
+## Reviewed
 
 1. The definitions, above all of light tests, and test support as a class of its own.
 2. Tailwind CSS as the held-out project, with 44 files and not 60, and what may be claimed from it.

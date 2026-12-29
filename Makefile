@@ -46,6 +46,17 @@ calibrate-errors: build
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
 
+# The held-out reference, Tailwind CSS: installs it once, then runs its tests without a network and
+# requires the recorded outcomes. Never times or measures anything; see docs/calibration.md.
+.PHONY: held-out test-held-out
+held-out: build
+	python3 -B calibration/held_out.py fetch
+	python3 -B calibration/held_out.py check
+
+# Run `make held-out` first.
+test-held-out:
+	python3 -B calibration/test_held_out.py
+
 # Checks the generated TypeScript project with the pinned tools: types, tests and bundling. Then
 # does it again for a caller whose environment points Git at another repository.
 .PHONY: check-project

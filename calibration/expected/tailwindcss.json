@@ -1,0 +1,296 @@
+{
+  "commit": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
+  "installed_sha256": {
+    "Darwin arm64": "7c403672da4208fc272f8288bc94c38dd6defb5d91e89eac18d30fbc07866e3c",
+    "Linux aarch64": "c9ec49a4e39dfd1ecd871e4fd23988d40904c9e1c70549f1aafd0bbeb8ce3173",
+    "Linux x86_64": "6e687d30ed5e96c5c813a54e262842d319934ac85e2ed141852cb6232f2e1ce3"
+  },
+  "selections": {
+    "5": {
+      "files": 5,
+      "paths_sha256": "2a29fe4ca539eeabf08ada24cbbc99dd3fdd0bdf5bc8eb69d55a173ca6a4f6cf",
+      "passed": 1947,
+      "not_run": 0
+    },
+    "15": {
+      "files": 15,
+      "paths_sha256": "66728b7e85a53190656f28d1e7e1f240d61aba34f5b121c1cef4a2aa6685dcc2",
+      "passed": 3927,
+      "not_run": 1
+    },
+    "44": {
+      "files": 44,
+      "paths_sha256": "e684c98300a24ebed5625232d1bdeb4d0e4d8b96c39a30de94a6a248afc2498a",
+      "passed": 5211,
+      "not_run": 1
+    }
+  },
+  "files": [
+    {
+      "path": "src/at-import.test.ts",
+      "passed": 15,
+      "not_run": [],
+      "outcomes_sha256": "cf1bc59bbf1c040e0affc56a85d8db8b0c3680d622d6fdd97a6022f1ec3a9e79"
+    },
+    {
+      "path": "src/source-maps/translation-map.test.ts",
+      "passed": 12,
+      "not_run": [],
+      "outcomes_sha256": "bf2ccc14e745882aba47df230e36d33c6aa3a5f0698806787d4b7bf52d41040a"
+    },
+    {
+      "path": "src/plugin.test.ts",
+      "passed": 2,
+      "not_run": [],
+      "outcomes_sha256": "1f7526c5daaa27bf7ede8325eecab3d89e211cded74fb0872781efea509356f2"
+    },
+    {
+      "path": "src/intellisense.test.ts",
+      "passed": 21,
+      "not_run": [],
+      "outcomes_sha256": "fb9e481c279216cab47e3ea24ef670bf36f3d97ddfc992eb572a00ce18cc1fc0"
+    },
+    {
+      "path": "src/canonicalize-candidates.test.ts",
+      "passed": 1897,
+      "not_run": [],
+      "outcomes_sha256": "ec5eadb3990bab04d79216be2aeb024bc23898273c8a5a766cbc7cd66458e121"
+    },
+    {
+      "path": "src/utils/escape.test.ts",
+      "passed": 19,
+      "not_run": [],
+      "outcomes_sha256": "e13f15c4edda66d177ef2059f9396ea9050b841e8f56b8e6c1a7cb926aaa83c6"
+    },
+    {
+      "path": "src/ast.test.ts",
+      "passed": 208,
+      "not_run": [],
+      "outcomes_sha256": "85a1165c52a7e9f33246312a336727180984e86e7e4e7bec087256f1f4edaa71"
+    },
+    {
+      "path": "src/utils/to-key-path.test.ts",
+      "passed": 1,
+      "not_run": [],
+      "outcomes_sha256": "7131cef7e8d5486bd24eb333c08bd490839c751266347113a3d6398703977751"
+    },
+    {
+      "path": "src/index.test.ts",
+      "passed": 264,
+      "not_run": [],
+      "outcomes_sha256": "eca514a03f535b5c88531c986c991e2105675a01b1fd80c43562f58b6107b0a5"
+    },
+    {
+      "path": "src/sort.test.ts",
+      "passed": 8,
+      "not_run": [
+        "group, peer, and dark have their own order"
+      ],
+      "outcomes_sha256": "153d43a698364e71c70471ff649d671d72a5689fa829b398abfc3a45247af1bc"
+    },
+    {
+      "path": "src/compat/legacy-utilities.test.ts",
+      "passed": 8,
+      "not_run": [],
+      "outcomes_sha256": "f9e548d68557d557aab255c9d8dc8c4b7b34e28a5e8437578db503ae06f1c058"
+    },
+    {
+      "path": "src/prefix.test.ts",
+      "passed": 9,
+      "not_run": [],
+      "outcomes_sha256": "f3f5aae4be1723b78e893f312f316a036b891a7563769f9fc57eaeaad87be871"
+    },
+    {
+      "path": "src/css-functions.test.ts",
+      "passed": 73,
+      "not_run": [],
+      "outcomes_sha256": "0f9cb385eee737dd4eb208f4288010aed184162917e07705d9cfeef6317cfd53"
+    },
+    {
+      "path": "src/compat/apply-keyframes-to-theme.test.ts",
+      "passed": 2,
+      "not_run": [],
+      "outcomes_sha256": "2aac9bd63ca32f4443b46a37131e1ad2f6f74b32c5a3a9a9f3699848344ba82d"
+    },
+    {
+      "path": "src/candidate.test.ts",
+      "passed": 1388,
+      "not_run": [],
+      "outcomes_sha256": "ee56d4cc450c9e8a6795917192c0a670b9689aab5ef2d83f70dbdbb857afd69b"
+    },
+    {
+      "path": "src/compiler-lifetime.test.ts",
+      "passed": 1,
+      "not_run": [],
+      "outcomes_sha256": "f06af3ff2215263653ea980eacb2fb498a7a5add3356e7a2c41538028a7faee8"
+    },
+    {
+      "path": "src/utils/segment.test.ts",
+      "passed": 12,
+      "not_run": [],
+      "outcomes_sha256": "4ff27d40bff9490cb004ec4c41010ee14a9587c016b0b52f6d5b2182e074108e"
+    },
+    {
+      "path": "src/selector-parser.test.ts",
+      "passed": 42,
+      "not_run": [],
+      "outcomes_sha256": "a6d23e95e7e491f64da817d7f4f76cabdc2f54f262bdbc080ada77432476f8bc"
+    },
+    {
+      "path": "src/utils/decode-arbitrary-value.test.ts",
+      "passed": 60,
+      "not_run": [],
+      "outcomes_sha256": "8307665fed6966721c7cfcbb6f78ef3ef2ef829aa6af59e8cf602d19ea9218d0"
+    },
+    {
+      "path": "src/walk.test.ts",
+      "passed": 45,
+      "not_run": [],
+      "outcomes_sha256": "188f5d92d3a829b5a506148f3c2f8cf308419bf4b1437468df23356ec32c1785"
+    },
+    {
+      "path": "src/source-maps/visualize-source-map.test.ts",
+      "passed": 7,
+      "not_run": [],
+      "outcomes_sha256": "252cec416d240c2c84630b6c8307768fc8fe99d647e16c5b0deb34ee301f1807"
+    },
+    {
+      "path": "src/utils/lru-default-map.test.ts",
+      "passed": 7,
+      "not_run": [],
+      "outcomes_sha256": "ae3fa63690736dd2c078d537a030ea5c94880f9d5733144467090fdd9650206e"
+    },
+    {
+      "path": "src/attribute-selector-parser.test.ts",
+      "passed": 21,
+      "not_run": [],
+      "outcomes_sha256": "8c3f966aac7ff6da5889453ceaccedf6657f79dd0d7e6811e09c215e0ea1996e"
+    },
+    {
+      "path": "src/value-parser.test.ts",
+      "passed": 19,
+      "not_run": [],
+      "outcomes_sha256": "64b17be3f40dd133dd0f2ed3f1dbfc2d9696e680831d29c30a6acffffb318a4a"
+    },
+    {
+      "path": "src/compat/config/resolve-config.test.ts",
+      "passed": 5,
+      "not_run": [],
+      "outcomes_sha256": "3d581d41a2189ec758a2d8f09a66ace53855a48d86e8da5640a36008c912acb2"
+    },
+    {
+      "path": "src/compat/config/create-compat-config.test.ts",
+      "passed": 16,
+      "not_run": [],
+      "outcomes_sha256": "b1572e060a30f55cbe2f4ae027db7f07126a64a255082f0ed7e1f208d57f24e3"
+    },
+    {
+      "path": "src/compat/screens-config.test.ts",
+      "passed": 8,
+      "not_run": [],
+      "outcomes_sha256": "0608cdfdbd8c9b8d89a9e6a97c3a7b027e3deb4f5d19d43d8501a08254e7e303"
+    },
+    {
+      "path": "src/compat/flatten-color-palette.test.ts",
+      "passed": 1,
+      "not_run": [],
+      "outcomes_sha256": "3b04db19aed8acfdde14b22c2b2f9244b526189152e90577ecfb10e439cc5770"
+    },
+    {
+      "path": "src/variants.test.ts",
+      "passed": 104,
+      "not_run": [],
+      "outcomes_sha256": "ef77ae9e69da46d1fbf1906d56833d189506026e1bb92ec38f1f278cba51c728"
+    },
+    {
+      "path": "src/constant-fold-declaration.test.ts",
+      "passed": 77,
+      "not_run": [],
+      "outcomes_sha256": "b1769f911b26f7fade98e0ee0ca5ce6273a5197c3b0f0e143092095593dd5229"
+    },
+    {
+      "path": "src/compat/apply-config-to-theme.test.ts",
+      "passed": 7,
+      "not_run": [],
+      "outcomes_sha256": "552fe029a4a0e8fe7276f12e9daf767436510f8181a632f4b4f8e1f01e9af32b"
+    },
+    {
+      "path": "src/utils/compare.test.ts",
+      "passed": 16,
+      "not_run": [],
+      "outcomes_sha256": "041b3f0628154fb91b8a0724592b634ad46d6e87b7da7e08212c07f8b1a3718b"
+    },
+    {
+      "path": "src/expand-declaration.test.ts",
+      "passed": 22,
+      "not_run": [],
+      "outcomes_sha256": "3a89df546f6c5ece2fe2a05e46acde1c30d884908b65585861bcce1955920444"
+    },
+    {
+      "path": "src/utilities.test.ts",
+      "passed": 400,
+      "not_run": [],
+      "outcomes_sha256": "47c6de8ce37c3a2c7d4bd13b0e3a95650e90c43c4d384a0b9d2e34d8feb2a138"
+    },
+    {
+      "path": "src/source-maps/line-table.test.ts",
+      "passed": 2,
+      "not_run": [],
+      "outcomes_sha256": "9ca400b47cead94e966464fceaf8d82851ab0415ba033a8fb6cb2458fbefcb3b"
+    },
+    {
+      "path": "src/utils/brace-expansion.test.ts",
+      "passed": 22,
+      "not_run": [],
+      "outcomes_sha256": "7f1951f4189a7e45dc4c50c1962f2068d8cc5745e66a8f8e4c45ffea265d6d68"
+    },
+    {
+      "path": "src/compat/config.test.ts",
+      "passed": 40,
+      "not_run": [],
+      "outcomes_sha256": "470e05f01f20705cb0b54bfb0e2185a6c03f69ee65acf32e14288cd52d7da531"
+    },
+    {
+      "path": "src/css-parser.test.ts",
+      "passed": 208,
+      "not_run": [],
+      "outcomes_sha256": "7465302c0702f913c02b7ee5f874c913cdb33bb43a2d7d512cef528e105be9dc"
+    },
+    {
+      "path": "src/important.test.ts",
+      "passed": 4,
+      "not_run": [],
+      "outcomes_sha256": "fbe0e33470c6bd270e7d31ac23bae8020a9c0b2e0d4aa76bc1f717ff26e5d351"
+    },
+    {
+      "path": "src/source-maps/source-map.test.ts",
+      "passed": 8,
+      "not_run": [],
+      "outcomes_sha256": "f272905cab5e495969e97f5929048347235d5a5990cfbbcbb3e15eee9d4d1f45"
+    },
+    {
+      "path": "src/canonicalize-calc-expressions.test.ts",
+      "passed": 12,
+      "not_run": [],
+      "outcomes_sha256": "031ed25381c957c4ce4ddf80323baf2b6498fbab26001266be72e7f38a88edeb"
+    },
+    {
+      "path": "src/compat/container-config.test.ts",
+      "passed": 8,
+      "not_run": [],
+      "outcomes_sha256": "4f7e3e2aa5e0711ada2d6bfbb77214dfa41249328f60135e567857b8013369c7"
+    },
+    {
+      "path": "src/utils/replace-shadow-colors.test.ts",
+      "passed": 17,
+      "not_run": [],
+      "outcomes_sha256": "88aef9afdae57e2dee41cb84cf37a58073a3bfded09269b306e0a78ac46b1c06"
+    },
+    {
+      "path": "src/compat/plugin-api.test.ts",
+      "passed": 93,
+      "not_run": [],
+      "outcomes_sha256": "f7e87913b08841de23fb23ec0445a2ba5ffc7ba7d905bea4f216f3515a2564ae"
+    }
+  ]
+}
