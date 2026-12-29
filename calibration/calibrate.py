@@ -186,12 +186,16 @@ def require_tools():
 
 def committed(home, commit, *below):
     """{path: (mode, object name)} of a commit's files, from the commit itself and not Git's index."""
-    listing = command(["git", "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + list(below), home)
+    # As bytes: reading it as text would turn a carriage return in a name into a line feed.
+    done = subprocess.run(["git", "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + list(below), cwd=home, env=quiet_env(),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if done.returncode != 0:
+        raise Stop("git failed:\n%s" % os.fsdecode(done.stderr)[-2000:])
     out = {}
-    for line in listing.split("\0")[:-1]:
-        facts, path = line.split("\t", 1)
-        mode, _, name = facts.split(" ")
-        out[path] = (mode, name)
+    for line in done.stdout.split(b"\0")[:-1]:
+        facts, path = line.split(b"\t", 1)
+        mode, _, name = facts.decode("ascii").split(" ")
+        out[os.fsdecode(path)] = (mode, name)
     return out
 
 

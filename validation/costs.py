@@ -13,30 +13,45 @@ runs during a repeat or mix set. element-web must be there already: `make calibr
 tests run in a copy, so that the calibrated files stay as they are, and on macOS without a network.
 Each command writes results/costs-COMMAND.json.
 """
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+# Python looks beside the program first, so a file here could replace one of its own modules.
+sys.path[:] = [p for p in sys.path if os.path.realpath(p) not in {os.path.realpath(d) for d in (HERE, ROOT, os.path.join(ROOT, "calibration"))}]
 import collections
 import ctypes
 import datetime
 import glob
 import hashlib
 import json
-import os
 import platform
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
+import types
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "calibration"))
-sys.path.insert(0, HERE)
-# Python may keep compiled copies, and can start an old one. Nothing is below this path, so what runs
-# is what the files hold, and their digests say what ran.
-sys.pycache_prefix = os.devnull
-import calibrate as c
-import validate as v
+
+def program(path):
+    """Runs one of this repository's programs as a module, and returns it with the digest of the very
+    bytes that ran. `import` would take the first module or package of that name that it finds, or an
+    old compiled copy."""
+    at = os.path.join(ROOT, path)
+    with open(at, "rb") as f:
+        data = f.read()
+    module = types.ModuleType(os.path.basename(path)[:-len(".py")])
+    module.__file__ = at
+    sys.modules[module.__name__] = module
+    exec(compile(data, at, "exec", dont_inherit=True), module.__dict__)
+    return module, hashlib.sha256(data).hexdigest()
+
+
+c, CALIBRATE = program("calibration/calibrate.py")
+v, VALIDATE = program("validation/validate.py")
 
 NODE = os.path.join(c.NODE, "bin", "node")
 ESBUILD = os.path.join(c.TOOLCHAIN, "esbuild-0.28.2", "bin", "esbuild")
@@ -98,20 +113,60 @@ def require(ok, what):
 # --- Where a result comes from ----------------------------------------------------------------------
 
 def digests():
-    return {path: c.sha256_file(os.path.join(c.ROOT, path)) for path in MEASURING}
+    return {path: c.sha256_file(os.path.join(ROOT, path)) for path in MEASURING}
 
 
-# Taken as soon as the programs are loaded.
-LOADED = digests()
+# What was loaded: the bytes that ran, and the other files as they are now.
+LOADED = dict(digests(), **{"calibration/calibrate.py": CALIBRATE, "validation/validate.py": VALIDATE})
 
 
-def origin():
-    """The commit, and what differs from it. `v.source_facts` asks Git's index, which finds added
-    files but can hide changed ones, so the contents are compared as well."""
+def unrecorded_programs():
+    """Files of this repository that run here and are not among those whose digests are recorded."""
+    root, known = os.path.realpath(ROOT), {os.path.realpath(os.path.join(ROOT, p)) for p in MEASURING}
+    # A module can change its __file__, so where Python found it counts as well.
+    running = {__file__}
+    for module in list(sys.modules.values()):
+        spec = getattr(module, "__spec__", None)
+        running |= {getattr(module, "__file__", None), spec.origin if spec and spec.has_location else None}
+    running = {os.path.realpath(at) for at in running if at}
+    return sorted(os.path.relpath(p, root) for p in running - known if p.startswith(root + os.sep))
+
+
+def require_recorded():
+    found = unrecorded_programs()
+    require(not found, "not written: a program runs that is not recorded: %s" % ", ".join(found))
+
+
+def contents():
+    """{path: (mode, object name)} of every file that measures or that Redline is built from, read from
+    the disk. Names of changed files cannot show that one of them changed again, and Git can be told
+    to overlook files, added ones too."""
+    out = {}
+
+    def refuse(error):
+        raise error
+    try:
+        for top in MEASURING + BUILT_FROM:
+            found = [top]
+            for at, directories, names in os.walk(os.path.join(ROOT, top), onerror=refuse) if os.path.isdir(os.path.join(ROOT, top)) else ():
+                found += [os.path.relpath(os.path.join(at, name), ROOT) for name in directories + names]
+            for path in found:
+                # What a link leads to could change unseen.
+                require(not os.path.islink(os.path.join(ROOT, path)), "Redline's files include a link: %s" % path)
+                if not os.path.isdir(os.path.join(ROOT, path)):
+                    out[path] = c.on_disk(os.path.join(ROOT, path))
+    except OSError as e:
+        raise v.Stop("Redline's files cannot be read: %s" % e.strerror)
+    return out
+
+
+def origin(files):
+    """The commit, and how FILES, the contents now, differ from it."""
     source = v.source_facts()
-    changed = [line[3:] for line in c.unlike_commit(c.ROOT, source["commit"], *(MEASURING + BUILT_FROM))]
-    changed = sorted(set(changed) | set(MEASURING) - set(c.committed(c.ROOT, source["commit"], *MEASURING)))
-    return {"source": dict(source, changed_files=source["changed_files"] or bool(changed)), "measured_by": {"files": digests(), "changed": changed}}
+    changed = [line[3:] for line in c.unlike_commit(ROOT, source["commit"], *(MEASURING + BUILT_FROM))]
+    committed = set(c.committed(ROOT, source["commit"], *(MEASURING + BUILT_FROM)))
+    changed = sorted(set(changed) | set(MEASURING) - committed)
+    return {"source": dict(source, changed_files=source["changed_files"] or bool(changed) or not set(files) <= committed), "measured_by": {"files": digests(), "changed": changed}}
 
 
 class Inputs:
@@ -559,7 +614,9 @@ def main(args):
     if len(args) != 1 or args[0] not in EXPERIMENTS:
         sys.stderr.write(__doc__)
         return 2
-    before, inputs = origin(), Inputs()
+    require_recorded()
+    files, inputs = contents(), Inputs()
+    before = origin(files)
     require(before["measured_by"]["files"] == LOADED, "a program changed while it was loaded")
     host = c.require_tools()["host"]
     timed = args[0] in ("tests", "bundles", "processes")
@@ -569,7 +626,8 @@ def main(args):
     with tempfile.TemporaryDirectory(prefix="redline-costs-", dir=c.STATE if os.path.isdir(c.STATE) else None) as work:
         os.mkdir(os.path.join(work, "home"))
         found = EXPERIMENTS[args[0]](os.path.realpath(work), inputs)
-    require(origin() == before, "not written: Redline's files changed during the experiment")
+    require(contents() == files and origin(files) == before, "not written: Redline's files changed during the experiment")
+    require_recorded()  # Again, because an experiment can load more.
     result = dict({"schema": SCHEMA, "experiment": args[0], "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}, **before,
                   inputs={"projects": inputs.projects, "selections": inputs.selections}, host=host, load_average_before=load, found=found)
     wrong = origin_problem(result)

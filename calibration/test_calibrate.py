@@ -157,6 +157,35 @@ class PackageManagers(unittest.TestCase):
         self.refused()
 
 
+class Committed(unittest.TestCase):
+    def test_names_that_differ_only_in_how_a_line_ends(self):
+        with tempfile.TemporaryDirectory() as home:
+            names = ["a\rb", "a\nb", "a\r\nb", "tab\there", "\u00fc"]
+            for name in names:
+                known_errors.write(os.path.join(home, name), json.dumps(name))
+            commit = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "all"]
+            for args in (["init", "-q"], ["add", "."], commit):
+                c.command(["git"] + args, home)
+            self.assertEqual(sorted(c.committed(home, "HEAD")), sorted(names))
+            self.assertEqual(c.unlike_commit(home, "HEAD"), [])
+            for name in names:
+                with self.subTest(name=name):
+                    known_errors.write(os.path.join(home, name), "changed")
+                    self.assertEqual(c.unlike_commit(home, "HEAD"), [" M " + name])
+                    known_errors.write(os.path.join(home, name), json.dumps(name))
+            # Not text at all. macOS cannot store such a file, so only the commit has it.
+            blob = c.committed(home, "HEAD")["a\rb"][1]
+            c.command(["git", "update-index", "--add", "--cacheinfo", b"100644," + blob.encode() + b",\xff"], home)
+            c.command(["git"] + commit, home)
+            self.assertEqual(c.unlike_commit(home, "HEAD"), [" D " + os.fsdecode(b"\xff")])
+
+    def test_a_commit_that_is_not_there(self):
+        with tempfile.TemporaryDirectory() as home:
+            c.command(["git", "init", "-q"], home)
+            with self.assertRaisesRegex(c.Stop, "git failed"):
+                c.committed(home, "1" * 40)
+
+
 class References(unittest.TestCase):
     def test_a_change_that_git_is_told_to_overlook(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(c, "STATE", tmp):

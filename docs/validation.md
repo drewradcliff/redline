@@ -325,14 +325,18 @@ Since 2026-12-29 `costs.py` writes nothing without this. No new result has been 
 
 | Recorded | How |
 |---|---|
-| The files that measure | SHA-256 of `costs.py`, `validate.py`, `calibrate.py`, `references.json` and element-web's compiler settings. Taken when the programs are loaded and again at the end. If one changed meanwhile, or Redline's source or commit did, there is no result |
-| Changes that are not committed | The name of every changed file among these and Redline's own source. Each is compared with the commit byte by byte, because Git's index can be told to overlook a change. Added files are found too, without their names |
+| The files that measure | SHA-256 of `costs.py`, `validate.py`, `calibrate.py`, `references.json` and element-web's compiler settings. For `validate.py` and `calibrate.py` it is the digest of the very bytes that ran: each is loaded from its own path, so another module or package of that name is never used. If any other file of this repository runs as a program, there is no result |
+| That nothing changes meanwhile | The contents of all these files and of Redline's own source are read before and after, whether committed, changed or added. Any difference means no result, also in a file that differed from the commit all along |
+| Changes that are not committed | The name of every changed file among these and Redline's own source. Each is compared with the commit byte by byte, because Git's index can be told to overlook a change. Added files are found too, without their names, and also when Git ignores them |
 | The projects | The commit of each that the experiment used, and element-web's lockfile, noted after its files were checked |
 | The test files | For every selection that was given to a command: how many files, and the digest of their paths in order |
 
-A changed file does not stop an experiment. The result says so, in the data and when it is shown. Python's compiled copies are never used, since an old one could run in place of the file.
+A file that already differs from the commit does not stop an experiment. The result says so, in the data and when it is shown. A link among Redline's files does, because what it leads to could change unseen. Python's compiled copies of these programs are never used, since an old one could run in place of the file.
 
-**Not covered:** element-web's installed packages come from its lockfile, but are not hashed again before a measurement, as those of [the held-out reference](calibration.md#the-held-out-reference) are.
+**Not covered:**
+- element-web's installed packages come from its lockfile, but are not hashed again before a measurement, as those of [the held-out reference](calibration.md#the-held-out-reference) are.
+- Python and its own modules are not recorded.
+- A file that changes and is put back before the end is not noticed.
 
 ## Recommendation
 
@@ -363,7 +367,6 @@ Found in review. Number 1 is done. The others are not, and each names what has t
 | 1. **Origin of exploratory data** | **Done** for `costs.py`, [as described above](#where-a-new-result-comes-from). A test alters each file and requires it to show | | Any new cost, coverage or process measurement |
 | 2. **Process trees on Linux** | `costs.py processes` reads a process's children from `/proc`. Where the kernel does not offer that list, or it cannot be read, **it takes this for "no children" and would report the parent alone.** A process whose memory cannot be read is left out in the same way, on macOS too. The published data is from macOS and shows up to 10 processes | An unreadable list or process stops the experiment, or the figure is null with the reason. "Ended meanwhile" is told apart from "not readable". Children started by other threads are found too. Tests with a missing and an unreadable list | Any process or memory figure from Linux |
 | 3. **Privacy of contributed sets** | Unknown fields and paths are refused. But names are looked for only at import, and only the user name and host name **of the machine that imports.** A contributor's own names are not known there, and `--note` and the machine's label are free words | The check happens where a set is made, before anything is written, with that machine's names: user, full name, host and Git identity. The note becomes a choice from a list or is dropped. Import checks again, and does not count as the only check. A person reads every contributed file before it is published | Accepting sets from anybody outside the project |
-
 | 4. **Origin of calibration results** | `calibrate.py` and `known_errors.py` write their own results, which name the references' commits but neither Redline's commit nor the programs | The same record as in number 1 | Any new published calibration, and part C of [the design](design-test-cost.md#part-c-provisional-limits) |
 | 5. **Changes that Git overlooks, in acceptance sets** | `validate.py` asks `git status` whether the source has changes. A file marked `assume-unchanged` or `skip-worktree` would be missed | The comparison with the commit's contents that `costs.py` now makes | Any new acceptance set |
 

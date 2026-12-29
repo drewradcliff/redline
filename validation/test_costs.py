@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the parts of costs.py that need neither the pinned tools nor element-web."""
 import copy
+import glob
 import hashlib
 import json
 import os
@@ -57,25 +58,31 @@ class Reports(unittest.TestCase):
         self.assertEqual([len(s) for s in out.values()], [2, 2])
 
 
-# Runs the real `main` of a copy, with an experiment that measures nothing.
-DRIVER = """
-import os, sys
-sys.path.insert(0, os.path.join(os.getcwd(), "validation"))
-import costs
+# Committed as part of the copy's costs.py: an experiment that measures nothing. So the real program is
+# started, as `make validation-costs` starts it.
+START = '\nif __name__ == "__main__":\n'
+NOTHING = """
+
 def nothing(work, inputs):
+    how, _, path = os.environ.get("TEST_HOW", "").partition(" ")
     inputs.project("generated", "1" * 40)
-    if "forget" not in sys.argv:
+    if how != "forget":
         inputs.project("element-web", "2" * 40, "3" * 64)
-    if "touch" in sys.argv:
-        with open(sys.argv[-1], "a") as f:
-            f.write("\\n")
+    if how == "append":
+        with open(path, "a") as f:
+            f.write("more\\n")
+    if how == "remove":
+        os.remove(path)
+    if how == "chmod":
+        os.chmod(path, 0o755)
+    if how == "load":
+        sys.path.insert(0, path)
+        import late
     return {"projects": {}}
-costs.EXPERIMENTS["graph"] = nothing
-costs.v.private_words = set  # CI's user is called "runner", which is no secret.
-try:
-    sys.exit(costs.main(["graph"]))
-except costs.v.Stop as e:
-    sys.exit(str(e))
+
+
+EXPERIMENTS["graph"] = nothing
+v.private_words = set  # CI's user is called "runner", which is no secret.
 """
 DOCTOR = {"host": {"logical_cpus": 1}, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]}
 
@@ -94,6 +101,10 @@ class Origin(unittest.TestCase):
             os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
             self.write(path, text)
         os.chmod(self.at("build/redline"), 0o755)
+        with open(self.at("validation/costs.py"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count(START), 1)
+        self.write("validation/costs.py", text.replace(START, NOTHING + START))
         self.git("init", "-q")
         self.commit()
 
@@ -101,7 +112,7 @@ class Origin(unittest.TestCase):
         return os.path.join(self.root, path)
 
     def write(self, path, text, mode="w"):
-        with open(self.at(path), mode) as f:
+        with open(self.at(path), mode, encoding="utf-8") as f:
             f.write(text)
 
     def git(self, *args):
@@ -111,12 +122,12 @@ class Origin(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "all")
 
-    def main(self, *how):
+    def main(self, *how, program="validation/costs.py", **env):
         """Its result, or what it said when it wrote none."""
         path = self.at("results/costs-graph.json")
         if os.path.exists(path):
             os.remove(path)
-        done = subprocess.run([sys.executable, "-c", DRIVER] + list(how), cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        done = subprocess.run([sys.executable, "-B", program, "graph"], cwd=self.root, env=dict(os.environ, TEST_HOW=" ".join(how), **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(done.returncode == 0, os.path.exists(path), done.stderr)
         if done.returncode:
             return done.stderr
@@ -172,8 +183,64 @@ class Origin(unittest.TestCase):
     def test_a_file_that_changes_during_the_experiment_leaves_no_result(self):
         for path in costs.MEASURING + ("src/main.blood",):
             with self.subTest(path=path):
-                self.assertIn("changed during the experiment", self.main("touch", path))
+                self.assertIn("changed during the experiment", self.main("append", path))
                 self.git("checkout", "-q", ".")
+
+    def test_a_file_that_differed_already_and_changes_again_leaves_no_result(self):
+        """Neither the names of changed files nor "has changes" differ then."""
+        self.write(".git/info/exclude", "hidden.blood\n")
+        for path in costs.MEASURING + ("src/main.blood", "scripts/a.sh", "Makefile", "package.blood", "src/new.blood", "src/hidden.blood", "scripts/new.sh"):
+            for how in (None, "append", "remove", "chmod"):
+                with self.subTest(path=path, how=how):
+                    self.write(path, "\n", "a")
+                    if not how:
+                        # It may differ, as long as it stays the same.
+                        self.assertTrue(self.main()["source"]["changed_files"])
+                        continue
+                    self.assertIn("changed during the experiment", self.main(how, path))
+                    self.git("checkout", "-q", ".")
+                    self.git("clean", "-fdxq", "src", "scripts")
+
+    def test_a_file_that_appears_during_the_experiment_leaves_no_result(self):
+        self.write("src/first.blood", "x\n")
+        self.assertIn("changed during the experiment", self.main("append", "src/second.blood"))
+
+    def test_a_link_among_the_sources_leaves_no_result(self):
+        """What it leads to could change without a trace."""
+        os.symlink(self.at("build/redline"), self.at("src/link.blood"))
+        self.assertIn("include a link: src/link.blood", self.main())
+
+    def stand_in(self, path, source=None):
+        """A file that says that it ran, and then does the same as SOURCE."""
+        os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
+        text = ""
+        if source:
+            with open(source, encoding="utf-8") as f:
+                text = "__file__ = %r\n" % source + f.read()
+        self.write(path, "open(%r, 'w').close()\n" % self.at("ran") + text)
+
+    def test_another_module_or_package_of_the_same_name_is_not_run(self):
+        real = {"calibrate": self.at("calibration/calibrate.py"), "validate": self.at("validation/validate.py"), "glob": glob.__file__}
+        for path in ("validation/calibrate.py", "validation/calibrate/__init__.py", "calibration/calibrate/__init__.py", "calibration/validate.py", "validation/validate/__init__.py", "calibrate.py", "validate.py",
+                     "validation/glob.py", "calibration/glob.py", "glob.py"):
+            name = path[:-len(".py")].replace("/__init__", "").split("/")[-1]
+            for places in ("", "validation", "calibration", "."):
+                with self.subTest(path=path, places=places):
+                    self.stand_in(path, real[name])
+                    result = self.main(PYTHONPATH=places and self.at(places))
+                    self.assertFalse(os.path.exists(self.at("ran")))
+                    self.assertEqual((result["source"]["changed_files"], result["measured_by"]["changed"]), (False, []))
+                    self.git("clean", "-fdxq", "validation", "calibration", "calibrate.py", "validate.py", "glob.py")
+
+    def test_a_program_that_is_not_recorded_leaves_no_result(self):
+        self.stand_in("other/glob.py", glob.__file__)
+        self.assertIn("not recorded: other/glob.py", self.main(PYTHONPATH=self.at("other")))
+        self.assertTrue(os.path.exists(self.at("ran")))
+        self.write("other/late.py", "")
+        self.assertIn("not recorded: other/late.py", self.main("load", self.at("other")))
+        for path in ("validation/copy.py", "calibration/costs.py"):
+            shutil.copy(self.at("validation/costs.py"), self.at(path))
+            self.assertIn("not recorded: " + path, self.main(program=path))
 
     def test_an_experiment_that_does_not_note_what_it_used_leaves_no_result(self):
         self.assertIn("not those that the experiment uses", self.main("forget"))
