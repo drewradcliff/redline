@@ -223,6 +223,56 @@ The first calibration raised three. All are settled in [the design](design-types
 2. **"Lines, libraries included" hid what the lines were.** They are now reported by origin.
 3. **The known errors' effect was unknown.** It is measured above.
 
+## The held-out reference
+
+[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) v4.3.5 is kept apart, to show later [how far a result carries](design-test-cost.md#references) beyond element-web. The generator is never tuned to it. **So nothing about what its tests cost is collected, by anyone, until the generator meets part C:** no time, memory, coverage, initialization or count of modules.
+
+```sh
+make setup tools
+make held-out         # installs it once, then runs its tests without a network
+make test-held-out    # tests of the tool itself, some with real defects in a copy
+```
+
+It has pins (`calibration/held-out.json`) and a program (`calibration/held_out.py`) of its own, because `make calibrate` measures every project in `references.json`. The program reads no clock or resource usage. Vitest's own reporters show durations, so a small one passes on names and outcomes only, and a report with any other field is refused. Vitest's cache of durations is off.
+
+**The tests do the same on macOS ARM64, Linux x86-64 and Linux ARM64.** CI requires it.
+
+| Selection | Tests that pass | Not run | SHA-256 of the paths |
+|---|---|---|---|
+| 5 files | 1,947 | 0 | `2a29fe4c…` |
+| 15 files | 3,927 | 1 | `66728b7e…` |
+| All 44 files | 5,211 | 1 | `e684c983…` |
+
+`calibration/expected/tailwindcss.json` has the whole hashes, and for each file the number of tests and a hash of every test's name and outcome. The test that does not run is skipped by the project itself.
+
+### What is pinned
+
+- **The project:** its commit, its lockfile and pnpm 11.9.0, the version that the project itself asks for. Another version would try to download that one and start it unchecked.
+- **The installation:** exactly the lockfile, with install scripts and pnpm's hook file off, and only what the package and the root need. Every file and link is hashed before and after the tests, and the hash is recorded for each platform. Two installations in different places gave the same one. File permissions are not covered, and neither are three things that pnpm writes differently each time and nothing here reads: `.bin`, `.modules.yaml` and `.pnpm-workspace-state-v1.json`.
+- **The selections:** the unit test files of `packages/tailwindcss` in the order of the SHA-256 of their path below it, as for element-web. The first 5, the first 15, and all 44. Vitest has to find the same 44. Only `tests/ui.spec.ts` is left out, which needs a browser.
+
+### How the tests run
+
+- **Without a network.** macOS's `sandbox-exec` denies it. On Linux a kernel filter refuses to make any socket, which needs no privileges. Each check first shows that a server on the same machine can be reached without the restriction, and not with it.
+- **With the project's own Vitest settings,** except that a test may take 5 minutes instead of 5 s where the project sets no limit itself. An outcome should not depend on how fast the machine is. One file sets its own limit of 25 s, which stays.
+- **Snapshots are never written.** A missing or different one is a failure.
+
+### Differences between platforms
+
+- **Native programs differ, outcomes do not.** Vitest 4 uses Vite 8, which transforms every file with Rolldown. Some tests format CSS with `lightningcss`, which the project patches to choose its program differently. Both are ready-made in the lockfile for each platform. This is why each has its own hash.
+- **The hashes for Linux come from CI.** Installing for Linux on a Mac gave the same ones, once the packages for musl, another C library, were removed. pnpm adds those there because it cannot tell which library is meant.
+- **Nothing in Rust has to be built.** Only two benchmark files use the project's own scanner, and no test does.
+- **Only Linux with glibc** is recorded, as for Redline's other tools.
+
+### Limitations
+
+- **The 5 files are uneven:** one of them, `canonicalize-candidates.test.ts`, has 1,897 of the 1,947 tests. The order was fixed before that was known, and stays.
+- **Some tests shuffle their input at random.** They passed in every run so far, but that is no proof for every order.
+- **The first installation needs GitHub and the npm registry.** pnpm also asks the registry whether each version in the lockfile is still acceptable, so it could one day refuse a version that these hashes accept.
+- **How long the CI job takes can be seen on GitHub.** It must not be used.
+
 ## Changing a reference
 
 Edit `calibration/references.json`, delete `.toolchain/calibration`, run `make calibrate` (which will stop), then `python3 calibration/calibrate.py accept`. Review the change in `calibration/expected/` before committing it: that file is what later runs are held to.
+
+The held-out reference is replaced only if it cannot be installed or its tests cannot pass, only after review, and only before any of its costs is known. Its record is made with `python3 calibration/held_out.py accept`, once on each platform.
