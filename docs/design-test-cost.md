@@ -57,7 +57,7 @@ The first that fits. A script that fits none stops the count.
 | Built in | `node:` modules | No, published |
 | Runner | The test runner and its tools, by a list of package names for each project. For element-web and Tailwind CSS that is Vitest and Vite. Node.js's own runner is built in | No, published |
 | Test | The test file itself | No, published |
-| Test support | Setup files, helpers and mocks in the project's test directories | Counted, as a class of its own |
+| Test support | Setup files, helpers and mocks in the project's test directories | No, published. The first count had these among the own modules |
 | Environment | The package that simulates the browser | Counted with packages, and published apart |
 | Own | The project's tracked source, and what its build makes from it, sibling packages included | Yes |
 | Package | Everything else under `node_modules` | Yes |
@@ -99,7 +99,7 @@ A median hides that real suites have small tests too. In element-web's 60 files,
 |---|---|---|
 | Kind | Application with many views | Library: a compiler for style sheets |
 | Test files that qualify | 830 | **44,** after leaving out one that needs a browser |
-| Simulated browser | In every test file | None |
+| Simulated browser | In all 60 sampled files | None |
 | Own modules reached by a test file, median | 775 loaded | 58, following imports in the source |
 | Test files with at most 5 own modules | Not counted | 13 |
 | Runner | Vitest | Vitest |
@@ -214,7 +214,7 @@ More imports at run time change which tests load the edited module, so nothing k
 |---|---|---|
 | Test files that load the edited module | 85, and the entry-point test | `scripts/typescript.sh`, `validate.py`, documents |
 | Test files that call its functions | 4, at positions 1, 2, 3 and 8 | `make validation-coverage`, documents |
-| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | `src/typescript.blood`, `validate.py` |
+| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | Worked out in `src/typescript.blood`; digests in `validate.py` |
 | Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | The same |
 | Errors after the type change, search matches, failing cases | 18, 33 and 8 | `src/typescript.blood` |
 | Project commit, packages digest, bundle digest | | `src/project/project.blood`, `src/typescript.blood`, `validate.py` |
