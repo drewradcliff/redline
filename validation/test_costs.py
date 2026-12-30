@@ -96,22 +96,30 @@ def a_project(name):
     return make
 
 
-# The real reading. It fails from the ninth process on, so after whole looks.
-def failing(memory):
-    seen = []
+# The real reading, until the first command has noted that it runs and a whole look after that has found
+# memory. In the next look nothing can be read. That command runs on until it is ended.
+def failing(tree, memory):
+    good = []
+
+    def look(self, pid):
+        if good:
+            self.footprint = self.proportional_set_size = lambda pid: (None, "Operation not permitted")
+        elif os.path.getsize(os.path.join(ROOT, "results", "ran")):
+            self.ready = True
+        return tree(self, pid)
 
     def read(self, pid):
-        seen.append(pid)
-        if len(seen) > 8:
-            self.footprint = self.proportional_set_size = lambda pid: (None, "Operation not permitted")
-        return memory(self, pid)
-    return read
+        found = memory(self, pid)
+        if found and getattr(self, "ready", False):
+            good.append(found)
+        return found
+    return look, read
 
 
 generated_worktree, reference_copy, selection = a_project("generated"), a_project("element-web"), lambda: ["a"] * 400
 v.wait_until_quiet = lambda *args: 0
 if os.environ.get("TEST_HOW") == "unreadable":
-    Processes.memory = failing(Processes.memory)
+    Processes.tree, Processes.memory = failing(Processes.tree, Processes.memory)
 """
 DOCTOR = {"host": {"logical_cpus": 1}, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]}
 
@@ -293,15 +301,21 @@ class Origin(unittest.TestCase):
         ours = {os.path.relpath(p, costs.c.ROOT) for p in loaded if p.startswith(costs.c.ROOT + os.sep)}
         self.assertEqual(ours, {p for p in costs.MEASURING if p.endswith(".py")})
 
-    def processes(self, how=""):
-        """Runs `costs.py processes` with programs that note their name and start another one."""
+    def processes(self, how="", earlier=None):
+        """Runs `costs.py processes` with programs that note their name and start another one. Nothing
+        but EARLIER, a result, is there before."""
+        shutil.rmtree(self.at("results"), ignore_errors=True)
+        os.makedirs(self.at("results"))
+        if earlier:
+            self.write("results/costs-processes.json", earlier)
         tools = {"node": costs.NODE, "esbuild": costs.ESBUILD, "tsc": os.path.join(costs.c.TYPESCRIPT, "lib", "tsc")}
         for name, path in tools.items():
             path = os.path.relpath(path, costs.c.ROOT)
             os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
-            self.write(path, "#!/bin/sh\necho %s $# >> '%s'\nsleep 0.15\n%s\n" % (name, self.at("results/ran"), "exit 1" if how == "fail " + name else "exit 0"))
+            # The first command has to be there still when its reading fails, however late that is.
+            seconds = "30" if (how, name) == ("unreadable", "tsc") else "0.15"
+            self.write(path, "#!/bin/sh\necho %s $# >> '%s'\nsleep %s\n%s\n" % (name, self.at("results/ran"), seconds, "exit 1" if how == "fail " + name else "exit 0"))
             os.chmod(self.at(path), 0o755)
-        os.makedirs(self.at("results"), exist_ok=True)
         self.write("results/ran", "")
         done = subprocess.run([sys.executable, "-B", "validation/costs.py", "processes"], cwd=self.root, env=dict(os.environ, TEST_HOW=how), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
         with open(self.at("results/ran")) as f:
@@ -330,16 +344,13 @@ class Origin(unittest.TestCase):
         for how, why, commands in (("unreadable", "the memory of a running process cannot be read: Operation not permitted", 1), ("fail esbuild", "a sampled command failed", 25)):
             for earlier in (None, "an earlier result\n"):
                 with self.subTest(how=how, earlier=earlier):
-                    if earlier:
-                        self.write("results/costs-processes.json", earlier)
-                    done, ran = self.processes(how)
+                    done, ran = self.processes(how, earlier)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "", "costs: %s\n" % why))
                     self.assertEqual(len(ran), commands)
                     self.assertEqual(sorted(os.listdir(self.at("results"))), (["costs-processes.json"] if earlier else []) + ["ran"])
                     if earlier:
                         with open(self.at("results/costs-processes.json")) as f:
                             self.assertEqual(f.read(), earlier)
-                        os.remove(self.at("results/costs-processes.json"))
 
     def test_a_result_that_does_not_say_where_it_comes_from(self):
         whole = self.main()
