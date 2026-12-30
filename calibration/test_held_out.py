@@ -83,16 +83,29 @@ class Files(Project):
         self.refused("D p/src/a.test.ts")
 
     def test_a_change_that_git_is_told_to_overlook(self):
+        path = self.at("p/src/b.ts")
+        with open(path, "rb") as f:
+            content = f.read()
+        mode = os.stat(path).st_mode
         for flag in ("assume-unchanged", "skip-worktree"):
             for change, why in ((lambda path: write(path, "c\n"), "changed ones:  M p/src/b.ts"), (os.remove, "changed ones:  D p/src/b.ts"), (lambda path: os.chmod(path, 0o755), "changed ones:  M p/src/b.ts")):
                 with self.subTest(flag=flag, why=why):
                     git(self.home, "update-index", "--" + flag, "p/src/b.ts")
-                    self.check()
-                    change(self.at("p/src/b.ts"))
-                    self.assertEqual(git(self.home, "status", "--porcelain"), "")
-                    self.refused(why)
-                    git(self.home, "update-index", "--no-" + flag, "p/src/b.ts")
-                    git(self.home, "checkout", "-q", ".")
+                    try:
+                        self.check()
+                        change(path)
+                        self.assertEqual(git(self.home, "status", "--porcelain"), "")
+                        self.refused(why)
+                    finally:
+                        # Not with `git checkout`: it can miss a change of the same size.
+                        with open(path, "wb") as f:
+                            f.write(content)
+                        os.chmod(path, mode)
+                        git(self.home, "update-index", "--no-" + flag, "p/src/b.ts")
+                    with open(path, "rb") as f:
+                        self.assertEqual(f.read(), content)
+                    self.assertEqual(os.stat(path).st_mode, mode)
+                    self.assertEqual(git(self.home, "ls-files", "-v", "p/src/b.ts"), "H p/src/b.ts")
         self.check()
 
     def test_a_change_that_the_repositorys_settings_hide(self):
