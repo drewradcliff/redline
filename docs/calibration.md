@@ -194,7 +194,7 @@ Counted on 2026-12-30, macOS ARM64. 60 test files of each project, in the order 
 | Own modules, 90th percentile | 48 | 767 | factor of 1.5 | would fail |
 | Package scripts, median | 3 | 2,563 | factor of 1.5 | would fail |
 | Package scripts, 90th percentile | 3 | 2,586 | factor of 1.5 | would fail |
-| Share of light tests | 98% | 17% | 10 points | would fail |
+| Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | would fail |
 | Loaded size of own modules, and of package scripts, median | | | factor of 1.5 | **missing evidence** |
 | CPU time of 5, of 15 and of 60 test files | | | factor of 1.5 | **missing evidence** |
 
@@ -210,11 +210,13 @@ Counted on 2026-12-30, macOS ARM64. 60 test files of each project, in the order 
 | Light tests | 10 of 60 | 59 of 60 | 54 of 60 |
 | Tests that passed | 727 | 1,038 | 1,434 |
 
-Every file's own row is in `calibration/expected/scripts.json`. **Each calibration has to find exactly those counts and outcomes, or it writes no result.** CI requires it on all three platforms.
+Every file's own row is in `calibration/expected/scripts.json`. It has the counts, how many tests passed and were not run, and a digest of every test's name and outcome. **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms.
 
 ### How they are counted
 
-`calibration/loaded_scripts.py` runs each selection once, after the last timed run, with Node.js's V8 coverage. **It reads no clock and no resource usage.** The tests have no network, as [those of the held-out reference](#how-the-tests-run), and nothing of that reference is run or counted here. element-web's tests run in a copy, because three of its sibling packages have to be built first. The pinned files are checked before and after.
+`calibration/loaded_scripts.py` runs each selection once, after the last timed run, with Node.js's V8 coverage. **It reads no clock and no resource usage.** The tests have no network, as [those of the held-out reference](#how-the-tests-run), and nothing of that reference is run or counted here. element-web's tests run in a copy, because three of its sibling packages have to be built first.
+
+**The files that the tests use are checked, not only those that they were copied from.** Before anything in the copy runs, it has to hold exactly the files that were compared with the pins. After the tests, all of those have to be unchanged, permissions included. Besides them there may only be three links to the TypeScript that the lockfile installs, what the three builds made, unchanged since, and Vitest's own `node_modules/.vitest-cache`, which did not exist before. The generated project has to be the same before and after. `calibrate.py accept` checks all this too, before it records anything. A file that a test changes and puts back is not noticed.
 
 - **A script is a file that V8 compiled,** once for each test file that loads it. Its class is the first that fits in [the design's table](design-test-cost.md#classes-of-modules). An image that Vite turns into a component counts apart from the same image as a file.
 - **An evaluation is each time that a script ran from its top.** V8 lists a script once and counts this at its top. In element-web's 60 files only one script was evaluated twice, a helper. For Node.js's own modules it is not known, because some run before coverage starts.
@@ -225,8 +227,9 @@ What the definitions leave open was decided like this:
 
 - **The runner is `vitest`, `@vitest/*` and `vite`,** as the design says. Four packages that only these load, with 8 scripts in every test file, therefore count as packages: 0.3% of the median.
 - **Images and style sheets that a module imports are own modules,** since they are tracked source and V8 compiles what Vite makes of them. The median test file loads 18.
-- **Two kinds of script have no name,** because a program made them from text. They are recognized by their exact length: the snapshot file of the test itself, which is test support, and one line of happy-dom, which counts with the simulated browser. Any other stops the count.
-- **Node.js's own modules are published in a result, but not compared** with a recorded number.
+- **Two kinds of script have no name,** because a program made them from text. V8's coverage tells only their length, which other text can have too. So `calibration/unnamed-scripts.cjs` asks Node.js's inspector for the text of exactly these, in every process and worker, and nothing about any other script. Every character has to agree with one of two: the snapshot file of the test itself, which is test support, or one line of happy-dom, which counts with the simulated browser. Any other stops the count, and so does one whose text is not known.
+- **Node.js's own modules are published in a result, but not compared** with a recorded number. What notes the texts adds some of them, the inspector above all. It is itself left out, and changed no other count.
+- **The share of light tests is compared by the counts,** so that exactly 10 points apart is within the limit: 6 of 60 files.
 
 The [first count](design-test-cost.md#the-finding) had 775 own modules, with test support among them, and 2,560 package scripts. In 6 of the 60 sampled files of element-web no simulated browser is loaded. The design, from reading the source, says that all have one.
 

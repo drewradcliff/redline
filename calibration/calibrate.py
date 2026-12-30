@@ -865,7 +865,7 @@ def measure(allow_busy):
         runs = time_in_turn(described)
         load_at_end = os.getloadavg()[0]
         # After the last timed run, so that it cannot affect one.
-        counted = scripts.count(primary, home, generator["commit"], tmp)
+        counted = scripts.count(primary, home, generator["commit"], tmp, lambda: record.known("everything")[primary["name"]])
         scripts.require_expected(counted)
         record.require_generated(home)
     projects = [summarize(ref, about, runs[ref["name"]]) for ref, about in described]
@@ -899,7 +899,8 @@ def count():
             raise Stop("the generated project is not the recorded one: run build/generate-project on a new directory to see why")
         generator = json.loads(text)
         record.note_generated(home, generator)
-        counted = scripts.count(load("references.json")["references"][0], home, generator["commit"], tmp)
+        primary = load("references.json")["references"][0]
+        counted = scripts.count(primary, home, generator["commit"], tmp, lambda: record.known("everything")[primary["name"]])
         scripts.require_expected(counted)
         record.require_generated(home)
     record.finish()
@@ -912,7 +913,7 @@ def to_json(value):
     text = json.dumps(value, indent=2)
     short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
     text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
-    text = re.sub(r'\{\s*"path": "[^"]*",\s*"scripts": \{[^{}]*\},\s*"evaluations": \{[^{}]*\}\s*\}', short, text)
+    text = re.sub(r'\{\s*"path": "[^"]*",[^{}]*"scripts": \{[^{}]*\},\s*"evaluations": \{[^{}]*\}\s*\}', short, text)
     return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
 
@@ -938,6 +939,9 @@ def show(path):
     with open(path, encoding="utf-8") as f:
         result = json.load(f)
     schema = result.get("schema") if isinstance(result, dict) else None
+    # The first results are shown as they are, so nothing would check a part that was added to one.
+    if schema in FIRST_SCHEMAS and "part_c" in result:
+        raise Stop("not a sound calibration result: one of its schema has no part C")
     if schema not in FIRST_SCHEMAS:
         wrong = program("calibration/provenance.py").calibration_problem(result)
         if wrong:
@@ -1013,7 +1017,7 @@ def to_markdown(result):
         if peak:
             out += ["Peak resident memory is %s. It has no limit." % ("not known" if peak["ratio"] is None else "%.2f times %s's%s" % (
                 peak["ratio"], projects[0]["name"], ", **which should be investigated**" if peak["investigate"] and name == "generated" else "")), ""]
-    if "part_c" in result:
+    if result["schema"] == SCHEMA:
         out.append((sys.modules.get("loaded_scripts") or program("calibration/loaded_scripts.py")).markdown(result["part_c"]))
     return "\n".join(out)
 
@@ -1021,13 +1025,15 @@ def to_markdown(result):
 def accept():
     require_tools()
     provenance, scripts, pins = program("calibration/provenance.py"), program("calibration/loaded_scripts.py"), load("references.json")
+    verified = {}
     for ref in pins["references"]:
         check_reference(ref)
-        provenance.require_pinned(ref, provenance.reference(ref, pins)[1]["installed"])
+        verified[ref["name"]], about = provenance.reference(ref, pins)
+        provenance.require_pinned(ref, about["installed"])
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         home, generator = generate(tmp)
         found = [(ref, describe(ref)[2]) for ref in pins["references"]] + [(GENERATED, describe(GENERATED, home)[2])]
-        counted = scripts.count(pins["references"][0], home, generator["commit"], tmp)
+        counted = scripts.count(pins["references"][0], home, generator["commit"], tmp, lambda: verified[pins["references"][0]["name"]])
     for ref, facts in found:
         with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(facts, indent=2) + "\n")

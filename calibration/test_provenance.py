@@ -138,6 +138,7 @@ if sys.argv[1] == "-e":
         print(errno.errorcode[e.errno])
     sys.exit()
 if sys.argv[1].endswith("vite.js"):
+    started("build")
     write("dist/made.js" if os.path.basename(os.getcwd()) == "shared-components" else "lib/made.js", "made\n")
     sys.exit()
 started("tests")
@@ -151,17 +152,19 @@ if wrong == "one more script":
 if wrong == "an unknown script":
     write(top + "/unknown.js", "")
     loads.append(top + "/unknown.js")
-if vitest:  # What starts the workers.
-    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-999.json", json.dumps({"result": [{"scriptId": "1", "url": "node:fs", "functions": []}]}))
-for n, file in enumerate(files[1:] if wrong == "one test file less" else files):
-    urls = ["node:fs", "file://" + os.path.realpath(file)] + ["file://" + path for path in loads]
-    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 9, "count": 1}]}]} for i, url in enumerate(urls)]}))
-state = "failed" if wrong == "a failed test" else "passed"
 if vitest:
-    write(os.environ["REDLINE_OUTCOMES"], json.dumps({"reason": state, "unhandled_errors": [], "files": [{"path": f, "state": state, "errors": [], "tests": [{"name": "works", "state": state, "errors": []}]} for f in files]}))
-else:
-    failed = len(files) if state == "failed" else 0
-    print("# tests %d\n# suites 0\n# pass %d\n# fail %d\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1" % (len(files), len(files) - failed, failed))
+    write(top + "/node_modules/.vitest-cache/made", "transformed")
+def cover(n, urls):
+    urls = ["node:fs", "file://" + re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)] + urls
+    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 9, "count": 1}]}]} for i, url in enumerate(urls)]}))
+if vitest:  # What starts the workers.
+    cover(999, [])
+for n, file in enumerate(files[1:] if wrong == "one test file less" else files):
+    cover(n, ["file://" + path for path in [os.path.realpath(file)] + loads])
+state = "failed" if wrong == "a failed test" else "passed"
+name = "does something else" if wrong == "another test of the same number" else "works"
+report = os.environ["REDLINE_OUTCOMES"] if vitest else next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--test-reporter-destination="))
+write(report, json.dumps({"reason": state, "unhandled_errors": [], "files": [{"path": f, "state": state, "errors": [], "tests": [{"name": name, "state": state, "errors": []}]} for f in files]}))
 sys.exit(state == "failed")
 """
 NODE = """#!/bin/sh
@@ -511,7 +514,7 @@ class Changed(Real):
             self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
             # Late among the timed runs, so that nothing but the last look can notice it.
             at.hook(tsc=(35, during))
-            self.refused(at, kind, "changed|not the pinned ones for|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
+            self.refused(at, kind, "changed|not what was verified|not the pinned ones for|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
         self.each([("calibration", case) for case in self.DRIFT] + [("known-errors", case) for case in self.DRIFT if "unread" in case[1] or "main.blood" in case[1] or "commit" in case[1]], check)
 
 
@@ -581,13 +584,60 @@ class Counting(Real):
             alone = at.python("calibration/calibrate.py", "count")
             self.assertEqual(alone.returncode, 1)
             self.assertRegex(alone.stderr, why)
-        self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1")], check)
+        self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1"), ("another test of the same number", "do not load what is recorded(.|\n)*outcomes_sha256")], check)
 
     def test_a_change_while_the_tests_run(self):
         def check(at, during):
             at.hook(tests=(3, during))
             self.refused(at, "calibration", "changed|not the pinned ones for|not what was used")
-        self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/expected/scripts.json"], check)
+        self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/node-outcomes-reporter.mjs", "echo >> calibration/unnamed-scripts.cjs", "echo >> calibration/expected/scripts.json"], check)
+
+    # In the copy of element-web, which only exists while the tests run.
+    COPY = "cd .toolchain/calibration/*/count/element-web; "
+    UNREAD = "node_modules/.pnpm/dep@1/node_modules/dep/unread.js"
+    # (when, what is done to a project, why it is refused). The counts and outcomes stay the same.
+    TAMPERED = [
+        ({"tests": 1}, COPY + "echo x >> " + UNREAD, "copy of element-web is not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo >> apps/web/src/a.ts", "not what was verified: apps/web/src/a.ts"),
+        ({"tests": 1}, COPY + "rm " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "chmod 600 " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo x > node_modules/new.js", "not what was verified: node_modules/new.js"),
+        ({"tests": 1}, COPY + "echo x >> packages/shared-utils/lib/made.js", "not what was verified: packages/shared-utils/lib/made.js"), ({"tests": 1}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),
+        ({"tests": 1}, COPY + "rm packages/shared-utils/node_modules/@typescript/old; ln -s ../../src packages/shared-utils/node_modules/@typescript/old", "not what was verified: packages/shared-utils/node_modules/@typescript/old"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "not what was verified: node_modules/.vitest-cache/link"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
+        ({"build": 1}, COPY + "echo x >> " + UNREAD, "not what was verified: " + UNREAD), ({"build": 3}, COPY + "echo >> pnpm-lock.yaml", "not what was verified: pnpm-lock.yaml"), ({"build": 2}, COPY + "echo x > packages/module-api/made.js", "not what was verified: packages/module-api/made.js"),
+        ({"build": 2}, COPY + "mkdir packages/module-api/lib; ln -s ../src packages/module-api/lib/link", "build made a link"), ({"build": 3}, COPY + "mkdir node_modules/.vitest-cache", "build ran its tests"),
+        ({"tests": 2}, "cd .toolchain/calibration/*/*/repo/..; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd .toolchain/calibration/*/*/repo/..; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
+    ]
+
+    def test_a_change_to_the_very_files_that_the_tests_use(self):
+        def check(at, case):
+            when, during, why = case
+            [(tool, start)] = when.items()
+            at.hook(**{tool: (start, during)})
+            self.refused(at, "calibration", why)
+        self.each(self.TAMPERED, check)
+
+    def test_nothing_is_accepted_from_changed_files(self):
+        def check(at, case):
+            when, during, why = case
+            [(tool, start)] = when.items()
+            before = p.tree(at.at("calibration"), "it")
+            at.hook(**{tool: (start, during)})
+            done = at.python("calibration/calibrate.py", "accept")
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertRegex(done.stderr, why)
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+        self.each(self.TAMPERED, check)
+
+    def test_a_copy_that_is_not_the_original_is_never_run(self):
+        def check(at, command):
+            write(at.at(".toolchain/node-24.24.0/bin/cp"), "#!/bin/sh\nset -e\n/bin/cp \"$@\"\necho x >> \"$3/%s\"\n" % self.UNREAD, 0o755)
+            before = p.tree(at.at("calibration"), "it")
+            at.hook()
+            done = at.python("calibration/calibrate.py", command)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("the copy of element-web is not what was verified: " + self.UNREAD, done.stderr)
+            self.assertEqual([os.path.exists(os.path.join(at.place, "count-" + tool)) for tool in ("build", "tests")], [False, False])
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+        self.each(["count", "accept"], check)
 
     def test_alone_it_times_and_writes_nothing(self):
         def check(at, _):
@@ -1184,7 +1234,8 @@ class Results(Real):
                 "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": contradict_peak,
                 "a failed generation": lambda r: r["generator"]["runs"][0].update(exit_status=1), "one generation less": lambda r: r["generator"]["runs"].pop(), "another role": lambda r: r["projects"][1].update(role="primary"), "errors not counted": lambda r: r["projects"][0].update(known_errors=0),
                 "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear(),
-                "part C enforced": lambda r: r["part_c"].update(enforced=True), "part C passed": lambda r: r["part_c"].update(verdict="would pass"), "a time out of nowhere": lambda r: r["part_c"]["limits"][-1].update(value=1, primary=1, verdict="would pass"),
+                "part C enforced": lambda r: r["part_c"].update(enforced=True), "part C in no known mode": lambda r: r["part_c"].update(enforced=0), "part C with 1.0 for 1": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=float(r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"]["p50"])),
+                "a count that is true": lambda r: r["part_c"]["selections"][0]["files"][0]["scripts"].update(test=True), "tests that do not add up": lambda r: r["part_c"]["selections"][0]["files"][0].update(passed=2), "other outcomes": lambda r: r["part_c"]["selections"][0]["files"][0].update(outcomes_sha256="0" * 64), "part C passed": lambda r: r["part_c"].update(verdict="would pass"), "a time out of nowhere": lambda r: r["part_c"]["limits"][-1].update(value=1, primary=1, verdict="would pass"),
                 "a line of part C less": lambda r: r["part_c"]["limits"].pop(), "another count": lambda r: r["part_c"]["selections"][1]["files"][0]["scripts"].update(own=2), "another percentile": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=9),
                 "a test file less": lambda r: r["part_c"]["selections"][0]["files"].pop(), "a selection less": lambda r: r["part_c"]["selections"].pop(), "counts of another commit": lambda r: r["part_c"]["selections"][0].update(commit="1" * 40)}),
             "known-errors": dict(both, **{
@@ -1209,7 +1260,7 @@ class Results(Real):
             for name, change in cases[kind].items():
                 result = copy.deepcopy(whole)
                 change(result)
-                self.assertNotEqual(result, whole, name)
+                self.assertNotEqual(json.dumps(result), json.dumps(whole), name)
                 write(at.at("results/%s.json" % kind), json.dumps(result))
                 shown = show()
                 self.assertEqual((shown.returncode, shown.stdout), (1, ""), name)
@@ -1242,6 +1293,27 @@ class Results(Real):
                     self.assertIn("| Types | 1,057,061 |", shown)
                 else:
                     self.assertIsNone(PROBLEM[kind](result))
+
+    def test_no_older_result_can_show_a_part_c(self):
+        """Nothing would check it: the first results are shown as they are."""
+        with open(os.path.join(c.HERE, "results", "2026-12-25-apple-m4-generated-2.json"), "rb") as f:
+            first = p.v.parse(f.read())
+        self.assertEqual(first["schema"], "redline.calibration/2")
+        scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
+        counted = c.load("expected", "scripts.json")["selections"]
+        for s in counted:
+            s["files"] = [dict(f, scripts=dict(f["scripts"], built_in=1)) for f in s["files"]]
+        part = scripts.part_c(counted)
+        part.update(enforced=True, verdict="would pass", limits=[dict(row, verdict="would pass") for row in part["limits"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "calibration.json")
+            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.SCHEMA):
+                for added in (part, None):
+                    with self.subTest(schema=schema, added=added is not None):
+                        write(path, json.dumps(dict(first, schema=schema, part_c=added)))
+                        shown = subprocess.run([sys.executable, "-B", os.path.join(c.HERE, "calibrate.py"), "show", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                        self.assertEqual((shown.returncode, shown.stdout), (1, ""))
+                        self.assertIn("not a sound calibration result", shown.stderr)
 
     def test_real_figures_fit_the_new_schemas(self):
         """The first results with a made-up origin: the stand-ins alone would not show that a specification is too narrow."""

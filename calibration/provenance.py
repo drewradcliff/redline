@@ -22,7 +22,7 @@ v = c.program("validation/validate.py")
 PROGRAMS = ("calibration/calibrate.py", "calibration/provenance.py", "validation/validate.py")
 CONFIGURATION = ("calibration/references.json", "calibration/element-web.tsconfig.json", "calibration/expected/element-web.json", "calibration/expected/playwright.json")
 # What counts the scripts that the tests load. Of held_out.py only its way to run tests is used.
-COUNTING = ("calibration/loaded_scripts.py", "calibration/held_out.py", "calibration/outcomes-reporter.mjs", "calibration/expected/scripts.json")
+COUNTING = ("calibration/loaded_scripts.py", "calibration/held_out.py", "calibration/outcomes-reporter.mjs", "calibration/node-outcomes-reporter.mjs", "calibration/unnamed-scripts.cjs", "calibration/expected/scripts.json")
 # Every file of this repository that decides what is measured and how, for each kind of result.
 # "counts" are the counts alone, which are compared and shown but not written.
 MEASURING = {"calibration": PROGRAMS + CONFIGURATION + ("calibration/expected/generated.json",) + COUNTING, "known-errors": PROGRAMS + CONFIGURATION + ("calibration/known_errors.py",),
@@ -282,6 +282,15 @@ def reference(ref, pins):
                    "config": configurations(home, os.path.join(ref["directory"], ref["config"])), "installed": installed(ref, home, found), "corrections": None}
 
 
+def generated_files(home, commit):
+    """Every file of the generated project, whose own are exactly those of its commit."""
+    repo = os.path.join(home, "repo")
+    found = tree(home, "the generated project", skip=os.path.join("repo", ".git"))
+    own = {p[len("repo/"):] for p in found if p.startswith("repo/")}
+    require(not c.unlike_commit(repo, commit) and own == set(c.committed(repo, commit)), "the generated project is not what its commit holds")
+    return found
+
+
 # --- The record -------------------------------------------------------------------------------------
 
 def unrecorded_programs(measuring):
@@ -406,20 +415,13 @@ class Record:
         edits = {os.path.relpath(path, home): (None, hashlib.sha256(text.encode("utf-8")).hexdigest()) for path, text in edits.items()}
         self.corrections[ref["name"]] = {"files": sorted(edits), "sha256": digest(edits)}
 
-    def look_at_generated(self, home):
-        repo = os.path.join(home, "repo")
-        found = tree(home, "the generated project", skip=os.path.join("repo", ".git"))
-        own = {p[len("repo/"):] for p in found if p.startswith("repo/")}
-        require(not c.unlike_commit(repo, self.generated["commit"]) and own == set(c.committed(repo, self.generated["commit"])), "the generated project is not what its commit holds")
-        return found
-
     def note_generated(self, home, report):
         self.generated = {"name": "generated", "commit": report["commit"], "lockfile_sha256": None, "packages_sha256": report["packages_sha256"],
                           "config": configurations(home, os.path.join("repo", c.GENERATED["config"])), "installed": None, "corrections": None}
-        apart(lambda: self.keep("generated", self.look_at_generated(home)))
+        apart(lambda: self.keep("generated", generated_files(home, self.generated["commit"])))
 
     def require_generated(self, home):
-        apart(lambda: require_same("the generated project", self.known("generated"), self.look_at_generated(home)))
+        apart(lambda: require_same("the generated project", self.known("generated"), generated_files(home, self.generated["commit"])))
 
     def finish(self):
         """What the result says about its origin, once everything is as it was."""
