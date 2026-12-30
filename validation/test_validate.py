@@ -1048,6 +1048,8 @@ class Source(unittest.TestCase):
     def test_a_source_that_is_not_the_commits_starts_nothing(self):
         same = "cp src/main.blood kept && %s && mv kept src/main.blood"
         flag = "git update-index --%s src/main.blood && "
+        # Where the file system tells letters apart, there is no Makefile to read at all.
+        renamed = "a file is missing" if os.path.exists(self.at("MAKEFILE")) else "the Makefile or the checkout cannot be read"
         for n, (script, why) in enumerate([
             ("echo more >>src/main.blood", "contents or mode"), ("echo more >>src/main.blood && git add src", "contents or mode"),
             (same % "echo more >>src/main.blood && git add src", "changes that are not committed$"),
@@ -1060,7 +1062,7 @@ class Source(unittest.TestCase):
             ("echo 'src/* filter=same' >.git/info/attributes && git config filter.same.clean 'echo x; :' && echo more >>src/main.blood && git add src", "contents or mode"),
             ("cp README.md src/secretname.blood", "commit does not have"), ("echo secretname >.git/info/exclude && touch scripts/secretname", "commit does not have"), ("touch src/deep/.DS_Store", "commit does not have"),
             ("printf x >\"src/a$(printf '\\nb')\"", "commit does not have"), ("git mv src/main.blood src/m && git commit -qm x && mv src/m src/M", "commit does not have"),
-            ("git config core.ignoreCase true && git mv Makefile m && git commit -qm x && mv m makefile", "a file is missing|does not name a compiler"),
+            ("git config core.ignoreCase true && git mv Makefile m && git commit -qm x && mv m makefile", renamed),
             ("ln -s ../README.md src/secretname.blood", "a link or special file"), (flag % "assume-unchanged" + "mv src/main.blood kept && ln -s ../kept src/main.blood", "a link or special file"),
             ("rm src/main.blood && ln -s deep/er.blood src/main.blood && git add src && git commit -qm x", "a link or special file"),
             ("mv src elsewhere && ln -s elsewhere src", "a link or special file"), ("mv src/deep elsewhere && ln -s ../elsewhere src/deep", "a link or special file"),
