@@ -39,7 +39,9 @@ def program(path):
 
 c = program("calibration/calibrate.py")
 
-SCHEMA = "redline.known-errors/2"
+SCHEMA = "redline.known-errors/3"
+# Says which packages were installed, but had no independent record to compare them with.
+OBSERVED_SCHEMA = "redline.known-errors/2"
 # The result of 2026-12-25. It does not say which programs measured, and nothing can tell now.
 FIRST_SCHEMA = "redline.known-errors/1"
 ROUNDS = 8
@@ -211,14 +213,14 @@ def measure(ref, record):
 
 def problem(result):
     """Why a new result is not whole or contradicts itself, or None."""
-    if not isinstance(result, dict) or result.get("schema") != SCHEMA:
+    if not isinstance(result, dict) or result.get("schema") not in (SCHEMA, OBSERVED_SCHEMA):
         return "the schema is not %s" % SCHEMA
     p = sys.modules["provenance"]
     v = p.v
     try:
         version = dict({k: v.WHOLE for k in ("errors", "lines", "types", "instantiations", "live_heap_bytes")}, kind=v.WORDS, cpu_ns=p.STATISTICS, cpu_ns_declaration_off=p.STATISTICS)
-        spec = dict(p.COMMON, schema=re.compile(re.escape(SCHEMA)), allowed_busy=v.BOOLEAN, projects=[{"name": v.WORDS, "versions": [version], "runs": [dict(p.SAMPLE, kind=v.WORDS, declaration_off=v.BOOLEAN, warmup=v.BOOLEAN)]}])
-        wrong = v.mismatch({k: x for k, x in result.items() if k != "provenance"}, spec, "result") or p.origin_problem(result, "known-errors")
+        spec = dict(p.COMMON, schema=re.compile("|".join(map(re.escape, (SCHEMA, OBSERVED_SCHEMA)))), allowed_busy=v.BOOLEAN, projects=[{"name": v.WORDS, "versions": [version], "runs": [dict(p.SAMPLE, kind=v.WORDS, declaration_off=v.BOOLEAN, warmup=v.BOOLEAN)]}])
+        wrong = v.mismatch({k: x for k, x in result.items() if k != "provenance"}, spec, "result") or p.origin_problem(result, "known-errors", result["schema"] == OBSERVED_SCHEMA)
         if wrong:
             return wrong
         if result["provenance"]["settings"] != settings(result["allowed_busy"]):

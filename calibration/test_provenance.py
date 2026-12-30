@@ -44,8 +44,18 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+def note(more):
+    with open(os.path.join(PLACE, "installations.jsonl"), "a") as f:
+        f.write(json.dumps([os.getcwd(), os.path.realpath(__file__), os.environ["HOME"], os.environ["npm_config_cache"], os.listdir(os.environ["HOME"])] + more) + "\\n")
+
+def other(tool):
+    # What a hook left there, so that one installation can get other packages than the rest.
+    path = os.path.join(PLACE, "other-" + tool)
+    return open(path).read() if os.path.exists(path) else ""
 """ % sys.executable
-HOST = {"os": "macos", "os_version": "1.2", "kernel_version": "1.2", "architecture": "arm64", "cpu_model": "Test CPU w/ Graphics", "logical_cpus": 4, "performance_cpus": 2, "efficiency_cpus": 2, "memory_bytes": 1, "power_mode": "normal", "power_source": "ac"}
+HERE = c.this_platform()
+HOST = {"os": c.PLATFORMS[HERE][0], "os_version": "1.2", "kernel_version": "1.2", "architecture": c.PLATFORMS[HERE][1], "cpu_model": "Test CPU w/ Graphics", "logical_cpus": 4, "performance_cpus": 2, "efficiency_cpus": 2, "memory_bytes": 1, "power_mode": "normal", "power_source": "ac"}
 DOCTOR = STAND_IN + "started('redline')\nprint(%r)\n" % json.dumps({"host": HOST, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]})
 GENERATE = STAND_IN + r"""
 started("generate")
@@ -112,20 +122,45 @@ if "--extendedDiagnostics" in sys.argv:
     print("Files: %d\nLines: %d\nSymbols: %d\nTypes: %d\nInstantiations: %d\nMemory used: 9K\nParse time: 1s\nBind time: 1s\nCheck time: 1s" % (len(files), lines, lines, each * lines, each * lines))
 sys.exit(2 if errors else 0)
 """
+# Copies what the last argument but two names from ../archives, in place of the registry.
+CURL = """#!/bin/sh
+place=$(cd "$(dirname "$0")/../../../.." && pwd)
+while [ $# -gt 3 ]; do shift; done
+exec cp "$place/archives/${1##*/}" "$3"
+"""
 GIT = """#!/bin/sh
 place=$(cd "$(dirname "$0")/../../../.." && pwd)
 exec /usr/bin/git -c "url.file://$place/origin/.insteadOf=https://example.invalid/" "$@"
 """
 PNPM = STAND_IN + r"""
+store = sys.argv[sys.argv.index("--store-dir") + 1]
+note([store, os.path.exists(store)])
 started("pnpm")
+os.makedirs(store)
 write("node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts", "export {};\n")
-write("node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "x\n")
-write("node_modules/.modules.yaml", PLACE)
-for home in ("apps/web", "packages/shared-components"):
-    os.makedirs(home + "/node_modules")
-    os.symlink("../../../node_modules/.pnpm/dep@1/node_modules/dep", home + "/node_modules/dep")
+write("node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "x\n" + other("pnpm"))
+write("node_modules/.pnpm/dep@1/node_modules/dep/package.json", "{}\n")
+write("node_modules/.modules.yaml", os.getcwd())
+write("node_modules/.bin/dep", os.getcwd())
+for home in ("apps/web", "packages/shared-components", "packages/tailwindcss"):
+    if os.path.isdir(home):
+        os.makedirs(home + "/node_modules")
+        os.symlink("../../../node_modules/.pnpm/dep@1/node_modules/dep", home + "/node_modules/dep")
+subprocess.run(["/bin/sh", "-ec", other("after-pnpm")], check=True)
 """
-NPM = "import os\nos.makedirs('node_modules/dep')\nopen('node_modules/dep/index.d.ts', 'w').write('export {};\\n')\n"
+NPM = STAND_IN + r"""
+note([])
+started("npm")
+write("node_modules/dep/index.d.ts", "export {};\n" + other("npm"))
+"""
+# What the stand-ins install, as {path: a file's text or a link's target}. The digests in the pins are made
+# from this and not from an installation.
+UNREAD = {"node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts": "export {};\n", "node_modules/.pnpm/dep@1/node_modules/dep/unread.js": "x\n", "node_modules/.pnpm/dep@1/node_modules/dep/package.json": "{}\n"}
+PACKAGES = {
+    "element-web": dict(UNREAD, **{home + "/node_modules/dep": "-> ../../../node_modules/.pnpm/dep@1/node_modules/dep" for home in ("apps/web", "packages/shared-components")}),
+    "playwright": {"node_modules/dep/index.d.ts": "export {};\n"},
+    "tailwindcss": dict(UNREAD, **{"packages/tailwindcss/node_modules/dep": "-> ../../../node_modules/.pnpm/dep@1/node_modules/dep"}),
+}
 ORIGINS = {
     "element-web": {
         ".gitignore": "node_modules\nhidden*\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  apps/web:\n    dependencies:\n      dep:\n        version: 1\n\n  'packages/shared-components':\n    dependencies: {}\n\npackages:\n\n  dep@1:\n    resolution: {}\n",
@@ -135,7 +170,9 @@ ORIGINS = {
     "playwright": {
         ".gitignore": "node_modules\ngenerated\n", "package-lock.json": '{"packages": {"": {}, "packages/core": {}, "node_modules/dep": {}}}\n', "tsconfig.json": "{}\n",
         "packages/core/src/a.ts": "import { source } from './generated/x';\nimport { b } from './b';\n", "packages/core/src/b.ts": "export const b = 1;\n"},
+    "tailwindcss": {".gitignore": "node_modules\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n", "packages/tailwindcss/src/a.ts": "export {};\n"},
 }
+REFERENCES = ("element-web", "playwright")
 
 
 def write(path, text, mode=None):
@@ -151,6 +188,12 @@ def git(home, *args):
 
 def sha256(path):
     return c.sha256_file(path)
+
+
+def digest_of(packages):
+    """As docs/calibration.md defines it, worked out without the code under test."""
+    lines = sorted((path.encode(), what if what.startswith("-> ") else hashlib.sha256(what.encode()).hexdigest()) for path, what in packages.items())
+    return hashlib.sha256(b"".join(what.encode() + b"  " + path + b"\n" for path, what in lines)).hexdigest()
 
 
 class Checkout:
@@ -185,13 +228,13 @@ class Checkout:
 
 def build_template(place):
     at = Checkout(place)
-    for path in set(p.MEASURING["calibration"] + p.MEASURING["known-errors"] + ("Makefile", "package.blood")):
+    for path in set(p.MEASURING["calibration"] + p.MEASURING["known-errors"] + ("Makefile", "package.blood", "calibration/baselines.py", "calibration/held_out.py")):
         os.makedirs(os.path.dirname(at.at(path)), exist_ok=True)
         shutil.copy(os.path.join(c.ROOT, path), at.at(path))
     for path, text in ((".gitignore", "/.toolchain/\n/build/\n/results/\nhidden*\n"), ("src/main.blood", "x\n"), ("src/other.blood", "x\n"), ("scripts/a.sh", "x\n")):
         write(at.at(path), text)
-    pins = c.load("references.json")
-    for ref in pins["references"]:
+    pins, held_out = c.load("references.json"), c.load("held-out.json")
+    for ref in pins["references"] + [held_out["reference"]]:
         home = os.path.join(place, "origin", ref["name"])
         for path, text in ORIGINS[ref["name"]].items():
             write(os.path.join(home, path), text)
@@ -199,13 +242,25 @@ def build_template(place):
         git(home, "add", ".")
         git(home, "commit", "-qm", "all")
         ref.update(repository="https://example.invalid/" + ref["name"], commit=git(home, "rev-parse", "HEAD"), lockfile_sha256=sha256(os.path.join(home, ref["lockfile"])))
-    for path, text in (("blood-0.0.22/blood", BLOOD), ("typescript-7.1.2/lib/tsc", TSC), ("node-24.24.0/bin/git", GIT), ("node-24.24.0/bin/node", "#!/bin/sh\nexec '%s' -I \"$@\"\n" % sys.executable), ("typescript-7.1.2/lib/lib.d.ts", "\n")):
+        installed = dict({name: "0" * 64 for name in c.PLATFORMS}, **{HERE: digest_of(PACKAGES[ref["name"]])})
+        if ref is held_out["reference"]:
+            write(at.at("calibration/expected/tailwindcss.json"), json.dumps({"commit": ref["commit"], "installed_sha256": installed}))
+        else:
+            ref["installed_sha256"] = installed
+    for path, text in (("blood-0.0.22/blood", BLOOD), ("typescript-7.1.2/lib/tsc", TSC), ("node-24.24.0/bin/git", GIT), ("node-24.24.0/bin/curl", CURL), ("node-24.24.0/bin/node", "#!/bin/sh\nexec '%s' -I \"$@\"\n" % sys.executable), ("typescript-7.1.2/lib/lib.d.ts", "\n")):
         write(at.at(".toolchain/" + path), text, 0o755)
-    for name, program, text in (("pnpm", "pnpm", PNPM), ("npm", "bin/npm-cli.js", NPM)):
-        home = os.path.join(at.state, "%s-%s" % (name, pins["package_managers"][name]["version"]))
-        write(os.path.join(home, program), text, 0o755)
-        pins["package_managers"][name] = {"version": pins["package_managers"][name]["version"], "any": {"url": "https://example.invalid/", "sha256": "0", "installed_sha256": c.tree_sha256(home)}}
+    os.mkdir(os.path.join(place, "archives"))
+    for managers, name, program, text in ((pins["package_managers"], "pnpm", "pnpm", PNPM), (pins["package_managers"], "npm", "bin/npm-cli.js", NPM), (held_out["package_managers"], "pnpm", "bin/pnpm.mjs", PNPM)):
+        packed, version = os.path.join(place, "packed", program), managers[name]["version"]
+        write(packed, text, 0o755)
+        archive = "%s-%s.tgz" % (name, version)
+        subprocess.run(["tar", "-czf", os.path.join(place, "archives", archive), "-C", place, "packed"], check=True)
+        managers[name] = {"version": version, "any": dict({"url": "https://example.invalid/" + archive, "sha256": sha256(os.path.join(place, "archives", archive)), "installed_sha256": c.tree_sha256(os.path.join(place, "packed"))},
+                                                          **({"script": program} if program.endswith(".mjs") else {}))}
+        shutil.rmtree(os.path.join(place, "packed"))
     write(at.at("calibration/references.json"), json.dumps(pins))
+    write(at.at("calibration/held-out.json"), json.dumps(held_out))
+    os.makedirs(at.state)
     git(at.root, "init", "-q")
     for args in (["make", "build"], [sys.executable, "-I", "calibration/calibrate.py", "fetch"], [sys.executable, "-I", "calibration/calibrate.py", "accept"]):
         done = at.start(args)
@@ -225,6 +280,7 @@ def setUpModule():
 OLD = "an older result\n"
 MAKE = {"calibration": "calibrate", "known-errors": "calibrate-errors"}
 PROGRAM = {"calibration": ("calibration/calibrate.py", "measure"), "known-errors": ("calibration/known_errors.py",)}
+OBSERVED = {"calibration": c.OBSERVED_SCHEMA, "known-errors": known_errors.OBSERVED_SCHEMA}
 PROBLEM = {"calibration": p.calibration_problem, "known-errors": known_errors.problem}
 
 
@@ -261,7 +317,7 @@ class Real(unittest.TestCase):
         for name, digest in result["provenance"]["files"].items():
             self.assertEqual(sha256(at.at(name)), digest)
         self.assertNotIn(at.place, data.decode())
-        for name in ORIGINS:
+        for name in REFERENCES:
             self.assertEqual(git(os.path.join(at.state, name), "status", "--porcelain", "--untracked-files=all"), "?? apps/web/tsconfig.redline.json" if name == "element-web" else "")
         return result
 
@@ -291,12 +347,13 @@ class Whole(Real):
             self.assertEqual(origin["tools"]["typescript"], {"version": "7.1.2", "sha256": c.tree_sha256(at.at(".toolchain/typescript-7.1.2"))})
             element = origin["projects"][0]
             self.assertEqual([x["path"] for x in element["config"]], ["apps/web/tsconfig.redline.json", "apps/web/tsconfig.json"])
-            self.assertEqual({k: element["installed"][k] for k in ("basis", "roots", "files", "links")}, {"basis": "observed", "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 3, "links": 2})
+            self.assertEqual({k: element["installed"][k] for k in ("basis", "platform", "sha256", "roots", "files", "links")}, {"basis": "pinned", "platform": HERE, "sha256": digest_of(PACKAGES["element-web"]), "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 5, "links": 2})
             for name, args in (("calibrate.py", ["show", "results/calibration.json"]), ("known_errors.py", ["show", "results/known-errors.json"])):
                 shown = at.python("calibration/" + name, *args)
                 self.assertEqual(shown.returncode == 0, os.path.exists(at.at(args[1])), shown.stderr)
                 if shown.returncode == 0:
-                    self.assertIn("has not been checked against an independent record", shown.stdout)
+                    self.assertIn("were the pinned ones for %s, before and after" % HERE, shown.stdout)
+                    self.assertNotIn("independent record", shown.stdout)
                     self.assertNotIn("not recorded", shown.stdout)
             if kind == "calibration":
                 self.assertEqual([x["name"] for x in origin["projects"]], ["element-web", "generated", "playwright"])
@@ -378,6 +435,7 @@ class Changed(Real):
         ("", "echo '#' >> build/redline"), ("", "echo x > .toolchain/typescript-7.1.2/lib/more.d.ts"), ("", "echo x > .toolchain/node-24.24.0/extra"), ("", "rm build/built-from.json"),
         ("", "echo x >> .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep/unread.js"), ("", "echo x >> .toolchain/calibration/element-web/node_modules/.modules.yaml"),
         ("", "echo x > .toolchain/calibration/element-web/packages/shared-components/node_modules/new.js"), ("", "rm .toolchain/calibration/element-web/apps/web/node_modules/dep; ln -s ../../../node_modules/.pnpm/../.pnpm/dep@1/node_modules/dep .toolchain/calibration/element-web/apps/web/node_modules/dep"),
+        ("", "cd .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep; cp package.json package.json_pacquet-stage_1_2_3"),
         ("", "chmod 755 .toolchain/calibration/playwright/node_modules/dep/index.d.ts"), ("", "echo x > .toolchain/calibration/playwright/packages/core/note.txt"),
         ("", "cd .toolchain/calibration/element-web; git update-index --assume-unchanged pnpm-lock.yaml; echo >> pnpm-lock.yaml"), ("", "echo >> .toolchain/calibration/element-web/apps/web/tsconfig.redline.json"),
     ]
@@ -389,7 +447,7 @@ class Changed(Real):
             self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
             # Late among the timed runs, so that nothing but the last look can notice it.
             at.hook(tsc=(35, during))
-            self.refused(at, kind, "changed|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
+            self.refused(at, kind, "changed|not the pinned ones for|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
         self.each([("calibration", case) for case in self.DRIFT] + [("known-errors", case) for case in self.DRIFT if "unread" in case[1] or "main.blood" in case[1] or "commit" in case[1]], check)
 
 
@@ -497,7 +555,56 @@ class References(Real):
         ("mv P/ .toolchain/moved; ln -s ../moved .toolchain/calibration/playwright", "directory of its own"), ("sed -i.old 's/v1.66.1/v1.66.2/' calibration/references.json; rm calibration/references.json.old", "not installed as references.json says"),
         ("ln -s main.blood src/link.blood", "include a link: src/link.blood"), ("mv src real; ln -s real src", "include a link: src"), ("rm calibration/expected/playwright.json", "missing: calibration/expected/playwright.json"), ("rm -rf .git", "git failed|Git checkout"),
         ("mkdir ../outer; git -C .. init -q; rm -rf .git", "Git checkout"),
+        # Packages that were wrong all along. That they do not change would show nothing.
+        ("echo x >> E/node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "element-web: the installed packages are not the pinned ones"), ("rm E/node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "not the pinned ones"),
+        ("echo x > E/packages/shared-components/node_modules/new.js", "not the pinned ones"), ("rm E/packages/shared-components/node_modules/dep", "not the pinned ones"), ("echo x >> P/node_modules/dep/index.d.ts", "playwright: the installed packages are not the pinned ones"),
+        ("rm E/apps/web/node_modules/dep; ln -s ../../../node_modules/.pnpm/../.pnpm/dep@1/node_modules/dep E/apps/web/node_modules/dep", "not the pinned ones"), ("rm E/apps/web/node_modules/dep; cp -R E/node_modules/.pnpm/dep@1/node_modules/dep E/apps/web/node_modules/dep", "not the pinned ones"),
     ]
+    PINS = [(None, "does not pin"), ({}, "does not pin"), ({"Plan9 mips": "0" * 64}, "not a SHA-256 for each supported"), (dict({HERE: digest_of(PACKAGES["playwright"])}, **{"Plan9 mips": "0" * 64}), "not a SHA-256 for each supported"),
+            ({HERE: "0" * 63}, "not a SHA-256"), ({HERE: digest_of(PACKAGES["playwright"]).upper()}, "not a SHA-256"), ({HERE: digest_of(PACKAGES["playwright"]) + "\n"}, "not a SHA-256"), ({HERE: None}, "not a SHA-256"), ("0" * 64, "not a SHA-256"),
+            ({name: "0" * 64 for name in c.PLATFORMS if name != HERE}, "no installed packages are pinned for " + HERE), ({name: "0" * 64 for name in c.PLATFORMS}, "not the pinned ones for " + HERE)]
+
+    def test_without_the_right_pin_nothing_is_measured_accepted_or_downloaded(self):
+        def check(at, case):
+            pin, why = case
+            pins = json.loads(known_errors.read(at.at("calibration/references.json")))
+            pins["references"][1].pop("installed_sha256")
+            pins["references"][1].update({} if pin is None else {"installed_sha256": pin})
+            write(at.at("calibration/references.json"), json.dumps(pins))
+            at.hook()
+            expected = p.tree(at.at("calibration"), "it", skip=None)
+            for kind in MAKE:
+                self.refused(at, kind, why)
+            for command in ("accept",) if "not the pinned" in why else ("accept", "fetch"):
+                done = at.python("calibration/calibrate.py", command)
+                self.assertEqual(done.returncode, 1)
+                self.assertRegex(done.stderr, why)
+            self.assertEqual(p.tree(at.at("calibration"), "it", skip=None), expected)
+            for tool in ("tsc", "pnpm", "npm"):
+                self.assertFalse(os.path.exists(os.path.join(at.place, "count-" + tool)))
+        self.each(self.PINS, check)
+
+    def test_a_stamp_neither_vouches_for_packages_nor_is_lost_when_a_pin_is_added(self):
+        def check(at, _):
+            with open(at.at(".toolchain/calibration/element-web.installed.json")) as f:
+                self.assertNotIn("installed_sha256", json.load(f)["reference"])
+            at.shell("echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % self.ELEMENT)
+            self.assertIn("element-web already installed", at.python("calibration/calibrate.py", "fetch").stdout)
+            self.refused(at, "calibration", "not the pinned ones", make=True)
+            self.assertEqual(at.python("calibration/calibrate.py", "accept").returncode, 1)
+        self.each([None], check)
+
+    def test_another_c_library_is_another_platform(self):
+        for library, supported in (("glibc 2.39", True), ("", False), (None, False), (ValueError("unknown"), False)):
+            with mock.patch.object(c.platform, "system", lambda: "Linux"), mock.patch.object(c.platform, "machine", lambda: "x86_64"), mock.patch.object(c.os, "confstr", side_effect=[library]):
+                self.assertEqual(c.this_platform() in c.PLATFORMS, supported)
+
+    def test_the_real_pins_cover_every_platform(self):
+        for ref in c.load("references.json")["references"]:
+            self.assertEqual(set(ref["installed_sha256"]), set(c.PLATFORMS))
+            for name in c.PLATFORMS:
+                with mock.patch.object(c, "this_platform", lambda: name):
+                    self.assertEqual(c.pinned_packages(ref), (name, ref["installed_sha256"][name]))
 
     def test_what_is_wrong_from_the_start_is_refused_before_anything_runs(self):
         def check(at, case):
@@ -531,6 +638,203 @@ class References(Real):
             result = self.result(at, "calibration")
             self.assertEqual((result["provenance"]["source"]["source_tree"], self.changed(result)), (tree, (["src/main.blood"], False)))
         self.each([None], check)
+
+
+class Baselines(Real):
+    def make(self, at):
+        """Runs the recipe. Whatever it says, it leaves everything as it was."""
+        watched = [at.at(".toolchain"), at.at("calibration"), at.at("results")]
+        before = [p.tree(path, "it", skip=None) for path in watched]
+        done = at.start(["make", "installed-baselines"])
+        self.assertEqual([p.tree(path, "it", skip=None) for path in watched], before)
+        self.assertEqual([name for name in os.listdir(at.at(".toolchain")) if name.startswith("baseline-")], [])
+        return done, [line.split(" | ") for line in done.stdout.splitlines() if line.startswith("baseline: ")]
+
+    def prepare(self, at):
+        """An installation, a result and a record that are not to be touched, or used."""
+        write(at.at("results/calibration.json"), OLD)
+        at.shell("echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT)
+        if os.path.exists(os.path.join(at.place, "installations.jsonl")):
+            os.remove(os.path.join(at.place, "installations.jsonl"))
+        at.hook()
+
+    def test_two_new_installations_each_with_nothing_in_common(self):
+        def check(at, _):
+            self.prepare(at)
+            done, lines = self.make(at)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual([(line[0], line[1], line[3], line[4]) for line in lines], [("baseline: " + name, HERE, "installed_sha256 " + digest_of(PACKAGES[name]), "is pinned") for name in PACKAGES])
+            with open(os.path.join(at.place, "installations.jsonl")) as f:
+                found = [json.loads(line) for line in f]
+            self.assertEqual(len(found), 6)
+            for n in range(4):  # The project, the package manager, the home directory and the cache.
+                self.assertEqual(len({one[n] for one in found}), 6)
+            self.assertEqual(len({one[5] for one in found if len(one) > 5}), 4)  # The package store: npm has none.
+            for one in found:
+                state = os.path.dirname(os.path.dirname(one[2]))
+                self.assertTrue(state.startswith(at.at(".toolchain/baseline-")))
+                self.assertTrue(all(path.startswith(state + os.sep) for path in one[:4] + one[5:6]))
+                self.assertEqual((one[4], one[6:]), ([], [False] if len(one) > 5 else []))  # Empty, and no store yet.
+            self.assertFalse(os.path.exists(os.path.join(at.place, "count-tsc")))
+        self.each([None], check)
+
+    def test_different_installations_give_no_digest(self):
+        def check(at, case):
+            tool, start, names = case
+            self.prepare(at)
+            at.hook(**{tool: (start, "echo x > ../other-" + tool)})
+            done, lines = self.make(at)
+            self.assertNotEqual(done.returncode, 0)
+            for name, line in zip(PACKAGES, lines):
+                self.assertEqual("none: two new installations differ" in line[-1], name in names, line)
+                self.assertEqual("installed_sha256" in " ".join(line), name not in names)
+            self.assertIn("not confirmed", done.stderr)
+        # From the second installation of element-web on, the held-out reference is different both times.
+        self.each([("pnpm", 2, ["element-web"]), ("npm", 2, ["playwright"]), ("pnpm", 4, ["tailwindcss"])], check)
+
+    def test_a_digest_without_a_pin_or_with_another_is_said_and_not_written(self):
+        def check(at, case):
+            pin, said = case
+            self.prepare(at)
+            pins = json.loads(known_errors.read(at.at("calibration/references.json")))
+            pins["references"][0]["installed_sha256"] = pin
+            write(at.at("calibration/references.json"), json.dumps(pins))
+            done, lines = self.make(at)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual([line[-1] for line in lines], [said, "is pinned", "is pinned"])
+            self.assertEqual(lines[0][3], "installed_sha256 " + digest_of(PACKAGES["element-web"]))
+            self.assertIn("not confirmed: element-web", done.stderr)
+        self.each([(None, "is NOT PINNED YET"), ({}, "is NOT PINNED YET"), ({HERE: "0" * 64}, "is NOT THE PINNED ONE, which is " + "0" * 64)], check)
+
+    def test_the_held_out_reference_keeps_its_own_record(self):
+        def check(at, _):
+            self.prepare(at)
+            record = json.loads(known_errors.read(at.at("calibration/expected/tailwindcss.json")))
+            record["installed_sha256"][HERE] = "0" * 64
+            write(at.at("calibration/expected/tailwindcss.json"), json.dumps(record))
+            done, lines = self.make(at)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual([line[-1] for line in lines], ["is pinned", "is pinned", "is NOT THE PINNED ONE, which is " + "0" * 64])
+        self.each([None], check)
+
+    def test_what_a_package_manager_prints_is_not_repeated(self):
+        def check(at, command):
+            self.prepare(at)
+            at.shell(command)
+            done, lines = self.make(at)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertRegex(lines[1][-1], "^none: ")
+            self.assertNotIn("Traceback", done.stdout + done.stderr)
+            self.assertNotIn("secret", done.stdout + done.stderr)
+        # It fails after it printed something, and another archive is never unpacked.
+        self.each(["""echo '{"npm": [1, "echo secret; exit 1"]}' > ../hook.json""", "for archive in ../archives/npm-*; do echo secret >> $archive; done"], check)
+
+
+class LeftOver(Real):
+    """The second copy of a package's file that pnpm sometimes leaves on macOS."""
+    DEP = "node_modules/.pnpm/dep@1/node_modules/dep"
+    LEAVE = "cd %s; cp package.json package.json_pacquet-stage_$$_1798649547153528000_12\n" % DEP
+
+    def again(self, at, after):
+        """Nothing is installed, and the next installation ends with AFTER."""
+        write(os.path.join(at.place, "other-after-pnpm"), after)
+        shutil.rmtree(at.state)
+        os.mkdir(at.state)
+
+    def test_it_is_removed_only_where_it_was_seen(self):
+        def check(at, _):
+            mac = HERE.startswith("Darwin")
+            # Seen beside package.json, LICENSE and lib/index.js.
+            self.again(at, self.LEAVE + "cp unread.js unread.js_pacquet-stage_$$_1798654267245985000_1\n")
+            done = at.start(["make", "installed-baselines"])
+            lines = [line.split(" | ")[-1] for line in done.stdout.splitlines() if line.startswith("baseline: ")]
+            # The held-out reference has another pnpm and an installer of its own. There nothing is removed.
+            self.assertEqual([line == "is pinned" for line in lines], [mac, True, False], done.stdout + done.stderr)
+            self.assertEqual(done.stdout.count("left-over copies removed: 2"), 2 * mac)
+            if not mac:
+                return self.refused(at, "calibration", "not the pinned ones", make=True)
+            self.assertEqual(self.changed(self.result(at, "calibration", make=True)), ([], False))
+            self.assertNotIn("_pacquet-stage_", " ".join(p.tree(at.state, "it", skip=None)))
+        self.each([None], check)
+
+    def test_other_bytes_and_later_copies_are_not_removed(self):
+        def check(at, later):
+            self.again(at, "" if later else self.LEAVE + "echo >> package.json_pacquet-stage_$$_1798649547153528000_12\n")
+            done = at.python("calibration/calibrate.py", "fetch")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            if later:
+                at.shell("cd .toolchain/calibration/element-web; " + self.LEAVE)
+                self.assertIn("already installed", at.python("calibration/calibrate.py", "fetch").stdout)
+            for kind in MAKE:
+                self.refused(at, kind, "element-web: the installed packages are not the pinned ones", make=kind == "calibration")
+            self.assertEqual(sum("_pacquet-stage_" in path for path in p.tree(at.state, "it", skip=None)), 1)
+        self.each([False, True], check)
+
+    @unittest.skipIf(os.geteuid() == 0 or not HERE.startswith("Darwin"), "only on macOS, and root can do everything")
+    def test_a_failure_leaves_no_stamp(self):
+        def check(at, command):
+            self.again(at, self.LEAVE + command)
+            done = at.python("calibration/calibrate.py", "fetch")
+            at.shell("chmod -R u+rwx .toolchain/calibration/element-web")
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("cannot remove what pnpm left over: Permission denied", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertFalse(os.path.exists(os.path.join(at.state, "element-web.installed.json")))
+        self.each(["chmod 000 package.json_*", "chmod 000 package.json", "chmod 555 .", "chmod 000 ."], check)
+
+    def test_nothing_else_is_removed(self):
+        name = "package.json_pacquet-stage_1_2_3"
+        dep = "cd %s; " % self.DEP
+        alone = ["cp package.json " + shown for shown in ("package.json_pacquet-stage_1_2", "package.json_pacquet-stage_1_2_3_4", "package.json_pacquet-stage_a_2_3", "package.json_pacquet-stage_1_2_", "package.json_pacquet-stage_1_2_\u0663", "package.json_pacquet-stage_1_2_3.js",
+                 "'package.json_pacquet-stage_1_2_3\n'", "Package.json_pacquet-stage_1_2_3", "my-package.json_pacquet-stage_1_2_3", "package.json-pacquet-stage_1_2_3")]
+        alone += ["cp index.d.ts index.d.ts_pacquet-stage_1_2_3; echo >> index.d.ts_pacquet-stage_1_2_3", "cp package.json index.d.ts_pacquet-stage_1_2_3", "cp package.json _pacquet-stage_1_2_3", "cp -R . ../dep_pacquet-stage_1_2_3", "mv package.json " + name, "echo x > " + name, "ln -s package.json " + name, "mv package.json " + name + "; ln -s %s package.json" % name, "mkfifo " + name, "mkdir " + name, "rm package.json; mkfifo package.json; echo '{}' > " + name,
+                  "mkdir lib; cp package.json lib/" + name, "mkdir lib; ln -s ../package.json lib; cp package.json lib/" + name]
+        cases = [dep + command for command in alone]
+        copy = "cp %s/package.json %%s; cp %s/package.json %%s/%s" % (self.DEP, self.DEP, name)
+        cases += ["mkdir -p %s; " % place + copy % (place, place) for place in ("src", "node_modules/other", "node_modules/.pnpm", "node_modules/.pnpm/dep@1", "node_modules/.pnpm/dep@1/node_modules", "node_modules/.pnpm/dep@1/node_modules/.bin", "node_modules/.pnpm/dep@1/node_modules/@s", "apps/web/node_modules/other")]
+        # A package that is a link to one elsewhere.
+        cases += ["mkdir -p out/dep; " + copy % ("out/dep", "out/dep") + "; ln -s ../../../../out/dep node_modules/.pnpm/dep@1/node_modules/linked; ln -s ../../out node_modules/.pnpm/out"]
+        for command in cases:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as home:
+                write(os.path.join(home, self.DEP, "package.json"), "{}\n")
+                write(os.path.join(home, self.DEP, "index.d.ts"), "export {};\n")
+                subprocess.run(["/bin/sh", "-ec", command], cwd=home, check=True)
+                listed = lambda: sorted((at, sorted(ds), sorted(ns)) for at, ds, ns in os.walk(home))
+                before = listed()
+                self.assertEqual(c.remove_left_over(home), 0)
+                self.assertEqual(listed(), before)
+                # Those that do belong are removed beside it, and only those.
+                package, files = os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a"), ("package.json", "LICENSE", "lib/index.js", "node_modules/in/a.js")
+                for file in files:
+                    write(os.path.join(package, file), file)
+                clean = listed()
+                for file in files:
+                    write(os.path.join(package, file + "_pacquet-stage_1_2_3"), file)
+                self.assertEqual(c.remove_left_over(home), len(files))
+                self.assertEqual(listed(), clean)
+
+    def test_nothing_is_removed_through_a_link(self):
+        for linked in ("", "node_modules", "node_modules/.pnpm"):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                home, outside = os.path.join(tmp, "home"), os.path.join(tmp, "outside")
+                for name in ("package.json", "package.json_pacquet-stage_1_2_3"):
+                    write(os.path.join(home, self.DEP, name), "{}\n")
+                os.rename(os.path.normpath(os.path.join(home, linked)), outside)
+                os.symlink(outside, os.path.normpath(os.path.join(home, linked)))
+                before = p.tree(outside, "it", skip=None)
+                with self.assertRaisesRegex(c.Stop, "not in a directory of its own"):
+                    c.remove_left_over(home)
+                self.assertEqual(p.tree(outside, "it", skip=None), before)
+
+    def test_only_pnpm_on_macos(self):
+        for system, manager, count in (("Darwin", "pnpm", 1), ("Linux", "pnpm", 0), ("Darwin", "npm", 0)):
+            with self.subTest(system=system, manager=manager), tempfile.TemporaryDirectory() as state, mock.patch.object(c, "STATE", state), mock.patch.object(c.platform, "system", lambda: system), \
+                    mock.patch.object(c, "command", lambda *args, **more: ""), mock.patch.object(c, "package_manager", lambda *args: []), mock.patch.object(c, "remove_left_over", side_effect=[1]) as remove:
+                said = c.fetch_reference({"name": "x", "version": "v1", "repository": "", "commit": "", "package_manager": manager}, {manager: {"version": "1"}})
+                self.assertEqual((said, remove.call_count), ("x v1 installed" + ", left-over copies removed: 1" * count, count))
+                # The next one finds a stamp, and never looks.
+                self.assertIn("already installed", c.fetch_reference({"name": "x", "version": "v1", "repository": "", "commit": "", "package_manager": manager}, {manager: {"version": "1"}}))
+                self.assertEqual(remove.call_count, count)
 
 
 class Corrections(Real):
@@ -655,7 +959,8 @@ class Results(Real):
                 return result
             origin = ("provenance",)
             broken = [altered(None, *keys) for keys in [origin] + [origin + (k,) for k in whole["provenance"]] + [origin + ("files", k) for k in whole["provenance"]["files"]] + [(k,) for k in whole if k != "provenance"]]
-            broken += [altered(None, "projects", 0, "runs", 3), altered(None, *origin, "projects", 1), altered(None, *origin, "projects", 0, "installed", "basis"), altered("verified", *origin, "projects", 0, "installed", "basis")]
+            broken += [altered(None, "projects", 0, "runs", 3), altered(None, *origin, "projects", 1), altered(None, *origin, "projects", 0, "installed", "basis"), altered("verified", *origin, "projects", 0, "installed", "basis"), altered("observed", *origin, "projects", 0, "installed", "basis")]
+            broken += [altered(None, *origin, "projects", 0, "installed", "platform"), altered("Plan9 mips", *origin, "projects", 0, "installed", "platform"), altered(OBSERVED[kind], "schema")]
             broken += [altered(True, *origin, "source", "changed_files"), altered(["src/x"], *origin, "source", "changed"), altered(["../x"], *origin, "source", "changed"), altered("7.1.3", "typescript"), altered(1, "projects", 0, "runs", 5, "wall_ns" if kind == "calibration" else "user_cpu_ns")]
             broken += [altered(kind, "schema"), altered(4, *origin, "settings", "rounds"), altered("more", "note"), altered("/Users/somebody", "host", "os_version"), [], None, {}]
             for n, result in enumerate(broken):
@@ -665,6 +970,43 @@ class Results(Real):
             shown = at.python(PROGRAM[kind][0], "show", path)
             self.assertEqual((shown.returncode, shown.stdout), (1, ""))
             self.assertRegex(shown.stderr, "not a sound")
+        self.each(MAKE, check)
+
+    def observed(self, result, kind):
+        """The same result as the programs wrote it before packages were pinned."""
+        result = copy.deepcopy(result)
+        result["schema"] = OBSERVED[kind]
+        for project in result["provenance"]["projects"]:
+            if project["installed"]:
+                del project["installed"]["platform"]
+                project["installed"]["basis"] = "observed"
+        return result
+
+    def test_an_older_result_can_still_be_shown_and_says_that_its_packages_were_not_compared(self):
+        def check(at, kind):
+            old = self.observed(self.result(at, kind, make=True), kind)
+            old["provenance"]["files"]["calibration/references.json"] = "0" * 64
+            path = at.at("results/%s.json" % kind)
+            write(path, json.dumps(old))
+            shown = at.python(PROGRAM[kind][0], "show", path)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("has not been checked against an independent record", shown.stdout)
+            self.assertNotIn("the pinned ones", shown.stdout)
+            for project in (0, -1):
+                for changes in ({"basis": "pinned"}, {"platform": HERE}, {"basis": "pinned", "platform": HERE}):
+                    new = copy.deepcopy(old)
+                    new["provenance"]["projects"][project]["installed"].update(changes)
+                    self.assertIsNotNone(PROBLEM[kind](new))
+        self.each(MAKE, check)
+
+    def test_packages_of_another_platform_than_the_machine(self):
+        def check(at, kind):
+            result = self.result(at, kind, make=True)
+            # As if the pins had changed since, so that only the platform is left to compare.
+            result["provenance"]["files"]["calibration/references.json"] = "0" * 64
+            self.assertIsNone(PROBLEM[kind](result))
+            result["provenance"]["projects"][-1]["installed"]["platform"] = next(name for name in c.PLATFORMS if name != HERE)
+            self.assertIn("those of another platform", PROBLEM[kind](result))
         self.each(MAKE, check)
 
     def test_what_only_this_machine_can_know(self):
@@ -688,7 +1030,13 @@ class Results(Real):
                     if run["exit_status"]:
                         run["exit_status"] = status
         origin = lambda r: r["provenance"]
+        def as_observed(r):
+            # It names the present pins, so it cannot be of the time before them.
+            older = self.observed(r, "calibration" if "generator" in r else "known-errors")
+            r.clear()
+            r.update(older)
         both = {
+            "other packages than the pinned ones": lambda r: origin(r)["projects"][0]["installed"].update(sha256="0" * 64), "packages that were not compared": as_observed,
             "no projects": lambda r: (r["projects"].clear(), origin(r)["projects"].clear()), "projects in another order": lambda r: (r["projects"].reverse(), origin(r)["projects"].reverse()),
             "one project less": lambda r: (r["projects"].pop(), origin(r)["projects"].pop()), "another project": lambda r: (r["projects"][0].update(name="other"), origin(r)["projects"][0].update(name="other")),
             "another commit": lambda r: (r["projects"][0].update({"commit": "1" * 40} if "commit" in r["projects"][0] else {}), origin(r)["projects"][0].update(commit="1" * 40)),
@@ -766,7 +1114,7 @@ class Results(Real):
                 kind = "known-errors" if name.endswith("known-errors.json") else "calibration"
                 digest = "a" * 64
                 projects = [{"name": q["name"], "commit": q.get("commit", "b" * 40), "lockfile_sha256": None if q["name"] == "generated" else digest, "packages_sha256": result["generator"]["packages_sha256"] if q["name"] == "generated" else None,
-                             "config": [{"path": "tsconfig.json", "sha256": digest}], "installed": None if q["name"] == "generated" else {"basis": "observed", "roots": ["node_modules"], "files": 1, "links": 0, "sha256": digest},
+                             "config": [{"path": "tsconfig.json", "sha256": digest}], "installed": None if q["name"] == "generated" else {"basis": "pinned", "platform": "Darwin arm64", "roots": ["node_modules"], "files": 1, "links": 0, "sha256": digest},
                              "corrections": {"files": ["a.ts"], "sha256": digest} if kind == "known-errors" else None} for q in result["projects"]]
                 for q, about in zip(result["projects"], projects):
                     about["lockfile_sha256"] = q.get("lockfile_sha256", about["lockfile_sha256"])
