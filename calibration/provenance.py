@@ -229,7 +229,7 @@ def root_of(path):
 
 def installed(ref, home, found):
     """What is installed, or a Stop if it is not all in its places. Nothing here says that these are the
-    right packages: no digest of them has been recorded independently."""
+    right packages: `require_pinned` does."""
     packages, inside = {p: about for p, about in found.items() if root_of(p)}, os.path.realpath(home) + os.sep
     roots = {root_of(p) for p in packages}
     require("node_modules" in roots and not roots & set(packages), "%s: node_modules is not a directory with packages" % ref["name"])
@@ -239,8 +239,20 @@ def installed(ref, home, found):
         if kind == "link":
             real = os.path.realpath(os.path.join(home, path)) + os.sep
             require(not os.path.isabs(target[3:]) and real.startswith(inside) and not real.startswith(inside + ".git" + os.sep), "%s: %s leads out of the project" % (ref["name"], path))
-    return {"basis": "observed", "roots": sorted(roots), "files": sum(kind != "link" for kind, _ in packages.values()), "links": sum(kind == "link" for kind, _ in packages.values()),
-            "sha256": digest({p: about for p, about in packages.items() if not VARIES & set(p.split("/"))})}
+    return {"roots": sorted(roots), "files": sum(kind != "link" for kind, _ in packages.values()), "links": sum(kind == "link" for kind, _ in packages.values()), "sha256": digest(identity(found))}
+
+
+def identity(found):
+    """The installed files and links that are the same after every installation of the same packages."""
+    return {p: about for p, about in found.items() if root_of(p) and not VARIES & set(p.split("/"))}
+
+
+def require_pinned(ref, about):
+    """What `installed` found, if it is what references.json pins for this platform. The pin was made from
+    installations of its own, so neither this one nor its stamp vouches for itself."""
+    platform, sha256 = c.pinned_packages(ref)
+    require(about["sha256"] == sha256, "%s: the installed packages are not the pinned ones for %s: got %s, want %s. Delete .toolchain/calibration/%s* to install them again" % (ref["name"], platform, about["sha256"], sha256, ref["name"]))
+    return dict(about, basis="pinned", platform=platform)
 
 
 def reference(ref, pins):
@@ -325,6 +337,7 @@ class Record:
         self.require_programs()
         references = c.load("references.json")["references"]
         for ref in references:
+            c.pinned_packages(ref)
             c.check_reference(ref)  # Puts Redline's compiler configuration there.
         # {part: a file without a name}, for the processes that compare. Only they read these.
         self.kept = {part: tempfile.TemporaryFile() for part in ["everything", "generated"] + [ref["name"] for ref in references]}
@@ -365,6 +378,7 @@ class Record:
         projects = []
         for ref in pins["references"]:
             parts[ref["name"]], about = reference(ref, pins)
+            about["installed"] = require_pinned(ref, about["installed"])
             projects.append(about)
         return parts, {
             "source": source(self.measuring, own), "build": build(), "files": {path: own[path][1] for path in self.measuring},
@@ -431,15 +445,18 @@ ARGUMENT = re.compile(r"[A-Za-z0-9.-]+")
 # Some processors have a slash in their name.
 HOST = dict(v.HOST, cpu_model=v.Maybe(re.compile(r"[A-Za-z0-9 .,:;()@+_%'*=/-]{0,160}")))
 BUILD = {"sources_sha256": v.SHA256, "compiler": {"version": v.Maybe(v.WORDS), "sha256": v.Maybe(v.SHA256), "overridden": v.BOOLEAN}}
+# What a result says about the installed packages. The older kind was never compared with a pin.
+INSTALLED = {"roots": [PATH], "files": v.WHOLE, "links": v.WHOLE, "sha256": v.SHA256}
+OBSERVED = dict(INSTALLED, basis=re.compile("observed"))
+PINNED = dict(INSTALLED, basis=re.compile("pinned"), platform=re.compile("|".join(c.PLATFORMS)))
 PROVENANCE = {
     "source": {"commit": v.GIT_ID, "source_tree": v.GIT_ID, "changed_files": v.BOOLEAN, "changed": [PATH], "added_files": v.BOOLEAN}, "build": v.Maybe(BUILD),
     "tools": {name: {"version": v.WORDS, "sha256": v.SHA256} for name in TOOLS},
-    "projects": [{"name": v.WORDS, "commit": v.GIT_ID, "lockfile_sha256": v.Maybe(v.SHA256), "packages_sha256": v.Maybe(v.SHA256), "config": [{"path": PATH, "sha256": v.SHA256}],
-                  "installed": v.Maybe({"basis": re.compile("observed"), "roots": [PATH], "files": v.WHOLE, "links": v.WHOLE, "sha256": v.SHA256}),
-                  "corrections": v.Maybe({"files": [PATH], "sha256": v.SHA256})}],
     "settings": {"allow_busy": v.BOOLEAN, "rounds": v.WHOLE, "warmup_rounds": v.WHOLE, "generations": v.Maybe(v.WHOLE), "timeout_s": v.WHOLE, "quiet_wait_s": v.WHOLE,
                  "arguments": [ARGUMENT], "variants": [{"kind": v.WORDS, "arguments": [ARGUMENT]}]},
 }
+PROJECT = {"name": v.WORDS, "commit": v.GIT_ID, "lockfile_sha256": v.Maybe(v.SHA256), "packages_sha256": v.Maybe(v.SHA256), "config": [{"path": PATH, "sha256": v.SHA256}],
+           "corrections": v.Maybe({"files": [PATH], "sha256": v.SHA256})}
 SAMPLE = {"wall_ns": v.WHOLE, "user_cpu_ns": v.WHOLE, "system_cpu_ns": v.WHOLE, "peak_rss_bytes": v.Maybe(v.WHOLE), "exit_status": v.WHOLE}
 STATISTICS = {"count": v.WHOLE, "median": v.NUMBER, "min": v.NUMBER, "max": v.NUMBER, "mad": v.NUMBER}
 SPREAD = {"median": v.WHOLE, "p90": v.WHOLE, "p99": v.WHOLE, "max": v.WHOLE, "distribution": [[v.WHOLE]]}
@@ -448,7 +465,7 @@ PER_LINE = ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")
 COUNTS = ("files", "lines", "symbols", "types", "instantiations")
 ORIGINS = ("own_source", "own_tests", "own_declarations_and_json", "dependency_declarations", "dependency_source", "typescript_libraries")
 CALIBRATION = dict(COMMON, **{
-    "schema": re.compile(re.escape(c.SCHEMA)), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
+    "schema": re.compile("|".join(map(re.escape, (c.SCHEMA, c.OBSERVED_SCHEMA)))), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
     "generator": {"commit": v.GIT_ID, "packages_sha256": v.SHA256, "expected": v.BOOLEAN, "files": v.WHOLE, "bytes": v.WHOLE, "shape": {k: v.WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
                   "runs": [dict(SAMPLE, kind=re.compile("generate"))], "cpu_ns": STATISTICS, "wall_ns": STATISTICS, "peak_rss_bytes": v.Maybe(STATISTICS)},
     "projects": [{
@@ -461,10 +478,12 @@ CALIBRATION = dict(COMMON, **{
 })
 
 
-def origin_problem(result, kind):
-    """Why a result does not say where it comes from, or None."""
+def origin_problem(result, kind, observed):
+    """Why a result does not say where it comes from, or None. OBSERVED: it is of the older kind, whose
+    packages were not compared with a pin."""
     files = {path: v.SHA256 for path in MEASURING[kind]}
-    wrong = v.mismatch(result.get("provenance"), dict(PROVENANCE, files=files, executables={path: v.SHA256 for path in STARTED[kind] + ("typescript/lib/tsc",)}), "provenance")
+    projects = [dict(PROJECT, installed=v.Maybe(OBSERVED if observed else PINNED))]
+    wrong = v.mismatch(result.get("provenance"), dict(PROVENANCE, files=files, projects=projects, executables={path: v.SHA256 for path in STARTED[kind] + ("typescript/lib/tsc",)}), "provenance")
     if wrong:
         return wrong
     origin = result["provenance"]
@@ -487,16 +506,24 @@ def origin_problem(result, kind):
             return "no corrected file is recorded for %s" % p["name"]
         if not p["config"] or (p["name"] == "generated") == bool(p["installed"]) or bool(p["installed"]) != bool(p["lockfile_sha256"]) or bool(p["installed"]) == bool(p["packages_sha256"]) or (kind == "known-errors") != bool(p["corrections"]):
             return "what is recorded about %s is incomplete" % p["name"]
-    return pins_problem(origin)
+        if p["installed"] and not observed and c.PLATFORMS[p["installed"]["platform"]] != (result["host"]["os"], result["host"]["architecture"]):
+            return "the packages of %s are those of another platform" % p["name"]
+    return pins_problem(origin, observed)
 
 
-def pins_problem(origin):
-    """The projects are the pinned ones, when the pins are still those that were used."""
+def pins_problem(origin, observed):
+    """The projects and their packages are the pinned ones, when the pins are still those that were used."""
     if origin["files"]["calibration/references.json"] != c.sha256_file(os.path.join(c.HERE, "references.json")):
         return None
     pinned = {ref["name"]: ref for ref in c.load("references.json")["references"]}
     if any((p["commit"], p["lockfile_sha256"]) != (pinned[p["name"]]["commit"], pinned[p["name"]]["lockfile_sha256"]) for p in origin["projects"] if p["name"] in pinned):
         return "a project is not the pinned one"
+    for p in origin["projects"]:
+        pins = pinned[p["name"]].get("installed_sha256") if p["name"] in pinned else None
+        if pins and observed:
+            return "it does not say that packages were pinned for %s" % p["name"]
+        if p["name"] in pinned and not observed and (pins or {}).get(p["installed"]["platform"]) != p["installed"]["sha256"]:
+            return "the packages of %s are not the pinned ones" % p["name"]
     return None
 
 
@@ -520,7 +547,7 @@ def shape_problem(p):
 def calibration_problem(result):
     """Why a new calibration result is not whole or contradicts itself, or None. Derived figures have to
     follow from the raw runs."""
-    if not isinstance(result, dict) or result.get("schema") != c.SCHEMA:
+    if not isinstance(result, dict) or result.get("schema") not in (c.SCHEMA, c.OBSERVED_SCHEMA):
         return "the schema is not %s" % c.SCHEMA
     # What has its own check, or varies in a way that a specification cannot say.
     derived = ("provenance", "against_primary", "peak_against_primary", "generated_passes")
@@ -529,7 +556,7 @@ def calibration_problem(result):
         for p in plain["projects"]:
             # Only the origins that a project has are there.
             p["complexity"] = dict(p["complexity"], **{k: dict({o: 0 for o in ORIGINS}, **p["complexity"][k]) for k in ("files_by_origin", "lines_by_origin")})
-        wrong = v.mismatch(plain, CALIBRATION, "result") or origin_problem(result, "calibration")
+        wrong = v.mismatch(plain, CALIBRATION, "result") or origin_problem(result, "calibration", result["schema"] == c.OBSERVED_SCHEMA)
         if wrong:
             return wrong
         settings = result["provenance"]["settings"]

@@ -53,6 +53,10 @@ jobs:
         with:
           persist-credentials: false
       - run: make setup tools
+      # TEMPORARY, only until the pins are recorded: fails on purpose while one is missing, so that
+      # nothing is measured. To be removed before this is merged.
+      - name: Digests of two clean installations
+        run: make installed-baselines
       - run: make test-calibrate
       - run: make calibrate CALIBRATE=--allow-busy
       - run: make calibrate-errors CALIBRATE=--allow-busy

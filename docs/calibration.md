@@ -21,7 +21,7 @@ The first run downloads the references: 40 s on the machine below, and 2.4 GB of
 | Commit | `61a61fea4fe40a2286908069f552eba017a25519` | `4222ebe7f99e30789ee65f29b14ac9f29f7ff9bd` |
 | Installed by | pnpm 12.25.1 | npm 11.21.3 |
 
-- **Every download is pinned.** Git checks the commit. Both package managers are checked against SHA-256 hashes in `calibration/references.json`: the archive when it is downloaded, and every installed file each time before one starts. They check each package against the project's own lockfile.
+- **Every download is pinned.** Git checks the commit. Both package managers are checked against SHA-256 hashes in `calibration/references.json`: the archive when it is downloaded, and every installed file each time before one starts. They check each package against the project's own lockfile. What they installed is then compared with [digests made from separate installations](#the-references-installed-packages).
 - **No package code runs during installation.** Install scripts and pnpm's hook file are off, and the lockfile may not change.
 - **Your settings are not used.** Git and the package managers get an empty home directory, so no registry token is read or sent.
 
@@ -46,9 +46,36 @@ The results below, of 2026-12-25, do not say which commit of Redline or which pr
 
 Both references are covered in full: Playwright's one `node_modules` and element-web's fourteen, of which twelve are neither at its root nor in `apps/web`. Packages may only be where the pinned lockfile lists one of the project's own packages. A link that leads out of the project, a file that is neither the commit's nor a package's, or anything unreadable stops the measurement. The result has the places, the number of files and links, and a digest that leaves out what pnpm [writes differently each time](#what-is-pinned).
 
-**This shows that the packages did not change during a measurement, not that they are the right ones.** The result says `"basis": "observed"`. The package managers checked every package against the lockfile when they installed it, but no digest of the installed files has been recorded independently, and an existing installation must not become its own proof.
+**That digest has to be the pinned one, before anything is timed and again after the last run.** `installed_sha256` in `calibration/references.json` has it for each reference and each of macOS ARM64, Linux x86-64 and Linux ARM64 with glibc. Packages that were wrong all along are refused too, and so is a pin that is missing, malformed or for another platform. `accept` checks the same. The stamp that an installation leaves only says whether to download again. A result then says `"basis": "pinned"` and for which platform.
 
-**Before a new calibration is published,** that record has to be made and reviewed, as for [the held-out reference](#the-held-out-reference): install both references from nothing, more than once and in different places, on each of the three platforms, require the same digest each time, and pin it.
+Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. None has been published.
+
+#### How the pins are made
+
+```sh
+make setup tools
+make installed-baselines    # needs the network; measures nothing
+```
+
+This installs both references and [the held-out one](#the-held-out-reference) **from nothing, twice each.** Every installation has a new directory with its own copy of the project, package manager, home, cache and package store. It uses the pinned commit, lockfile, package manager and arguments, like `make calibrate`, and runs no code from a package. What is installed already is neither read nor changed. Each copy is removed afterwards, but one that was stopped with `SIGKILL` leaves a `.toolchain/baseline-*` directory that can be deleted.
+
+- **Only two installations with the same packages give a digest.** Otherwise it names files that differ, and there is nothing to pin.
+- **It writes no pin.** It prints each digest and whether it is the pinned one, and fails unless all are. Someone has to add a new one to `references.json` and review it against that output.
+- **A pin comes from its own platform,** never from another one or from an installation that was used to measure.
+- **The held-out reference is only installed and compared** with the record it already had. None of its tests run.
+
+**No pin is recorded yet,** so `make calibrate` refuses to start.
+
+#### What a pin covers
+
+The path and SHA-256 of every installed file, and the path and exact target of every link, in every `node_modules` of the project and its sibling packages. As for the held-out reference, that leaves out:
+
+- **`.bin`, `.modules.yaml` and `.pnpm-workspace-state-v1.json`,** wherever they are. pnpm writes the place or time of the installation in them. A change to one during a measurement is still noticed.
+- **Permissions.** They too must stay the same during a measurement.
+- **Whether the packages are harmless.** A pin says that they are what the lockfile gave on that day, not that anybody read them.
+- **Independence from the registry and the package manager.** All installations used the same ones. What both got wrong each time would be pinned.
+
+[The cost experiments](validation.md#where-a-new-result-comes-from) in `validation/costs.py` do not compare the packages with the pins.
 
 ### Not covered
 
@@ -304,6 +331,6 @@ It has pins (`calibration/held-out.json`) and a program (`calibration/held_out.p
 
 ## Changing a reference
 
-Edit `calibration/references.json`, delete `.toolchain/calibration`, run `make calibrate` (which will stop), then `python3 calibration/calibrate.py accept`. Review the change in `calibration/expected/` before committing it: that file is what later runs are held to.
+Edit `calibration/references.json` and remove the reference's `installed_sha256`. Run `make installed-baselines` on each of the three platforms and add the digests; for those without a machine, add it for a while as a step of the CI job that calibrates, before anything is measured. Then delete `.toolchain/calibration`, run `make calibrate` (which will stop), then `python3 calibration/calibrate.py accept`. Review the change in `calibration/expected/` before committing it: that file is what later runs are held to.
 
 The held-out reference is replaced only if it cannot be installed or its tests cannot pass, only after review, and only before any of its costs is known. Its record is made with `python3 calibration/held_out.py accept`, once on each platform.

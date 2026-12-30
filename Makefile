@@ -50,6 +50,12 @@ noted-build:
 calibrate-errors: noted-build
 	python3 -I -B calibration/known_errors.py $(CALIBRATE)
 
+# What the references' installed packages have to be here: installs each twice from nothing, measures
+# nothing and writes no pin. Only to make or repeat the pins; see docs/calibration.md.
+.PHONY: installed-baselines
+installed-baselines: build
+	python3 -I -B calibration/baselines.py
+
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
 	python3 -B calibration/test_provenance.py

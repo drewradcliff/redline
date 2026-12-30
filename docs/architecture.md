@@ -49,7 +49,7 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 
 **Failure stops the run.** The workload is deterministic, so a failure means something is broken; continuing would only produce more suspect samples. If cleaning up then fails too, the result says so in a warning, and the first failure stays the reason.
 
-**Calibration is a separate program.** `make calibrate` downloads and measures two real projects for the [TypeScript fixture](calibration.md) to resemble. It is a Python script because Blood [cannot yet report](https://github.com/anomalyco/blood/issues/5068) a child's CPU time. It shares only `doctor` and the pinned tools with Redline, and nothing in `src/` refers to it. `calibration/provenance.py` records [where its results come from](calibration.md#where-a-result-comes-from).
+**Calibration is a separate program.** `make calibrate` downloads and measures two real projects for the [TypeScript fixture](calibration.md) to resemble. It is a Python script because Blood [cannot yet report](https://github.com/anomalyco/blood/issues/5068) a child's CPU time. It shares only `doctor` and the pinned tools with Redline, and nothing in `src/` refers to it. `calibration/provenance.py` records [where its results come from](calibration.md#where-a-result-comes-from), and `calibration/baselines.py` finds out [which packages have to be installed](calibration.md#how-the-pins-are-made).
 
 ## Adding concurrency
 

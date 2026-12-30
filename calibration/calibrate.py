@@ -42,9 +42,13 @@ TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/3"
+SCHEMA = "redline.calibration/4"
+# Says which packages were installed, but had no independent record to compare them with.
+OBSERVED_SCHEMA = "redline.calibration/3"
 # The results of 2026-12-25. They do not say which programs measured, and nothing can tell now.
 FIRST_SCHEMAS = ("redline.calibration/1", "redline.calibration/2")
+# Each platform that packages are pinned for, and how `redline doctor` calls its system and processor.
+PLATFORMS = {"Darwin arm64": ("macos", "arm64"), "Linux x86_64": ("linux", "x86_64"), "Linux aarch64": ("linux", "arm64")}
 RUNS = 5
 # What the compiler is asked for in the timed runs. Every kind has one warmup and then RUNS runs.
 KINDS = (("plain", []), ("diagnostics", ["--extendedDiagnostics"]))
@@ -188,9 +192,35 @@ INSTALL = {
 }
 
 
+def this_platform():
+    """As the pins name it. With another C library than glibc other packages are installed, so that is
+    another platform."""
+    name = "%s %s" % (platform.system(), platform.machine())
+    if platform.system() != "Linux":
+        return name
+    try:
+        library = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (OSError, ValueError):
+        library = ""
+    return name if library.startswith("glibc ") else name + " without glibc"
+
+
+def pinned_packages(ref):
+    """This platform, and the digest that a reference's installed packages must have on it."""
+    pins, here = ref.get("installed_sha256"), this_platform()
+    if pins is None or pins == {}:
+        raise Stop("%s: references.json does not pin its installed packages: see docs/calibration.md" % ref["name"])
+    if not isinstance(pins, dict) or set(pins) - set(PLATFORMS) or not all(isinstance(sha256, str) and re.fullmatch("[0-9a-f]{64}", sha256) for sha256 in pins.values()):
+        raise Stop("%s: what references.json pins as its installed packages is not a SHA-256 for each supported platform" % ref["name"])
+    if here not in pins:
+        raise Stop("%s: no installed packages are pinned for %s" % (ref["name"], here))
+    return here, pins[here]
+
+
 def installation(ref, pins):
-    """What the installed copy of a reference is stamped with."""
-    return {"reference": ref, "package_manager": pins[ref["package_manager"]]["version"], "install": INSTALL[ref["package_manager"]][:-1]}
+    """What the installed copy of a reference is stamped with. Not with the digest that its packages must
+    have: that is compared with the packages themselves."""
+    return {"reference": {k: v for k, v in ref.items() if k != "installed_sha256"}, "package_manager": pins[ref["package_manager"]]["version"], "install": INSTALL[ref["package_manager"]][:-1]}
 
 
 def fetch_reference(ref, pins):
@@ -218,6 +248,8 @@ def fetch_reference(ref, pins):
 def fetch():
     require_tools()
     pins = load("references.json")
+    for ref in pins["references"]:
+        pinned_packages(ref)  # Without a pin nothing can be measured, so nothing is downloaded.
     os.makedirs(os.path.join(STATE, "cache", "home"), exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for line in pool.map(lambda r: fetch_reference(r, pins["package_managers"]), pins["references"]):
@@ -825,6 +857,9 @@ def origin_notes(result):
         out.append("**From which sources and by which compiler build/redline was built is not recorded.**")
     elif build["compiler"]["overridden"]:
         out.append("**Redline was not built by the compiler that it pins.**")
+    installed = next(p["installed"] for p in origin["projects"] if p["installed"])
+    if installed["basis"] == "pinned":
+        return out + ["The references' installed packages were the pinned ones for %s, before and after." % installed["platform"]]
     return out + ["The references' installed packages were the same before and after. Whether they are the right ones has not been checked against an independent record."]
 
 
@@ -912,6 +947,10 @@ def to_markdown(result):
 
 def accept():
     require_tools()
+    provenance, pins = program("calibration/provenance.py"), load("references.json")
+    for ref in pins["references"]:
+        check_reference(ref)
+        provenance.require_pinned(ref, provenance.reference(ref, pins)[1]["installed"])
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         found = [(ref, describe(ref)[2]) for ref in load("references.json")["references"]] + [(GENERATED, describe(GENERATED, generate(tmp)[0])[2])]
     for ref, facts in found:
