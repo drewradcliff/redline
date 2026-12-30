@@ -217,9 +217,9 @@ def pinned_packages(ref):
     return here, pins[here]
 
 
-# pnpm 12.25.1 puts a package's package.json there under such a name, and then renames it. On macOS the
+# pnpm 12.25.1 puts some files of a package there under such a name, and then renames them. On macOS the
 # first name sometimes stays as well: the process, the time and a number, so another one every time.
-LEFT_OVER = re.compile(r"[^/]+/node_modules/(@[^/]+/)?[^/]+/package\.json_pacquet-stage_[0-9]+_[0-9]+_[0-9]+")
+LEFT_OVER = re.compile(r"([^/]+/node_modules/(?:@[^/]+/)?[^/@.][^/]*/.+)_pacquet-stage_[0-9]+_[0-9]+_[0-9]+")
 
 
 def remove_left_over(home):
@@ -241,9 +241,11 @@ def remove_left_over(home):
         for at, _, names in os.walk(top, onerror=refuse):  # Follows no link.
             for name in names:
                 path = os.path.join(at, name)
-                if LEFT_OVER.fullmatch(os.path.relpath(path, top)):
+                staged = LEFT_OVER.fullmatch(os.path.relpath(path, top))
+                # Its name as listed, because the disk may not tell upper case from lower case.
+                if staged and os.path.basename(staged.group(1)) in names:
                     data = content(path)
-                    if data is not None and data == content(os.path.join(at, "package.json")):
+                    if data is not None and data == content(os.path.join(top, staged.group(1))):
                         found.append(path)
         for path in found:
             os.remove(path)

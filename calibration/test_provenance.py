@@ -731,7 +731,7 @@ class Baselines(Real):
 
 
 class LeftOver(Real):
-    """The second copy of a package.json that pnpm sometimes leaves on macOS."""
+    """The second copy of a package's file that pnpm sometimes leaves on macOS."""
     DEP = "node_modules/.pnpm/dep@1/node_modules/dep"
     LEAVE = "cd %s; cp package.json package.json_pacquet-stage_$$_1798649547153528000_12\n" % DEP
 
@@ -744,12 +744,13 @@ class LeftOver(Real):
     def test_it_is_removed_only_where_it_was_seen(self):
         def check(at, _):
             mac = HERE.startswith("Darwin")
-            self.again(at, self.LEAVE)
+            # Seen beside package.json, LICENSE and lib/index.js.
+            self.again(at, self.LEAVE + "cp unread.js unread.js_pacquet-stage_$$_1798654267245985000_1\n")
             done = at.start(["make", "installed-baselines"])
             lines = [line.split(" | ")[-1] for line in done.stdout.splitlines() if line.startswith("baseline: ")]
             # The held-out reference has another pnpm and an installer of its own. There nothing is removed.
             self.assertEqual([line == "is pinned" for line in lines], [mac, True, False], done.stdout + done.stderr)
-            self.assertEqual(done.stdout.count("left-over copies removed: 1"), 2 * mac)
+            self.assertEqual(done.stdout.count("left-over copies removed: 2"), 2 * mac)
             if not mac:
                 return self.refused(at, "calibration", "not the pinned ones", make=True)
             self.assertEqual(self.changed(self.result(at, "calibration", make=True)), ([], False))
@@ -786,11 +787,11 @@ class LeftOver(Real):
         dep = "cd %s; " % self.DEP
         alone = ["cp package.json " + shown for shown in ("package.json_pacquet-stage_1_2", "package.json_pacquet-stage_1_2_3_4", "package.json_pacquet-stage_a_2_3", "package.json_pacquet-stage_1_2_", "package.json_pacquet-stage_1_2_\u0663", "package.json_pacquet-stage_1_2_3.js",
                  "'package.json_pacquet-stage_1_2_3\n'", "Package.json_pacquet-stage_1_2_3", "my-package.json_pacquet-stage_1_2_3", "package.json-pacquet-stage_1_2_3")]
-        alone += ["cp index.d.ts index.d.ts_pacquet-stage_1_2_3", "mv package.json " + name, "echo x > " + name, "ln -s package.json " + name, "mv package.json " + name + "; ln -s %s package.json" % name, "mkfifo " + name, "mkdir " + name, "rm package.json; mkfifo package.json; echo '{}' > " + name,
-                  "mkdir lib; cp package.json lib; cp package.json lib/" + name, "mkdir -p node_modules/in; cp package.json node_modules/in; cp package.json node_modules/in/" + name]
+        alone += ["cp index.d.ts index.d.ts_pacquet-stage_1_2_3; echo >> index.d.ts_pacquet-stage_1_2_3", "cp package.json index.d.ts_pacquet-stage_1_2_3", "cp package.json _pacquet-stage_1_2_3", "cp -R . ../dep_pacquet-stage_1_2_3", "mv package.json " + name, "echo x > " + name, "ln -s package.json " + name, "mv package.json " + name + "; ln -s %s package.json" % name, "mkfifo " + name, "mkdir " + name, "rm package.json; mkfifo package.json; echo '{}' > " + name,
+                  "mkdir lib; cp package.json lib/" + name, "mkdir lib; ln -s ../package.json lib; cp package.json lib/" + name]
         cases = [dep + command for command in alone]
         copy = "cp %s/package.json %%s; cp %s/package.json %%s/%s" % (self.DEP, self.DEP, name)
-        cases += ["mkdir -p %s; " % place + copy % (place, place) for place in ("src", "node_modules/other", "node_modules/.pnpm", "node_modules/.pnpm/dep@1", "apps/web/node_modules/other")]
+        cases += ["mkdir -p %s; " % place + copy % (place, place) for place in ("src", "node_modules/other", "node_modules/.pnpm", "node_modules/.pnpm/dep@1", "node_modules/.pnpm/dep@1/node_modules", "node_modules/.pnpm/dep@1/node_modules/.bin", "node_modules/.pnpm/dep@1/node_modules/@s", "apps/web/node_modules/other")]
         # A package that is a link to one elsewhere.
         cases += ["mkdir -p out/dep; " + copy % ("out/dep", "out/dep") + "; ln -s ../../../../out/dep node_modules/.pnpm/dep@1/node_modules/linked; ln -s ../../out node_modules/.pnpm/out"]
         for command in cases:
@@ -802,11 +803,14 @@ class LeftOver(Real):
                 before = listed()
                 self.assertEqual(c.remove_left_over(home), 0)
                 self.assertEqual(listed(), before)
-                # One that does belong is removed beside it, and only that one.
-                write(os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a/package.json"), "a")
+                # Those that do belong are removed beside it, and only those.
+                package, files = os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a"), ("package.json", "LICENSE", "lib/index.js", "node_modules/in/a.js")
+                for file in files:
+                    write(os.path.join(package, file), file)
                 clean = listed()
-                write(os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a", name), "a")
-                self.assertEqual(c.remove_left_over(home), 1)
+                for file in files:
+                    write(os.path.join(package, file + "_pacquet-stage_1_2_3"), file)
+                self.assertEqual(c.remove_left_over(home), len(files))
                 self.assertEqual(listed(), clean)
 
     def test_nothing_is_removed_through_a_link(self):
