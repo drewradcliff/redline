@@ -64,6 +64,11 @@ repo = os.path.join(home, "repo")
 write(repo + "/tsconfig.json", "{}")
 write(repo + "/src/a.ts", "import { b } from './b';\n" + "// LIGHT\n" * light)
 write(repo + "/src/b.ts", "export const b = 1;\n" * 3)
+write(repo + "/src/shared/album/imported-album.ts", "export const c = 1;\n")
+write(repo + "/test/shared/album/imported-album.test.ts", "// The edited module's own test.\n")
+write(repo + "/test/main.test.ts", "// The entry point's.\n")
+for n in range(60):
+    write(repo + "/test/t%02d.test.ts" % n, 'import "../src/shared/album/imported-album.ts";\n' if n == 59 else "// Loads nothing.\n")
 write(home + "/node_modules/dep/index.d.ts", "export {};\n")
 def git(*args):
     env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
@@ -122,6 +127,52 @@ if "--extendedDiagnostics" in sys.argv:
     print("Files: %d\nLines: %d\nSymbols: %d\nTypes: %d\nInstantiations: %d\nMemory used: 9K\nParse time: 1s\nBind time: 1s\nCheck time: 1s" % (len(files), lines, lines, each * lines, each * lines))
 sys.exit(2 if errors else 0)
 """
+# What runs the tests and makes element-web's packages. Each test file loads one own module and one of a package.
+TESTS = STAND_IN + r"""
+import errno, socket
+if sys.argv[1] == "-e":
+    try:
+        socket.create_connection(("127.0.0.1", int(sys.argv[3]))).close()
+        print("connected")
+    except OSError as e:
+        print(errno.errorcode[e.errno])
+    sys.exit()
+if sys.argv[1].endswith("vite.js"):
+    started("build")
+    write("dist/made.js" if os.path.basename(os.getcwd()) == "shared-components" else "lib/made.js", "made\n")
+    sys.exit()
+started("tests")
+files, vitest, wrong = [a for a in sys.argv[1:] if a.endswith(".test.ts")], sys.argv[1].endswith("vitest.mjs"), other("tests")
+top = os.path.realpath("../.." if vitest else "..")
+loads = [os.path.realpath("src/b.ts"), top + ("/node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts" if vitest else "/node_modules/dep/index.d.ts")]
+if vitest:
+    loads.append(top + "/packages/shared-components/dist/made.js")
+if wrong == "one more script":
+    loads.append(os.path.realpath("src/shared/album/imported-album.ts" if not vitest else "src/a.ts"))
+if wrong == "an unknown script":
+    write(top + "/unknown.js", "")
+    loads.append(top + "/unknown.js")
+if vitest:
+    write(top + "/node_modules/.vitest-cache/made", "transformed")
+def cover(n, urls):
+    urls = ["node:fs", "file://" + re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)] + urls
+    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 9, "count": 1}]}]} for i, url in enumerate(urls)]}))
+if vitest:  # What starts the workers.
+    cover(999, [])
+for n, file in enumerate(files[1:] if wrong == "one test file less" else files):
+    cover(n, ["file://" + path for path in [os.path.realpath(file)] + loads])
+state = "failed" if wrong == "a failed test" else "passed"
+name = "does something else" if wrong == "another test of the same number" else "works"
+report = os.environ["REDLINE_OUTCOMES"] if vitest else next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--test-reporter-destination="))
+write(report, json.dumps({"reason": state, "unhandled_errors": [], "files": [{"path": f, "state": state, "errors": [], "tests": [{"name": name, "state": state, "errors": []}]} for f in files]}))
+sys.exit(state == "failed")
+"""
+NODE = """#!/bin/sh
+case "$1" in -e | --test | *vite.js | *vitest.mjs) exec '%s' -IS "$(dirname "$0")/../tests.py" "$@" ;; esac
+exec '%s' -I "$@"
+""" % (sys.executable, sys.executable)
+# The files that `test-related` has to run: the edited module's own test, the only other one that loads it, and the rest by path.
+RELATED = ["test/shared/album/imported-album.test.ts", "test/t59.test.ts"] + ["test/t%02d.test.ts" % n for n in range(58)]
 # Copies what the last argument but two names from ../archives, in place of the registry.
 CURL = """#!/bin/sh
 place=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -163,9 +214,10 @@ PACKAGES = {
 }
 ORIGINS = {
     "element-web": {
-        ".gitignore": "node_modules\nhidden*\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  apps/web:\n    dependencies:\n      dep:\n        version: 1\n\n  'packages/shared-components':\n    dependencies: {}\n\npackages:\n\n  dep@1:\n    resolution: {}\n",
+        ".gitignore": "node_modules\nhidden*\nlib\ndist\n", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  apps/web:\n    dependencies:\n      dep:\n        version: 1\n\n  'packages/shared-components':\n    dependencies: {}\n\npackages:\n\n  dep@1:\n    resolution: {}\n",
         "apps/web/tsconfig.json": "{\n  // A comment, with \"quotes\".\n  \"include\": [\"./src/**/*.ts\"], /* more */\n}\n", "apps/web/@types/global.d.ts": "export {};\n",
         "apps/web/src/a.ts": "import { b } from './b';\nexport const who = \"Anonymous\";\nimport { n } from '@element-hq/web-shared-components/numbers';\n", "apps/web/src/b.ts": "// @ts-expect-error\nexport const b = __VERSION__;\n",
+        **{"apps/web/src/t%02d.test.ts" % n: "// A test.\n" for n in range(61)}, "packages/shared-utils/README.md": "\n", "packages/module-api/README.md": "\n",
         "apps/web/src/i18n/strings/en_EN.json": '{"one": "1"}\n', "packages/shared-components/src/index.ts": "export const s = _t('two');\n", "packages/shared-components/src/i18n/strings/en_EN.json": '{"two": "2"}\n'},
     "playwright": {
         ".gitignore": "node_modules\ngenerated\n", "package-lock.json": '{"packages": {"": {}, "packages/core": {}, "node_modules/dep": {}}}\n', "tsconfig.json": "{}\n",
@@ -233,6 +285,10 @@ def build_template(place):
         shutil.copy(os.path.join(c.ROOT, path), at.at(path))
     for path, text in ((".gitignore", "/.toolchain/\n/build/\n/results/\nhidden*\n"), ("src/main.blood", "x\n"), ("src/other.blood", "x\n"), ("scripts/a.sh", "x\n")):
         write(at.at(path), text)
+    # The small project has other related test files than the real one.
+    small = known_errors.read(at.at("validation/validate.py"))
+    assert small.count(p.v.SELECTIONS[60][2]) == 1
+    write(at.at("validation/validate.py"), small.replace(p.v.SELECTIONS[60][2], hashlib.sha256("".join(path + "\n" for path in RELATED).encode()).hexdigest()))
     pins, held_out = c.load("references.json"), c.load("held-out.json")
     for ref in pins["references"] + [held_out["reference"]]:
         home = os.path.join(place, "origin", ref["name"])
@@ -247,7 +303,7 @@ def build_template(place):
             write(at.at("calibration/expected/tailwindcss.json"), json.dumps({"commit": ref["commit"], "installed_sha256": installed}))
         else:
             ref["installed_sha256"] = installed
-    for path, text in (("blood-0.0.22/blood", BLOOD), ("typescript-7.1.2/lib/tsc", TSC), ("node-24.24.0/bin/git", GIT), ("node-24.24.0/bin/curl", CURL), ("node-24.24.0/bin/node", "#!/bin/sh\nexec '%s' -I \"$@\"\n" % sys.executable), ("typescript-7.1.2/lib/lib.d.ts", "\n")):
+    for path, text in (("blood-0.0.22/blood", BLOOD), ("typescript-7.1.2/lib/tsc", TSC), ("node-24.24.0/bin/git", GIT), ("node-24.24.0/bin/curl", CURL), ("node-24.24.0/bin/node", NODE), ("node-24.24.0/tests.py", TESTS), ("typescript-7.1.2/lib/lib.d.ts", "\n")):
         write(at.at(".toolchain/" + path), text, 0o755)
     os.mkdir(os.path.join(place, "archives"))
     for managers, name, program, text in ((pins["package_managers"], "pnpm", "pnpm", PNPM), (pins["package_managers"], "npm", "bin/npm-cli.js", NPM), (held_out["package_managers"], "pnpm", "bin/pnpm.mjs", PNPM)):
@@ -351,6 +407,8 @@ class Whole(Real):
             for name, args in (("calibrate.py", ["show", "results/calibration.json"]), ("known_errors.py", ["show", "results/known-errors.json"])):
                 shown = at.python("calibration/" + name, *args)
                 self.assertEqual(shown.returncode == 0, os.path.exists(at.at(args[1])), shown.stderr)
+                if name == "calibrate.py":
+                    shown_calibration = shown.stdout
                 if shown.returncode == 0:
                     self.assertIn("were the pinned ones for %s, before and after" % HERE, shown.stdout)
                     self.assertNotIn("independent record", shown.stdout)
@@ -358,6 +416,15 @@ class Whole(Real):
             if kind == "calibration":
                 self.assertEqual([x["name"] for x in origin["projects"]], ["element-web", "generated", "playwright"])
                 self.assertEqual(sorted(r["order"] for x in result["projects"] for r in x["runs"]), list(range(36)))
+                part = result["part_c"]
+                self.assertEqual((part["enforced"], part["verdict"], [(s["project"], s["chosen"], s["eligible"], s["passed"]) for s in part["selections"]]),
+                                 (False, "would fail", [("element-web", "sha256", 61, 60), ("generated", "sha256", 62, 60), ("generated", "workload", 61, 60)]))
+                self.assertEqual([f["path"] for f in part["selections"][2]["files"]], RELATED)
+                for s in part["selections"]:
+                    own = 1 + (s["project"] == "element-web")
+                    for f in s["files"]:
+                        self.assertEqual(f["scripts"], {"own": own, "package": 1, "environment": 0, "test": 1, "test_support": 0, "runner": 0, "built_in": 1})
+                self.assertIn("**in evaluation mode**", shown_calibration)
             else:
                 self.assertEqual(origin["projects"][0]["corrections"]["files"], ["apps/web/@types/redline.d.ts", "apps/web/src/a.ts", "apps/web/src/b.ts", "apps/web/src/i18n/strings/en_EN.json", "apps/web/tsconfig.redline.json"])
                 self.assertEqual([[x["errors"] for x in q["versions"]] for q in result["projects"]], [[5, 0], [1, 0]])
@@ -447,7 +514,7 @@ class Changed(Real):
             self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
             # Late among the timed runs, so that nothing but the last look can notice it.
             at.hook(tsc=(35, during))
-            self.refused(at, kind, "changed|not the pinned ones for|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
+            self.refused(at, kind, "changed|not what was verified|not the pinned ones for|cannot be read|include a link|not built from|not Redline's|not in the pinned commit|leads out")
         self.each([("calibration", case) for case in self.DRIFT] + [("known-errors", case) for case in self.DRIFT if "unread" in case[1] or "main.blood" in case[1] or "commit" in case[1]], check)
 
 
@@ -504,6 +571,124 @@ class Programs(Real):
             self.assertIn("an old copy ran", at.python("-c", "import sys; sys.path.insert(0, 'calibration'); import calibrate").stderr)
             self.result(at, kind)
         self.each(MAKE, check)
+
+
+class Counting(Real):
+    """What the tests load, as part of a calibration and alone."""
+
+    def test_wrong_outcomes_and_counts_leave_the_older_result(self):
+        def check(at, case):
+            wrong, why = case
+            write(os.path.join(at.place, "other-tests"), wrong)
+            self.refused(at, "calibration", why)
+            alone = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(alone.returncode, 1)
+            self.assertRegex(alone.stderr, why)
+        self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1"), ("another test of the same number", "do not load what is recorded(.|\n)*outcomes_sha256")], check)
+
+    def test_a_change_while_the_tests_run(self):
+        def check(at, during):
+            at.hook(tests=(3, during))
+            self.refused(at, "calibration", "changed|not the pinned ones for|not what was used")
+        self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/node-outcomes-reporter.mjs", "echo >> calibration/unnamed-scripts.cjs", "echo >> calibration/expected/scripts.json"], check)
+
+    # In the copy of element-web, which only exists while the tests run.
+    COPY = "cd .toolchain/calibration/*/count/element-web; "
+    UNREAD = "node_modules/.pnpm/dep@1/node_modules/dep/unread.js"
+    # (when, what is done to a project, why it is refused). The counts and outcomes stay the same.
+    TAMPERED = [
+        ({"tests": 1}, COPY + "echo x >> " + UNREAD, "copy of element-web is not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo >> apps/web/src/a.ts", "not what was verified: apps/web/src/a.ts"),
+        ({"tests": 1}, COPY + "rm " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "chmod 600 " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo x > node_modules/new.js", "not what was verified: node_modules/new.js"),
+        ({"tests": 1}, COPY + "echo x >> packages/shared-utils/lib/made.js", "not what was verified: packages/shared-utils/lib/made.js"), ({"tests": 1}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),
+        ({"tests": 1}, COPY + "rm packages/shared-utils/node_modules/@typescript/old; ln -s ../../src packages/shared-utils/node_modules/@typescript/old", "not what was verified: packages/shared-utils/node_modules/@typescript/old"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "not what was verified: node_modules/.vitest-cache/link"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
+        ({"build": 1}, COPY + "echo x >> " + UNREAD, "not what was verified: " + UNREAD), ({"build": 3}, COPY + "echo >> pnpm-lock.yaml", "not what was verified: pnpm-lock.yaml"), ({"build": 2}, COPY + "echo x > packages/module-api/made.js", "not what was verified: packages/module-api/made.js"),
+        ({"build": 2}, COPY + "mkdir packages/module-api/lib; ln -s ../src packages/module-api/lib/link", "build made a link"), ({"build": 3}, COPY + "mkdir node_modules/.vitest-cache", "build ran its tests"),
+        ({"tests": 2}, "cd .toolchain/calibration/*/*/repo/..; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd .toolchain/calibration/*/*/repo/..; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
+    ]
+
+    def test_a_change_to_the_very_files_that_the_tests_use(self):
+        def check(at, case):
+            when, during, why = case
+            [(tool, start)] = when.items()
+            at.hook(**{tool: (start, during)})
+            self.refused(at, "calibration", why)
+        self.each(self.TAMPERED, check)
+
+    def test_nothing_is_accepted_from_changed_files(self):
+        def check(at, case):
+            when, during, why = case
+            [(tool, start)] = when.items()
+            before = p.tree(at.at("calibration"), "it")
+            at.hook(**{tool: (start, during)})
+            done = at.python("calibration/calibrate.py", "accept")
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertRegex(done.stderr, why)
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+        self.each(self.TAMPERED, check)
+
+    def test_a_copy_that_is_not_the_original_is_never_run(self):
+        def check(at, command):
+            write(at.at(".toolchain/node-24.24.0/bin/cp"), "#!/bin/sh\nset -e\n/bin/cp \"$@\"\necho x >> \"$3/%s\"\n" % self.UNREAD, 0o755)
+            before = p.tree(at.at("calibration"), "it")
+            at.hook()
+            done = at.python("calibration/calibrate.py", command)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("the copy of element-web is not what was verified: " + self.UNREAD, done.stderr)
+            self.assertEqual([os.path.exists(os.path.join(at.place, "count-" + tool)) for tool in ("build", "tests")], [False, False])
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+        self.each(["count", "accept"], check)
+
+    def test_alone_it_times_and_writes_nothing(self):
+        def check(at, _):
+            self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
+            at.hook()
+            # Without Git's own files, as `git status` refreshes its index.
+            look = lambda: [{name: about for name, about in p.tree(at.at(path), "it", skip=None).items() if ".git" not in name.split("/")} for path in ("calibration", ".toolchain", "src")]
+            before = look()
+            done = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("Exactly the recorded counts. Nothing was timed", done.stdout)
+            self.assertIn("| CPU time of 60 test files | not measured | not measured | factor of 1.5 | **missing evidence** |", done.stdout)
+            self.assertEqual(look(), before)
+            self.assertFalse(os.path.exists(at.at("results")))
+            self.assertFalse(os.path.exists(os.path.join(at.place, "count-tsc")))
+        self.each([None], check)
+
+    def test_an_element_web_that_is_not_the_pinned_one_is_never_run(self):
+        def check(at, _):
+            at.hook()
+            at.shell("echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT)
+            done = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("not the pinned ones", done.stderr)
+            self.assertFalse(os.path.exists(os.path.join(at.place, "count-tests")))
+        self.each([None], check)
+
+    def test_a_result_from_before_the_counts_can_still_be_shown(self):
+        def check(at, _):
+            result = self.result(at, "calibration")
+            old = uncounted(result, c.UNCOUNTED_SCHEMA)
+            path = "results/calibration.json"
+            write(at.at(path), json.dumps(old))
+            shown = at.python("calibration/calibrate.py", "show", path)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("were the pinned ones", shown.stdout)
+            self.assertNotIn("Part C", shown.stdout)
+            # Neither kind passes for the other.
+            for wrong in (dict(old, part_c=result["part_c"]), dict(old, schema=c.SCHEMA), dict(result, schema=c.UNCOUNTED_SCHEMA)):
+                self.assertIsNotNone(p.calibration_problem(wrong))
+        self.each([None], check)
+
+
+def uncounted(result, schema):
+    """The same result as the programs wrote it before they counted scripts."""
+    result = copy.deepcopy(result)
+    result["schema"] = schema
+    del result["part_c"]
+    for path in p.COUNTING:
+        del result["provenance"]["files"][path]
+    return result
 
 
 class Builds(Real):
@@ -974,8 +1159,7 @@ class Results(Real):
 
     def observed(self, result, kind):
         """The same result as the programs wrote it before packages were pinned."""
-        result = copy.deepcopy(result)
-        result["schema"] = OBSERVED[kind]
+        result = uncounted(result, OBSERVED[kind]) if kind == "calibration" else dict(copy.deepcopy(result), schema=OBSERVED[kind])
         for project in result["provenance"]["projects"]:
             if project["installed"]:
                 del project["installed"]["platform"]
@@ -1049,7 +1233,11 @@ class Results(Real):
             "calibration": dict(both, **{
                 "two runs' order swapped": swap_orders, "generator's median": lambda r: r["generator"]["cpu_ns"].update(median=0), "generator's range": lambda r: r["generator"]["wall_ns"].update(max=1), "generator's peak": contradict_peak,
                 "a failed generation": lambda r: r["generator"]["runs"][0].update(exit_status=1), "one generation less": lambda r: r["generator"]["runs"].pop(), "another role": lambda r: r["projects"][1].update(role="primary"), "errors not counted": lambda r: r["projects"][0].update(known_errors=0),
-                "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear()}),
+                "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear(),
+                "part C enforced": lambda r: r["part_c"].update(enforced=True), "part C in no known mode": lambda r: r["part_c"].update(enforced=0), "part C with 1.0 for 1": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=float(r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"]["p50"])),
+                "a count that is true": lambda r: r["part_c"]["selections"][0]["files"][0]["scripts"].update(test=True), "tests that do not add up": lambda r: r["part_c"]["selections"][0]["files"][0].update(passed=2), "other outcomes": lambda r: r["part_c"]["selections"][0]["files"][0].update(outcomes_sha256="0" * 64), "part C passed": lambda r: r["part_c"].update(verdict="would pass"), "a time out of nowhere": lambda r: r["part_c"]["limits"][-1].update(value=1, primary=1, verdict="would pass"),
+                "a line of part C less": lambda r: r["part_c"]["limits"].pop(), "another count": lambda r: r["part_c"]["selections"][1]["files"][0]["scripts"].update(own=2), "another percentile": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=9),
+                "a test file less": lambda r: r["part_c"]["selections"][0]["files"].pop(), "a selection less": lambda r: r["part_c"]["selections"].pop(), "counts of another commit": lambda r: r["part_c"]["selections"][0].update(commit="1" * 40)}),
             "known-errors": dict(both, **{
                 "no corrected files": lambda r: origin(r)["projects"][0]["corrections"]["files"].clear(), "no known errors": lambda r: r["projects"][0]["versions"][0].update(errors=0), "no types": lambda r: r["projects"][0]["versions"][1].update(types=0),
                 "corrected but with errors": lambda r: [run.update(exit_status=2) for run in r["projects"][0]["runs"]]}),
@@ -1072,7 +1260,7 @@ class Results(Real):
             for name, change in cases[kind].items():
                 result = copy.deepcopy(whole)
                 change(result)
-                self.assertNotEqual(result, whole, name)
+                self.assertNotEqual(json.dumps(result), json.dumps(whole), name)
                 write(at.at("results/%s.json" % kind), json.dumps(result))
                 shown = show()
                 self.assertEqual((shown.returncode, shown.stdout), (1, ""), name)
@@ -1106,8 +1294,30 @@ class Results(Real):
                 else:
                     self.assertIsNone(PROBLEM[kind](result))
 
+    def test_no_older_result_can_show_a_part_c(self):
+        """Nothing would check it: the first results are shown as they are."""
+        with open(os.path.join(c.HERE, "results", "2026-12-25-apple-m4-generated-2.json"), "rb") as f:
+            first = p.v.parse(f.read())
+        self.assertEqual(first["schema"], "redline.calibration/2")
+        scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
+        counted = c.load("expected", "scripts.json")["selections"]
+        for s in counted:
+            s["files"] = [dict(f, scripts=dict(f["scripts"], built_in=1)) for f in s["files"]]
+        part = scripts.part_c(counted)
+        part.update(enforced=True, verdict="would pass", limits=[dict(row, verdict="would pass") for row in part["limits"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "calibration.json")
+            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.SCHEMA):
+                for added in (part, None):
+                    with self.subTest(schema=schema, added=added is not None):
+                        write(path, json.dumps(dict(first, schema=schema, part_c=added)))
+                        shown = subprocess.run([sys.executable, "-B", os.path.join(c.HERE, "calibrate.py"), "show", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                        self.assertEqual((shown.returncode, shown.stdout), (1, ""))
+                        self.assertIn("not a sound calibration result", shown.stderr)
+
     def test_real_figures_fit_the_new_schemas(self):
         """The first results with a made-up origin: the stand-ins alone would not show that a specification is too narrow."""
+        scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
         for name in ("2026-12-25-apple-m4-generated-1.json", "2026-12-25-apple-m4-generated-2.json", "2026-12-25-apple-m4-known-errors.json"):
             with self.subTest(name=name), open(os.path.join(c.HERE, "results", name), "rb") as f:
                 result = p.v.parse(f.read())
@@ -1122,6 +1332,13 @@ class Results(Real):
                     "source": {"commit": "b" * 40, "source_tree": "c" * 40, "changed_files": False, "changed": [], "added_files": False}, "build": None, "files": {path: digest for path in p.MEASURING[kind]},
                     "executables": {path: digest for path in p.STARTED[kind] + ("typescript/lib/tsc",)}, "tools": {"typescript": {"version": "7.1.2", "sha256": digest}, "node": {"version": "24.24.0", "sha256": digest}}, "projects": projects,
                     "settings": (c if kind == "calibration" else known_errors).settings(False)})
+                if kind == "calibration":
+                    commits, counted = {q["name"]: q["commit"] for q in result["projects"]}, c.load("expected", "scripts.json")["selections"]
+                    for s in counted:
+                        s.update(commit=commits[s["project"]], files=[dict(f, scripts=dict(f["scripts"], built_in=1)) for f in s["files"]])
+                    result["part_c"] = json.loads(json.dumps(scripts.part_c(counted)))
+                    self.assertIsNone(PROBLEM[kind](uncounted(result, c.UNCOUNTED_SCHEMA)))
+                    self.assertIn("Together: **would fail**.", c.to_markdown(result))
                 self.assertIsNone(PROBLEM[kind](result))
 
     def test_a_compiler_configuration_with_comments(self):

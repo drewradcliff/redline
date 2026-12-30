@@ -10,10 +10,11 @@ This is a development tool. `redline` never runs it, and `redline run` still use
 make setup tools
 make calibrate
 make calibrate-errors    # optional: what the references' known compiler errors cost
+make count-scripts       # optional: only what the tests load, without timing anything
 make test-calibrate      # tests of the tools: no network, and only stand-ins are measured
 ```
 
-The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute, and the time to read every installed file twice, and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
+The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute, the time to read every installed file twice and the time to [count what the tests load](#what-the-tests-load), and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`.
 
 | | [element-web](https://github.com/element-hq/element-web) (primary) | [Playwright](https://github.com/microsoft/playwright) (second opinion) |
 |---|---|---|
@@ -48,7 +49,7 @@ Both references are covered in full: Playwright's one `node_modules` and element
 
 **That digest has to be the pinned one, before anything is timed and again after the last run.** `installed_sha256` in `calibration/references.json` has it for each reference and each of macOS ARM64, Linux x86-64 and Linux ARM64 with glibc. Packages that were wrong all along are refused too, and so is a pin that is missing, malformed or for another platform. `accept` checks the same. The stamp that an installation leaves only says whether to download again. A result then says `"basis": "pinned"` and for which platform.
 
-Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. None has been published.
+Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. `redline.calibration/4` has pinned packages, but not [what the tests load](#what-the-tests-load). None of these has been published.
 
 #### How the pins are made
 
@@ -180,6 +181,61 @@ In the first three the generated project is between the two or close to element-
 - **Its code is more uniform than real code.** Modules are built from eleven kinds of operation, with different names, fields and numbers. Anything that gains from repetition, such as compression, may gain more here.
 - **It was tuned to element-web.** The import counts follow that project's distribution. The share of views was raised once, after a first version had too few instantiations: about half of element-web's source lines are in files with views.
 - **Only type-checking has been compared.** Whether testing and bundling cost what they do in a real project is not known yet.
+
+## What the tests load
+
+Whether the generated tests load what real ones do, by [part C of the design](design-test-cost.md#part-c-provisional-limits). **They do not: together it says "would fail".** Part C is in evaluation mode. `make calibrate` works it out, prints every line and writes it to the result with `"enforced": false`, and only the twelve limits above decide whether it succeeds.
+
+Counted on 2026-12-30, macOS ARM64. 60 test files of each project, in the order of the SHA-256 of their paths:
+
+| | Generated | element-web | Limit | |
+|---|---|---|---|---|
+| Own modules, median | 26 | 748 | factor of 1.5 | would fail |
+| Own modules, 90th percentile | 48 | 767 | factor of 1.5 | would fail |
+| Package scripts, median | 3 | 2,563 | factor of 1.5 | would fail |
+| Package scripts, 90th percentile | 3 | 2,586 | factor of 1.5 | would fail |
+| Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | would fail |
+| Loaded size of own modules, and of package scripts, median | | | factor of 1.5 | **missing evidence** |
+| CPU time of 5, of 15 and of 60 test files | | | factor of 1.5 | **missing evidence** |
+
+**The last five of the ten lines have not been measured, so part C cannot pass yet,** whatever the counts say. Once it is enforced, a line without evidence stops a calibration like one that fails.
+
+| 10th / 25th / 50th / 75th / 90th percentile | element-web | Generated | Generated, the workload's own 60 |
+|---|---|---|---|
+| Own modules | 12 / 110 / 748 / 753 / 767 | 19 / 22 / 26 / 34 / 48 | 23 / 25 / 35 / 46 / 75 |
+| Packages, with the simulated browser | 1,563 / 2,063 / 2,563 / 2,563 / 2,586 | 3 for every file | 3 for every file |
+| The simulated browser alone | 0 / 468 / 468 / 468 / 468 | 0 | 0 |
+| Test support | 10 / 11 / 27 / 27 / 28 | 0 | 0 |
+| Test runner | 40 for every file | 0 | 0 |
+| Light tests | 10 of 60 | 59 of 60 | 54 of 60 |
+| Tests that passed | 727 | 1,038 | 1,434 |
+
+Every file's own row is in `calibration/expected/scripts.json`. It has the counts, how many tests passed and were not run, and a digest of every test's name and outcome. **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms.
+
+### How they are counted
+
+`calibration/loaded_scripts.py` runs each selection once, after the last timed run, with Node.js's V8 coverage. **It reads no clock and no resource usage.** The tests have no network, as [those of the held-out reference](#how-the-tests-run), and nothing of that reference is run or counted here. element-web's tests run in a copy, because three of its sibling packages have to be built first.
+
+**The files that the tests use are checked, not only those that they were copied from.** Before anything in the copy runs, it has to hold exactly the files that were compared with the pins. After the tests, all of those have to be unchanged, permissions included. Besides them there may only be three links to the TypeScript that the lockfile installs, what the three builds made, unchanged since, and Vitest's own `node_modules/.vitest-cache`, which did not exist before. The generated project has to be the same before and after. `calibrate.py accept` checks all this too, before it records anything. A file that a test changes and puts back is not noticed.
+
+- **A script is a file that V8 compiled,** once for each test file that loads it. Its class is the first that fits in [the design's table](design-test-cost.md#classes-of-modules). An image that Vite turns into a component counts apart from the same image as a file.
+- **An evaluation is each time that a script ran from its top.** V8 lists a script once and counts this at its top. In element-web's 60 files only one script was evaluated twice, a helper. For Node.js's own modules it is not known, because some run before coverage starts.
+- **What is not certain stops the count:** a script that fits no class or is not a file in its own place, a process that ran two test files, a test file without coverage or with two, a process too many, and any test that fails.
+- **The generated project is counted before the workload's edits,** which change no import. The workload's own files are worked out again from its imports, and have to have the digest that `validation/validate.py` records.
+
+What the definitions leave open was decided like this:
+
+- **The runner is `vitest`, `@vitest/*` and `vite`,** as the design says. Four packages that only these load, with 8 scripts in every test file, therefore count as packages: 0.3% of the median.
+- **Images and style sheets that a module imports are own modules,** since they are tracked source and V8 compiles what Vite makes of them. The median test file loads 18.
+- **Two kinds of script have no name,** because a program made them from text. V8's coverage tells only their length, which other text can have too. So `calibration/unnamed-scripts.cjs` asks Node.js's inspector for the text of exactly these, in every process and worker, and nothing about any other script. Every character has to agree with one of two: the snapshot file of the test itself, which is test support, or one line of happy-dom, which counts with the simulated browser. Any other stops the count, and so does one whose text is not known.
+- **Node.js's own modules are published in a result, but not compared** with a recorded number. What notes the texts adds some of them, the inspector above all. It is itself left out, and changed no other count.
+- **The share of light tests is compared by the counts,** so that exactly 10 points apart is within the limit: 6 of 60 files.
+
+The [first count](design-test-cost.md#the-finding) had 775 own modules, with test support among them, and 2,560 package scripts. In 6 of the 60 sampled files of element-web no simulated browser is loaded. The design, from reading the source, says that all have one.
+
+### Not counted yet
+
+The loaded and executed size, functions that ran, initialization, sharing between test files and transformations. Nor any time: that needs [the declared session](design-test-cost.md#how-the-times-are-measured).
 
 ## What the known errors cost
 
@@ -342,6 +398,6 @@ It has pins (`calibration/held-out.json`) and a program (`calibration/held_out.p
 
 ## Changing a reference
 
-Edit `calibration/references.json` and remove the reference's `installed_sha256`. Run `make installed-baselines` on each of the three platforms and add the digests; for those without a machine, add it for a while as a step of the CI job that calibrates, before anything is measured. Then delete `.toolchain/calibration`, run `make calibrate` (which will stop), then `python3 calibration/calibrate.py accept`. Review the change in `calibration/expected/` before committing it: that file is what later runs are held to.
+Edit `calibration/references.json` and remove the reference's `installed_sha256`. Run `make installed-baselines` on each of the three platforms and add the digests; for those without a machine, add it for a while as a step of the CI job that calibrates, before anything is measured. Then delete `.toolchain/calibration`, run `make calibrate` (which will stop), then `python3 calibration/calibrate.py accept`. Review the change in `calibration/expected/` before committing it: those files are what later runs are held to.
 
 The held-out reference is replaced only if it cannot be installed or its tests cannot pass, only after review, and only before any of its costs is known. Its record is made with `python3 calibration/held_out.py accept`, once on each platform.

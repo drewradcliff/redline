@@ -295,30 +295,32 @@ class Generated(unittest.TestCase):
         self.assertFalse([row for row in c.LIMITS if "peak_rss_bytes" in row[2]])
 
     def test_missing_one_limit_fails_and_still_writes_everything(self):
-        for within in (True, False):
-            with self.subTest(within=within), tempfile.TemporaryDirectory() as tmp:
+        # Part C stops it only when `loaded_scripts.unmet` names a line, which it does only when enforced.
+        for within, unmet, why in ((True, [], None), (False, [], "misses 1 of 12 limits: CPU time to check"), (False, ["Light"], "misses 1 of 12"), (True, ["Light"], "does not meet part C: Light")):
+            with self.subTest(within=within, unmet=unmet), tempfile.TemporaryDirectory() as tmp:
                 rows = [{"measure": "Types", "within": True}, {"measure": "CPU time to check", "within": within}]
                 about = ([], "", {}, {}, {})
                 patches = [mock.patch.object(c, "ROOT", tmp), mock.patch.object(c, "STATE", tmp), mock.patch.object(c, "wait_until_quiet", lambda busy: ({"power_source": "ac", "power_mode": "automatic"}, 0.1)),
                            mock.patch.object(c, "generate", lambda into: (into, {"commit": "a"})), mock.patch.object(c, "describe", lambda ref, home=None: about), mock.patch.object(c, "require_expected", lambda ref, facts: None),
                            # Where a result comes from has tests of its own, in test_provenance.py.
-                           mock.patch.object(c, "program", lambda path: mock.Mock(**{"Record.return_value.finish.return_value": {}, "write": lambda name, text, problem: known_errors.write(os.path.join(tmp, "results", name), text)})),
+                           mock.patch.object(c, "program", lambda path: mock.Mock(**{"Record.return_value.finish.return_value": {}, "write": lambda name, text, problem: known_errors.write(os.path.join(tmp, "results", name), text),
+                                                                                     "part_c.return_value": {"verdict": "would fail"}, "unmet.return_value": unmet})),
                            mock.patch.object(c, "time_in_turn", lambda described: {ref["name"]: [] for ref, _ in described}), mock.patch.object(c, "summarize", lambda ref, about, runs: {"name": ref["name"]}),
                            mock.patch.object(c, "compare", lambda project, primary: rows), mock.patch.object(c, "peak_check", lambda project, primary: None), mock.patch.object(c, "to_markdown", lambda result: ""), mock.patch("builtins.print")]
                 for p in patches:
                     p.start()
                 try:
-                    if within:
+                    if not why:
                         c.measure(False)
                     else:
-                        with self.assertRaisesRegex(c.Stop, "misses 1 of 12 limits: CPU time to check"):
+                        with self.assertRaisesRegex(c.Stop, why):
                             c.measure(False)
                 finally:
                     for p in patches:
                         p.stop()
                 with open(os.path.join(tmp, "results", "calibration.json"), encoding="utf-8") as f:
                     result = json.load(f)
-                self.assertEqual((result["generated_passes"], [p["name"] for p in result["projects"]]), (within, ["element-web", "generated", "playwright"]))
+                self.assertEqual((result["generated_passes"], result["part_c"], [p["name"] for p in result["projects"]]), (within, {"verdict": "would fail"}, ["element-web", "generated", "playwright"]))
 
 
 class KnownErrors(unittest.TestCase):
