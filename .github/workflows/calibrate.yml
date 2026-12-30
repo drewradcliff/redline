@@ -53,10 +53,6 @@ jobs:
         with:
           persist-credentials: false
       - run: make setup tools
-      # TEMPORARY, to be removed before this is merged: always fails, so that nothing is measured.
-      - name: Why the installed packages differ
-        if: matrix.runner == 'macos-15'
-        run: python3 -I -B calibration/diagnose.py
       - run: make test-calibrate
       - run: make calibrate CALIBRATE=--allow-busy
       - run: make calibrate-errors CALIBRATE=--allow-busy

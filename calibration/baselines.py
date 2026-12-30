@@ -42,7 +42,7 @@ def new_place():
 
 
 def install_reference(ref, pins):
-    c.fetch_reference(ref, pins["package_managers"])
+    print(c.fetch_reference(ref, pins["package_managers"]), flush=True)
     c.check_reference(ref)
     found, about = p.reference(ref, pins)
     return about["installed"]["sha256"], {path: entry[1] for path, entry in p.identity(found).items()}

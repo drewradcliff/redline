@@ -139,12 +139,14 @@ started("pnpm")
 os.makedirs(store)
 write("node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts", "export {};\n")
 write("node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "x\n" + other("pnpm"))
+write("node_modules/.pnpm/dep@1/node_modules/dep/package.json", "{}\n")
 write("node_modules/.modules.yaml", os.getcwd())
 write("node_modules/.bin/dep", os.getcwd())
 for home in ("apps/web", "packages/shared-components", "packages/tailwindcss"):
     if os.path.isdir(home):
         os.makedirs(home + "/node_modules")
         os.symlink("../../../node_modules/.pnpm/dep@1/node_modules/dep", home + "/node_modules/dep")
+subprocess.run(["/bin/sh", "-ec", other("after-pnpm")], check=True)
 """
 NPM = STAND_IN + r"""
 note([])
@@ -153,7 +155,7 @@ write("node_modules/dep/index.d.ts", "export {};\n" + other("npm"))
 """
 # What the stand-ins install, as {path: a file's text or a link's target}. The digests in the pins are made
 # from this and not from an installation.
-UNREAD = {"node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts": "export {};\n", "node_modules/.pnpm/dep@1/node_modules/dep/unread.js": "x\n"}
+UNREAD = {"node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts": "export {};\n", "node_modules/.pnpm/dep@1/node_modules/dep/unread.js": "x\n", "node_modules/.pnpm/dep@1/node_modules/dep/package.json": "{}\n"}
 PACKAGES = {
     "element-web": dict(UNREAD, **{home + "/node_modules/dep": "-> ../../../node_modules/.pnpm/dep@1/node_modules/dep" for home in ("apps/web", "packages/shared-components")}),
     "playwright": {"node_modules/dep/index.d.ts": "export {};\n"},
@@ -345,7 +347,7 @@ class Whole(Real):
             self.assertEqual(origin["tools"]["typescript"], {"version": "7.1.2", "sha256": c.tree_sha256(at.at(".toolchain/typescript-7.1.2"))})
             element = origin["projects"][0]
             self.assertEqual([x["path"] for x in element["config"]], ["apps/web/tsconfig.redline.json", "apps/web/tsconfig.json"])
-            self.assertEqual({k: element["installed"][k] for k in ("basis", "platform", "sha256", "roots", "files", "links")}, {"basis": "pinned", "platform": HERE, "sha256": digest_of(PACKAGES["element-web"]), "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 4, "links": 2})
+            self.assertEqual({k: element["installed"][k] for k in ("basis", "platform", "sha256", "roots", "files", "links")}, {"basis": "pinned", "platform": HERE, "sha256": digest_of(PACKAGES["element-web"]), "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 5, "links": 2})
             for name, args in (("calibrate.py", ["show", "results/calibration.json"]), ("known_errors.py", ["show", "results/known-errors.json"])):
                 shown = at.python("calibration/" + name, *args)
                 self.assertEqual(shown.returncode == 0, os.path.exists(at.at(args[1])), shown.stderr)
@@ -433,6 +435,7 @@ class Changed(Real):
         ("", "echo '#' >> build/redline"), ("", "echo x > .toolchain/typescript-7.1.2/lib/more.d.ts"), ("", "echo x > .toolchain/node-24.24.0/extra"), ("", "rm build/built-from.json"),
         ("", "echo x >> .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep/unread.js"), ("", "echo x >> .toolchain/calibration/element-web/node_modules/.modules.yaml"),
         ("", "echo x > .toolchain/calibration/element-web/packages/shared-components/node_modules/new.js"), ("", "rm .toolchain/calibration/element-web/apps/web/node_modules/dep; ln -s ../../../node_modules/.pnpm/../.pnpm/dep@1/node_modules/dep .toolchain/calibration/element-web/apps/web/node_modules/dep"),
+        ("", "cd .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep; cp package.json package.json_pacquet-stage_1_2_3"),
         ("", "chmod 755 .toolchain/calibration/playwright/node_modules/dep/index.d.ts"), ("", "echo x > .toolchain/calibration/playwright/packages/core/note.txt"),
         ("", "cd .toolchain/calibration/element-web; git update-index --assume-unchanged pnpm-lock.yaml; echo >> pnpm-lock.yaml"), ("", "echo >> .toolchain/calibration/element-web/apps/web/tsconfig.redline.json"),
     ]
@@ -725,6 +728,109 @@ class Baselines(Real):
             self.assertNotIn("secret", done.stdout + done.stderr)
         # It fails after it printed something, and another archive is never unpacked.
         self.each(["""echo '{"npm": [1, "echo secret; exit 1"]}' > ../hook.json""", "for archive in ../archives/npm-*; do echo secret >> $archive; done"], check)
+
+
+class LeftOver(Real):
+    """The second copy of a package.json that pnpm sometimes leaves on macOS."""
+    DEP = "node_modules/.pnpm/dep@1/node_modules/dep"
+    LEAVE = "cd %s; cp package.json package.json_pacquet-stage_$$_1798649547153528000_12\n" % DEP
+
+    def again(self, at, after):
+        """Nothing is installed, and the next installation ends with AFTER."""
+        write(os.path.join(at.place, "other-after-pnpm"), after)
+        shutil.rmtree(at.state)
+        os.mkdir(at.state)
+
+    def test_it_is_removed_only_where_it_was_seen(self):
+        def check(at, _):
+            mac = HERE.startswith("Darwin")
+            self.again(at, self.LEAVE)
+            done = at.start(["make", "installed-baselines"])
+            lines = [line.split(" | ")[-1] for line in done.stdout.splitlines() if line.startswith("baseline: ")]
+            # The held-out reference has another pnpm and an installer of its own. There nothing is removed.
+            self.assertEqual([line == "is pinned" for line in lines], [mac, True, False], done.stdout + done.stderr)
+            self.assertEqual(done.stdout.count("left-over copies removed: 1"), 2 * mac)
+            if not mac:
+                return self.refused(at, "calibration", "not the pinned ones", make=True)
+            self.assertEqual(self.changed(self.result(at, "calibration", make=True)), ([], False))
+            self.assertNotIn("_pacquet-stage_", " ".join(p.tree(at.state, "it", skip=None)))
+        self.each([None], check)
+
+    def test_other_bytes_and_later_copies_are_not_removed(self):
+        def check(at, later):
+            self.again(at, "" if later else self.LEAVE + "echo >> package.json_pacquet-stage_$$_1798649547153528000_12\n")
+            done = at.python("calibration/calibrate.py", "fetch")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            if later:
+                at.shell("cd .toolchain/calibration/element-web; " + self.LEAVE)
+                self.assertIn("already installed", at.python("calibration/calibrate.py", "fetch").stdout)
+            for kind in MAKE:
+                self.refused(at, kind, "element-web: the installed packages are not the pinned ones", make=kind == "calibration")
+            self.assertEqual(sum("_pacquet-stage_" in path for path in p.tree(at.state, "it", skip=None)), 1)
+        self.each([False, True], check)
+
+    @unittest.skipIf(os.geteuid() == 0 or not HERE.startswith("Darwin"), "only on macOS, and root can do everything")
+    def test_a_failure_leaves_no_stamp(self):
+        def check(at, command):
+            self.again(at, self.LEAVE + command)
+            done = at.python("calibration/calibrate.py", "fetch")
+            at.shell("chmod -R u+rwx .toolchain/calibration/element-web")
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("cannot remove what pnpm left over: Permission denied", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertFalse(os.path.exists(os.path.join(at.state, "element-web.installed.json")))
+        self.each(["chmod 000 package.json_*", "chmod 000 package.json", "chmod 555 .", "chmod 000 ."], check)
+
+    def test_nothing_else_is_removed(self):
+        name = "package.json_pacquet-stage_1_2_3"
+        dep = "cd %s; " % self.DEP
+        alone = ["cp package.json " + shown for shown in ("package.json_pacquet-stage_1_2", "package.json_pacquet-stage_1_2_3_4", "package.json_pacquet-stage_a_2_3", "package.json_pacquet-stage_1_2_", "package.json_pacquet-stage_1_2_\u0663", "package.json_pacquet-stage_1_2_3.js",
+                 "'package.json_pacquet-stage_1_2_3\n'", "Package.json_pacquet-stage_1_2_3", "my-package.json_pacquet-stage_1_2_3", "package.json-pacquet-stage_1_2_3")]
+        alone += ["cp index.d.ts index.d.ts_pacquet-stage_1_2_3", "mv package.json " + name, "echo x > " + name, "ln -s package.json " + name, "mv package.json " + name + "; ln -s %s package.json" % name, "mkfifo " + name, "mkdir " + name, "rm package.json; mkfifo package.json; echo '{}' > " + name,
+                  "mkdir lib; cp package.json lib; cp package.json lib/" + name, "mkdir -p node_modules/in; cp package.json node_modules/in; cp package.json node_modules/in/" + name]
+        cases = [dep + command for command in alone]
+        copy = "cp %s/package.json %%s; cp %s/package.json %%s/%s" % (self.DEP, self.DEP, name)
+        cases += ["mkdir -p %s; " % place + copy % (place, place) for place in ("src", "node_modules/other", "node_modules/.pnpm", "node_modules/.pnpm/dep@1", "apps/web/node_modules/other")]
+        # A package that is a link to one elsewhere.
+        cases += ["mkdir -p out/dep; " + copy % ("out/dep", "out/dep") + "; ln -s ../../../../out/dep node_modules/.pnpm/dep@1/node_modules/linked; ln -s ../../out node_modules/.pnpm/out"]
+        for command in cases:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as home:
+                write(os.path.join(home, self.DEP, "package.json"), "{}\n")
+                write(os.path.join(home, self.DEP, "index.d.ts"), "export {};\n")
+                subprocess.run(["/bin/sh", "-ec", command], cwd=home, check=True)
+                listed = lambda: sorted((at, sorted(ds), sorted(ns)) for at, ds, ns in os.walk(home))
+                before = listed()
+                self.assertEqual(c.remove_left_over(home), 0)
+                self.assertEqual(listed(), before)
+                # One that does belong is removed beside it, and only that one.
+                write(os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a/package.json"), "a")
+                clean = listed()
+                write(os.path.join(home, "node_modules/.pnpm/a@1/node_modules/@s/a", name), "a")
+                self.assertEqual(c.remove_left_over(home), 1)
+                self.assertEqual(listed(), clean)
+
+    def test_nothing_is_removed_through_a_link(self):
+        for linked in ("", "node_modules", "node_modules/.pnpm"):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                home, outside = os.path.join(tmp, "home"), os.path.join(tmp, "outside")
+                for name in ("package.json", "package.json_pacquet-stage_1_2_3"):
+                    write(os.path.join(home, self.DEP, name), "{}\n")
+                os.rename(os.path.normpath(os.path.join(home, linked)), outside)
+                os.symlink(outside, os.path.normpath(os.path.join(home, linked)))
+                before = p.tree(outside, "it", skip=None)
+                with self.assertRaisesRegex(c.Stop, "not in a directory of its own"):
+                    c.remove_left_over(home)
+                self.assertEqual(p.tree(outside, "it", skip=None), before)
+
+    def test_only_pnpm_on_macos(self):
+        for system, manager, count in (("Darwin", "pnpm", 1), ("Linux", "pnpm", 0), ("Darwin", "npm", 0)):
+            with self.subTest(system=system, manager=manager), tempfile.TemporaryDirectory() as state, mock.patch.object(c, "STATE", state), mock.patch.object(c.platform, "system", lambda: system), \
+                    mock.patch.object(c, "command", lambda *args, **more: ""), mock.patch.object(c, "package_manager", lambda *args: []), mock.patch.object(c, "remove_left_over", side_effect=[1]) as remove:
+                said = c.fetch_reference({"name": "x", "version": "v1", "repository": "", "commit": "", "package_manager": manager}, {manager: {"version": "1"}})
+                self.assertEqual((said, remove.call_count), ("x v1 installed" + ", left-over copies removed: 1" * count, count))
+                # The next one finds a stamp, and never looks.
+                self.assertIn("already installed", c.fetch_reference({"name": "x", "version": "v1", "repository": "", "commit": "", "package_manager": manager}, {manager: {"version": "1"}}))
+                self.assertEqual(remove.call_count, count)
 
 
 class Corrections(Real):

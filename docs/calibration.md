@@ -64,12 +64,18 @@ This installs both references and [the held-out one](#the-held-out-reference) **
 - **A pin comes from its own platform,** never from another one or from an installation that was used to measure.
 - **The held-out reference is only installed and compared** with the record it already had. None of its tests run.
 
-The present pins are from 2026-12-30, made at commit `07382ccadb10783dfb39166187b980f25a813e14`. Every pair agreed, and the held-out reference gave the digest that it already had on each platform:
+The present pins are from 2026-12-30, made at commit `07382ccadb10783dfb39166187b980f25a813e14`. Every pair agreed, none with [what pnpm can leave over](#what-pnpm-leaves-over-on-macos), and the held-out reference gave the digest that it already had on each platform:
 
 | Platform | Where the pairs were installed |
 |---|---|
 | Linux x86-64, Linux ARM64 | One pair each on GitHub's machines, in [this CI run](https://github.com/drewradcliff/redline/actions/runs/52783289301) |
 | macOS ARM64 | Two pairs outside CI, by separate runs in separate checkouts, which agreed with each other. GitHub had no macOS machine free for that run |
+
+#### What pnpm leaves over on macOS
+
+pnpm 12.25.1 puts a package's `package.json` there under the name `package.json_pacquet-stage_PROCESS_TIME_NUMBER` and then renames it. **On macOS that copy sometimes stays beside the renamed file.** On 2026-12-30 it did in 3 of 13 new installations of element-web on a Mac, one or two copies each, and in the one that was looked at [on CI's](https://github.com/drewradcliff/redline/actions/runs/52797428158). Without the copies, all four were the pinned packages. The name is another one every time, so such an installation never has the pinned digest. Which step fails to remove it is not known.
+
+So on macOS, `fetch` and `installed-baselines` remove it from element-web as soon as pnpm has finished, and say how many there were. Only a file with exactly such a name counts, directly in a package below `node_modules/.pnpm`, if it and the `package.json` beside it are regular files with the same bytes. If that fails, the installation is not used. **The pin and what it covers are the same as without this:** every other file or link that is too much is still refused, and so is such a copy that appears later.
 
 #### What a pin covers
 

@@ -217,6 +217,41 @@ def pinned_packages(ref):
     return here, pins[here]
 
 
+# pnpm 12.25.1 puts a package's package.json there under such a name, and then renames it. On macOS the
+# first name sometimes stays as well: the process, the time and a number, so another one every time.
+LEFT_OVER = re.compile(r"[^/]+/node_modules/(@[^/]+/)?[^/]+/package\.json_pacquet-stage_[0-9]+_[0-9]+_[0-9]+")
+
+
+def remove_left_over(home):
+    """Removes those second copies from what pnpm has only just installed, and returns how many there were.
+    Only where both are files with the same bytes. Anything else stays, and is not what is pinned."""
+    top, found = os.path.join(home, "node_modules", ".pnpm"), []
+
+    def refuse(error):
+        raise error
+
+    def content(path):
+        if not os.path.lexists(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        with open(path, "rb") as f:
+            return f.read()
+    try:
+        if os.path.islink(top) or not os.path.isdir(top) or not in_place(home, top):
+            raise Stop("what pnpm installed is not in a directory of its own")
+        for at, _, names in os.walk(top, onerror=refuse):  # Follows no link.
+            for name in names:
+                path = os.path.join(at, name)
+                if LEFT_OVER.fullmatch(os.path.relpath(path, top)):
+                    data = content(path)
+                    if data is not None and data == content(os.path.join(at, "package.json")):
+                        found.append(path)
+        for path in found:
+            os.remove(path)
+    except OSError as e:
+        raise Stop("cannot remove what pnpm left over: %s" % e.strerror)
+    return len(found)
+
+
 def installation(ref, pins):
     """What the installed copy of a reference is stamped with. Not with the digest that its packages must
     have: that is compared with the packages themselves."""
@@ -240,9 +275,12 @@ def fetch_reference(ref, pins):
     command(["git", "checkout", "-q", "--detach", ref["commit"]], home)
     manager = package_manager(ref["package_manager"], pins)
     command(manager + INSTALL[ref["package_manager"]], home, log=os.path.join(STATE, ref["name"] + ".install.log"))
+    said = "%s %s installed" % (ref["name"], ref["version"])
+    if ref["package_manager"] == "pnpm" and platform.system() == "Darwin":
+        said += ", left-over copies removed: %d" % remove_left_over(home)
     with open(stamp, "w", encoding="utf-8") as f:
         json.dump(want, f)
-    return "%s %s installed" % (ref["name"], ref["version"])
+    return said
 
 
 def fetch():
