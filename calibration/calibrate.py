@@ -44,7 +44,9 @@ TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/5"
+SCHEMA = "redline.calibration/6"
+# Says how many scripts the tests load, but not how big they are or what runs of them.
+UNSIZED_SCHEMA = "redline.calibration/5"
 # Says nothing about what the tests load.
 UNCOUNTED_SCHEMA = "redline.calibration/4"
 # Says which packages were installed, but had no independent record to compare them with.
@@ -865,7 +867,7 @@ def measure(allow_busy):
         runs = time_in_turn(described)
         load_at_end = os.getloadavg()[0]
         # After the last timed run, so that it cannot affect one.
-        counted = scripts.count(primary, home, generator["commit"], tmp, lambda: record.known("everything")[primary["name"]])
+        counted = scripts.count(primary, home, generator["commit"], lambda: record.known("everything")[primary["name"]])
         scripts.require_expected(counted)
         record.require_generated(home)
     projects = [summarize(ref, about, runs[ref["name"]]) for ref, about in described]
@@ -900,7 +902,7 @@ def count():
         generator = json.loads(text)
         record.note_generated(home, generator)
         primary = load("references.json")["references"][0]
-        counted = scripts.count(primary, home, generator["commit"], tmp, lambda: record.known("everything")[primary["name"]])
+        counted = scripts.count(primary, home, generator["commit"], lambda: record.known("everything")[primary["name"]])
         scripts.require_expected(counted)
         record.require_generated(home)
     record.finish()
@@ -913,7 +915,7 @@ def to_json(value):
     text = json.dumps(value, indent=2)
     short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
     text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
-    text = re.sub(r'\{\s*"path": "[^"]*",[^{}]*"scripts": \{[^{}]*\},\s*"evaluations": \{[^{}]*\}\s*\}', short, text)
+    text = re.sub(r'\{\s*"path": "[^"]*",[^{}]*(?:"[a-z_]+": \{[^{}]*\},?\s*)+\}', short, text)
     return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
 
@@ -1017,7 +1019,7 @@ def to_markdown(result):
         if peak:
             out += ["Peak resident memory is %s. It has no limit." % ("not known" if peak["ratio"] is None else "%.2f times %s's%s" % (
                 peak["ratio"], projects[0]["name"], ", **which should be investigated**" if peak["investigate"] and name == "generated" else "")), ""]
-    if result["schema"] == SCHEMA:
+    if result["schema"] in (SCHEMA, UNSIZED_SCHEMA):
         out.append((sys.modules.get("loaded_scripts") or program("calibration/loaded_scripts.py")).markdown(result["part_c"]))
     return "\n".join(out)
 
@@ -1033,7 +1035,7 @@ def accept():
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         home, generator = generate(tmp)
         found = [(ref, describe(ref)[2]) for ref in pins["references"]] + [(GENERATED, describe(GENERATED, home)[2])]
-        counted = scripts.count(pins["references"][0], home, generator["commit"], tmp, lambda: verified[pins["references"][0]["name"]])
+        counted = scripts.count(pins["references"][0], home, generator["commit"], lambda: verified[pins["references"][0]["name"]])
     for ref, facts in found:
         with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(facts, indent=2) + "\n")

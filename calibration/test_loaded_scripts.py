@@ -1,12 +1,17 @@
 """Tests for loaded_scripts.py. No network and nothing is timed; the pinned Node.js must be installed
 (`make tools`). How it works within a calibration is tested in test_provenance.py."""
 import copy
+import hashlib
 import json
 import os
-import sys
+import random
+import shutil
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
+import urllib.parse
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +38,21 @@ def write(path, text=""):
         f.write(text)
 
 
+def units(text):
+    return len(utf16(text)) // 2
+
+
+def utf16(text):
+    return text.encode("utf-16-le", "surrogatepass")
+
+
+def text_of(text, module=False):
+    return s.Text(hashlib.sha256(utf16(text)).hexdigest(), module)
+
+
+ANY = "x" * 9  # What stands for the text of a script that has a name.
+
+
 class Small(unittest.TestCase):
     """A small element-web on the disk, and coverage made up for it."""
 
@@ -43,9 +63,9 @@ class Small(unittest.TestCase):
         self.home, self.coverage = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "coverage")
         for path in FILES:
             write(os.path.join(self.home, path))
-        self.unnamed = os.path.join(self.tmp, "unnamed")
-        os.mkdir(self.coverage)
-        os.mkdir(self.unnamed)
+        self.texts, self.work = os.path.join(self.tmp, "texts"), os.path.join(self.tmp, "work")
+        for path in (self.coverage, self.texts, self.work):
+            os.mkdir(path)
         self.project = s.Project("element-web", self.home, [p for p in FILES if "node_modules" not in p.split("/") and p not in BUILT])
 
     def url(self, path):
@@ -53,17 +73,34 @@ class Small(unittest.TestCase):
 
     def scripts(self, *urls):
         """One evaluation for each URL, and for what notes the unnamed ones. (text,) is a script without a name."""
-        size = lambda u: s.units(u[0]) if isinstance(u, tuple) else 9
+        size = lambda u: units(u[0]) if isinstance(u, tuple) else len(ANY)
         return [{"scriptId": str(n), "url": "" if isinstance(u, tuple) else u if ":" in u else self.url(u), "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": size(u), "count": 1}]}]}
                 for n, u in enumerate(urls + ("file://" + s.PRELOAD,))]
 
-    def put(self, number, scripts):
+    def note(self, scripts, texts=()):
+        """What script-texts.cjs notes about them, and their texts by digest. TEXTS are those without a name."""
+        said = {x["scriptId"]: dict(texts).get(x["scriptId"], ANY) for x in scripts}
+        return {x["scriptId"]: (x["url"], text_of(said[x["scriptId"]])) for x in scripts if not x["url"].startswith("node:")}, {text_of(text): text for text in said.values()}
+
+    def put(self, number, scripts, texts=()):
         with open(os.path.join(self.coverage, "coverage-1-1-%d.json" % number), "w") as f:
             json.dump({"result": scripts}, f)
+        notes, known = self.note(scripts, texts)
+        for about, text in known.items():
+            with open(os.path.join(self.texts, about.sha256 + ".txt"), "wb") as f:
+                f.write(utf16(text))
+        write(os.path.join(self.texts, "scripts-1-%d.jsonl" % number), "".join(json.dumps([n, url, about.module, about.sha256]) + "\n" for n, (url, about) in notes.items()))
+
+    def load(self, scripts, texts=(), notes=None):
+        said, known = self.note(scripts, texts) if notes is None else (notes, dict(texts))
+        return s.loaded(self.project, scripts, said, types.SimpleNamespace(lengths={about: units(text) for about, text in known.items()}, read=known.get))[1]
 
     def loaded(self, *urls):
         urls = (TEST,) + urls
-        return s.loaded(self.project, self.scripts(*urls), {str(n): u[0] for n, u in enumerate(urls) if isinstance(u, tuple)})[1]
+        return self.load(self.scripts(*urls), {str(n): u[0] for n, u in enumerate(urls) if isinstance(u, tuple)})
+
+    def times(self, found):
+        return {name: x.times for name, x in found.items()}
 
     def refused(self, why, *urls):
         with self.assertRaisesRegex(c.Stop, why):
@@ -104,25 +141,25 @@ class Classes(Small):
 class Evaluations(Small):
     def test_a_script_counts_once_and_each_evaluation_too(self):
         found = self.loaded("apps/web/src/a.ts", "apps/web/src/a.ts", "apps/web/res/icon.svg", "apps/web/res/icon.svg%3Freact")
-        self.assertEqual(sorted(found["own"].values()), [1, 1, 2])
+        self.assertEqual(sorted(self.times(found["own"]).values()), [1, 1, 2])
 
     def test_the_same_text_evaluated_again_is_counted_at_its_top(self):
         scripts = self.scripts(TEST, "apps/web/src/a.ts", "apps/web/src/a.ts")
         scripts[1]["functions"][0]["ranges"][0]["count"] = 3
-        self.assertEqual(list(s.loaded(self.project, scripts, {})[1]["own"].values()), [4])
+        self.assertEqual(list(self.times(self.load(scripts)["own"]).values()), [4])
         inner = {"functionName": "f", "ranges": [{"startOffset": 1, "endOffset": 5, "count": 7}]}
         scripts[1]["functions"].append(inner)
-        self.assertEqual(list(s.loaded(self.project, scripts, {})[1]["own"].values()), [4])
+        self.assertEqual(list(self.times(self.load(scripts)["own"]).values()), [4])
         whole = scripts[1]["functions"][0]
         for functions in ([inner], [inner, whole], [dict(whole, functionName="f")], [dict(whole, ranges=[dict(whole["ranges"][0], count=0)])], [dict(whole, ranges=[dict(whole["ranges"][0], startOffset=1)])], [whole, dict(inner, ranges=[{"startOffset": 1, "endOffset": 10, "count": 1}])]):
             scripts[1]["functions"] = functions
             with self.subTest(functions=functions), self.assertRaisesRegex(c.Stop, "how often a script was evaluated"):
-                s.loaded(self.project, scripts, {})
+                self.load(scripts)
 
     def test_one_entry_listed_twice_is_not_two(self):
         scripts = self.scripts(TEST, "apps/web/src/a.ts")
         with self.assertRaisesRegex(c.Stop, "a script twice"):
-            s.loaded(self.project, scripts + scripts[1:2], {})
+            self.load(scripts + scripts[1:2])
 
     BROWSER = PNPM + "happy-dom@21/node_modules/happy-dom/a.js"
 
@@ -130,46 +167,58 @@ class Evaluations(Small):
         made = (s.made("", "return true;"),)
         self.assertEqual(made, ("(function anonymous(\n) {\nreturn true;\n})",))
         found = self.loaded(self.BROWSER, made, made)
-        self.assertEqual((len(found["environment"]), sum(found["environment"].values())), (2, 3))
+        self.assertEqual((len(found["environment"]), sum(self.times(found["environment"]).values())), (2, 3))
         self.refused("without a name fits no class", made)  # No simulated browser that could have made it.
         # V8 counts UTF-16 units: 2 for the face. A carriage return stays one.
         text = "exports[`a`] = `\U0001f600\u00e9\r\n`;\n"
         write(os.path.join(self.home, SNAPSHOT), text)
-        self.assertEqual(s.units(text), len(text) + 1)
-        self.assertEqual(self.loaded((s.made("exports", text),))["test_support"], {(SNAPSHOT, ""): 1})
+        self.assertEqual(units(text), len(text) + 1)
+        self.assertEqual(self.times(self.loaded((s.made("exports", text),))["test_support"]), {(SNAPSHOT, ""): 1})
         self.project.tracked.remove(SNAPSHOT)
         self.refused("without a name fits no class", (s.made("exports", text),))
 
     def test_other_text_of_the_same_length_is_not_taken_for_it(self):
         write(os.path.join(self.home, SNAPSHOT), "exports[`a`] = `1`;\n")
         known, others = s.made("", "return true;"), [s.made("", "return null;"), s.made("exports", "exports[`a`] = `2`;\n"), s.made("", "return true;").replace("anonymous", "anonymouz")]
-        self.assertEqual(s.units(others[0]), s.units(known))
+        self.assertEqual(units(others[0]), units(known))
         for other in others:
             with self.subTest(other=other):
                 self.refused("without a name fits no class", self.BROWSER, (other,))
                 self.refused("without a name fits no class", self.BROWSER, (known,), (other,))  # Nor as one with it.
 
-    def test_a_script_without_a_name_whose_text_is_not_known(self):
-        text = s.made("", "return true;")
-        scripts = self.scripts(TEST, self.BROWSER, (text,))
-        self.assertEqual(sum(s.loaded(self.project, scripts, {"2": text})[1]["environment"].values()), 2)
-        for texts in ({}, {"1": text}, {"2": text + " "}, {"2": ""}):
-            with self.subTest(texts=texts), self.assertRaisesRegex(c.Stop, "not known what a script without a name is"):
-                s.loaded(self.project, scripts, texts)
+    def test_a_script_whose_text_is_not_known(self):
+        """The note has to be about the same number, URL and length, in the same process or worker."""
+        made = s.made("", "return true;")
+        scripts = self.scripts(TEST, self.BROWSER, (made,), "apps/web/src/a.ts")
+        notes, known = self.note(scripts, {"2": made})
+        self.assertEqual(sum(self.times(self.load(scripts, known, notes)["environment"]).values()), 2)
+        longer, other = ANY + "x", ANY.replace("x", "y")
+        for number in ("0", "2", "3"):
+            url, about = notes[number]
+            for wrong in (None, (url + "x", about), ("", about) if url else (self.url(TEST), about), (url, text_of(longer))):
+                changed = {n: x for n, x in dict(notes, **{number: wrong}).items() if x}
+                with self.subTest(number=number, wrong=wrong), self.assertRaisesRegex(c.Stop, "the text of a script is not known"):
+                    self.load(scripts, {**known, text_of(longer): longer}, changed)
+        # One script, evaluated from two texts of the same length: what ran of one says nothing about the other.
+        twice = self.scripts(TEST, "apps/web/src/a.ts", "apps/web/src/a.ts")
+        notes, known = self.note(twice)
+        notes["2"] = notes["2"][0], text_of(other)
+        with self.assertRaisesRegex(c.Stop, "one script had two texts: apps/web/src/a.ts"):
+            self.load(twice, {**known, text_of(other): other}, notes)
 
     def test_what_notes_the_texts_ran_once_and_is_not_counted(self):
         scripts = self.scripts(TEST)
-        self.assertEqual({name: len(n) for name, n in s.loaded(self.project, scripts, {})[1].items() if n}, {"test": 1})
+        self.assertEqual({name: len(n) for name, n in self.load(scripts).items() if n}, {"test": 1})
         twice = copy.deepcopy(scripts)
         twice[1]["functions"][0]["ranges"][0]["count"] = 2
         for wrong in (scripts[:1], scripts + [dict(scripts[1], scriptId="7")], twice, [dict(scripts[0], url="node:fs")]):  # Also in a process without a test file.
             with self.assertRaisesRegex(c.Stop, "did not run once in every process"):
-                s.loaded(self.project, wrong, {})
+                self.load(wrong)
 
     def test_malformed_coverage(self):
         for scripts in (None, [], {}, [1], [{"url": self.url(TEST)}], [{"url": None, "scriptId": "1"}], self.scripts(TEST) + [{"url": "", "scriptId": "9", "functions": []}]):
             with self.subTest(scripts=scripts), self.assertRaises(c.Stop):
-                s.loaded(self.project, scripts, {})
+                s.loaded(self.project, scripts, {}, None)
 
     def test_only_whole_numbers_and_texts_are_evidence(self):
         def change(target, key, value):
@@ -179,12 +228,12 @@ class Evaluations(Small):
                 one["functions"].append(copy.deepcopy(function))
             {"script": scripts[1], "built in": scripts[2], "top": scripts[1]["functions"][0]["ranges"][0], "inner": scripts[1]["functions"][1]["ranges"][0], "function": scripts[1]["functions"][1]}[target][key] = value
             return scripts
-        s.loaded(self.project, change("inner", "count", 3), {})
+        self.load(change("inner", "count", 3))
         cases = [(target, key, value) for target in ("top", "inner") for key in ("startOffset", "endOffset", "count") for value in (True, False, -1, 1.0, float("nan"), "1", None)]
         cases += [("inner", "startOffset", 6), ("function", "functionName", None), ("function", "ranges", []), ("function", "ranges", {}), ("script", "functions", []), ("script", "functions", {}), ("script", "scriptId", 1), ("script", "scriptId", True), ("script", "scriptId", "-1"), ("script", "url", None), ("built in", "functions", [])]
         for case in cases:
             with self.subTest(case=case), self.assertRaisesRegex(c.Stop, "malformed"):
-                s.loaded(self.project, change(*case), {})
+                s.loaded(self.project, change(*case), {}, None)
 
 
 class Processes(Small):
@@ -196,7 +245,7 @@ class Processes(Small):
         self.project.tracked.add(self.OTHER)
 
     def read(self, *files):
-        return s.read_coverage(self.project, self.coverage, self.unnamed, list(files or (self.OTHER, TEST)))
+        return s.read_coverage(self.project, self.coverage, self.texts, list(files or (self.OTHER, TEST)), self.work)
 
     def test_one_row_for_each_file_in_the_order_asked_for(self):
         self.put(1, self.scripts(TEST, "apps/web/src/a.ts"))
@@ -231,29 +280,278 @@ class Processes(Small):
         for name, text, why in (("coverage-1-1-2.json", '{"result": [', "cannot be read"), ("coverage-1-1-2.json", "[]", "cannot be read"), ("coverage-1-1-2.json.tmp", "{}", "something else"), ("notes", "", "something else")):
             with self.subTest(name=name, text=text):
                 write(os.path.join(self.coverage, name), text)
+                write(os.path.join(self.texts, "scripts-1-2.jsonl"))
                 with self.assertRaisesRegex(c.Stop, why):
                     self.read(TEST)
                 os.remove(os.path.join(self.coverage, name))
         self.read(TEST)
         with self.assertRaisesRegex(c.Stop, "no coverage"):
-            s.read_coverage(self.project, os.path.join(self.tmp, "nowhere"), self.unnamed, [TEST])
+            s.read_coverage(self.project, os.path.join(self.tmp, "nowhere"), self.texts, [TEST], self.work)
 
     def test_texts_belong_to_their_own_process_and_worker(self):
-        text, notes = s.made("", "return true;"), os.path.join(self.unnamed, "unnamed-1-1.jsonl")
+        made, notes = s.made("", "return true;"), os.path.join(self.texts, "scripts-1-1.jsonl")
         self.put(0, self.scripts("node:fs"))
-        self.put(1, self.scripts(TEST, Evaluations.BROWSER, (text,)))
-        line = json.dumps(["2", text]) + "\n"
-        write(notes, line)
+        self.put(1, self.scripts(TEST, Evaluations.BROWSER, (made,)), {"2": made})
         self.assertEqual(self.read(TEST)[0]["evaluations"]["environment"], 2)
-        for wrong, why in ((line + line, "have one number"), (line[:-3], "cannot be read"), ('["2", null]\n', "cannot be read"), ('[2, "x"]\n', "cannot be read"), ("{}\n", "cannot be read"), ("", "not known")):
-            with self.subTest(wrong=wrong):
+        with open(notes) as f:
+            lines = f.read()
+        [first, *_] = lines.splitlines(True)
+        number, url, module, digest = json.loads(first)
+        cases = [(lines + first, "have one number"), (lines[:-3], "cannot be read"), ("", "not known"), (lines.replace(first, ""), "not known"), (lines.replace(digest, "0" * 64), "not the one that was compiled")]
+        cases += [(lines + json.dumps(wrong) + "\n", "cannot be read") for wrong in ({}, [], ["9", url, module, None], [9, url, module, digest], ["9", None, module, digest], ["9", url, 0, digest], ["9", url, module, digest[1:]], ["9", url, module, "../" + digest], ["9", url, module, digest, 1])]
+        for wrong, why in cases:
+            with self.subTest(wrong=wrong[-200:]):
                 write(notes, wrong)
                 with self.assertRaisesRegex(c.Stop, why):
                     self.read(TEST)
         os.remove(notes)
-        write(os.path.join(self.unnamed, "unnamed-1-0.jsonl"), line)
-        with self.assertRaisesRegex(c.Stop, "not known"):
+        write(os.path.join(self.texts, "scripts-1-7.jsonl"), lines)
+        with self.assertRaisesRegex(c.Stop, "cannot be read"):
             self.read(TEST)
+
+    def test_a_text_that_is_not_what_was_compiled(self):
+        self.put(0, self.scripts("node:fs"))
+        self.put(1, self.scripts(TEST))
+        path = os.path.join(self.texts, text_of(ANY).sha256 + ".txt")
+        self.assertEqual(self.read(TEST)[0]["loaded_units"]["test"], 9)
+        for data in (utf16(ANY.replace("x", "y")), utf16(ANY)[:-1], b"", None):
+            os.remove(path)
+            if data is not None:
+                with open(path, "wb") as f:
+                    f.write(data)
+            else:
+                write(path + "x")
+            with self.subTest(data=data), self.assertRaisesRegex(c.Stop, "not the one that was compiled"):
+                self.read(TEST)
+            write(path)
+
+    def test_one_script_counts_once_with_all_that_ran_of_it(self):
+        """The size once, what any evaluation ran, and each function once."""
+        own = "apps/web/src/a.ts"
+        scripts = self.scripts(TEST, own, own, "apps/web/src/latest/protest.ts")
+        part = lambda name, *ranges: {"functionName": name, "ranges": [dict(zip(("startOffset", "endOffset", "count"), r)) for r in ranges]}
+        scripts[1]["functions"] += [part("f", (0, 4, 1), (2, 3, 0)), part("", (5, 8, 0))]
+        scripts[2]["functions"] += [part("f", (0, 4, 1), (1, 2, 0)), part("", (5, 8, 2))]
+        scripts[3]["functions"] += [part("f", (0, 4, 0))]
+        self.put(0, self.scripts("node:fs"))
+        self.put(1, scripts)
+        [row] = self.read(TEST)
+        self.assertEqual([row[k]["own"] for k in s.MEASURES], [2, 3, 18, 9 + 5, 2])
+        self.assertEqual([row[k]["test"] for k in s.MEASURES], [1, 1, 9, 9, 0])
+        self.assertEqual([set(row[k]) for k in s.MEASURES], [set(s.CLASSES)] + [set(s.COMPARED)] * 4)
+        scripts[2]["functions"][1]["ranges"][1]["endOffset"] = 5
+        self.put(1, scripts)
+        with self.assertRaisesRegex(c.Stop, "contradict each other in " + own):
+            self.read(TEST)
+
+
+def functions(*said):
+    """[(name, (start, end, count), blocks...)] as V8 gives them."""
+    return [{"functionName": name, "ranges": [dict(zip(("startOffset", "endOffset", "count"), r)) for r in ranges]} for name, *ranges in said]
+
+
+def slowly(said):
+    """The definition, one character at a time: a character ran if one of the innermost ranges that hold it did.
+    A range is inside another if it is a part of it, or if both are the same and its function is smaller."""
+    ranges = [(r["startOffset"], r["endOffset"], f["ranges"][0]["startOffset"] - f["ranges"][0]["endOffset"], n, r["count"] > 0) for n, f in enumerate(said) for r in f["ranges"]]
+    inside = lambda a, b: a != b and b[0] <= a[0] and a[1] <= b[1] and (a[:2] != b[:2] or a[2:4] > b[2:4])
+    out = set()
+    for at in range(ranges[0][1]):
+        here = [r for r in ranges if r[0] <= at < r[1]]
+        if any(r[4] and not any(inside(other, r) for other in here) for r in here):
+            out.add(at)
+    return out
+
+
+class WhatRan(unittest.TestCase):
+    STATIC, MEMBERS = "<static_initializer>", "<instance_members_initializer>"
+
+    def check(self, said, want, called):
+        said = functions(*said)
+        self.assertEqual(s.ran(said), (want, set(called)))
+        self.assertEqual({n for a, b in want for n in range(a, b)}, slowly(said))
+
+    def test_the_innermost_range_decides(self):
+        top = ("", (0, 100, 1))
+        self.check([top], [(0, 100)], [])
+        self.check([("", (0, 0, 1))], [], [])
+        self.check([top, ("f", (10, 50, 0))], [(0, 10), (50, 100)], [])
+        # After a branch not taken the function goes on, and in that branch may be another that was.
+        self.check([top, ("f", (10, 50, 1), (20, 40, 0), (25, 30, 1))], [(0, 20), (25, 30), (40, 100)], [(10, 50)])
+        self.check([top, ("f", (10, 50, 1), (20, 30, 0), (35, 40, 0))], [(0, 20), (30, 35), (40, 100)], [(10, 50)])
+        # A function in dead code can run, because it is there before the code around it.
+        self.check([top, ("f", (10, 50, 1), (20, 50, 0)), ("g", (30, 40, 3))], [(0, 20), (30, 40), (50, 100)], [(10, 50), (30, 40)])
+        self.check([top, ("", (10, 50, 0)), ("", (20, 30, 1))], [(0, 10), (20, 30), (50, 100)], [(20, 30)])
+        # Two next to each other, and one that begins with the block around it.
+        self.check([top, ("", (10, 20, 0)), ("", (20, 30, 0))], [(0, 10), (30, 100)], [])
+        self.check([("", (0, 100, 1), (60, 100, 0)), ("f", (60, 70, 1))], [(0, 70)], [(60, 70)])
+
+    def test_a_function_in_the_place_of_what_is_around_it(self):
+        self.check([("", (0, 14, 1)), ("f", (0, 14, 0))], [], [])  # The whole text is one function.
+        self.check([("", (0, 14, 1)), ("f", (0, 14, 2))], [(0, 14)], [(0, 14)])
+        # `a && (() => 1)`: the right side as a block and the function are the same characters.
+        self.check([("", (0, 20, 1), (5, 12, 1)), ("", (5, 12, 0))], [(0, 5), (12, 20)], [])
+
+    def test_the_two_functions_that_set_up_a_class_may_overlap(self):
+        for static, members, want in ((1, 1, [(0, 100)]), (1, 0, [(0, 50), (70, 100)]), (0, 1, [(0, 10), (30, 100)]), (0, 0, [(0, 10), (70, 100)])):
+            said = [("", (0, 100, 1)), (self.STATIC, (10, 50, static)), (self.MEMBERS, (30, 70, members))]
+            self.check(said, want, [(10, 50)] * static + [(30, 70)] * members)
+            self.check([said[0], (self.MEMBERS, (10, 50, static)), (self.STATIC, (30, 70, members))], want, [(10, 50)] * static + [(30, 70)] * members)
+        # With a method in what both hold, a block, and another such class inside.
+        self.check([("", (0, 100, 1)), (self.STATIC, (10, 50, 1), (44, 46, 0)), (self.MEMBERS, (30, 90, 0)), ("m", (35, 40, 0)), ("n", (60, 65, 1))], [(0, 35), (40, 44), (46, 50), (60, 65), (90, 100)], [(10, 50), (60, 65)])
+        self.check([("", (0, 100, 1)), (self.STATIC, (10, 60, 0)), (self.MEMBERS, (20, 90, 1)), (self.STATIC, (62, 80, 0)), (self.MEMBERS, (70, 85, 0))], [(0, 10), (20, 62), (85, 100)], [(20, 90)])
+        self.check([("", (0, 100, 1)), (self.STATIC, (10, 60, 1)), (self.MEMBERS, (20, 90, 1)), (self.STATIC, (30, 40, 0)), (self.MEMBERS, (35, 45, 0))], [(0, 30), (45, 100)], [(10, 60), (20, 90)])
+
+    def test_what_does_not_fit_together_has_no_answer(self):
+        top = ("", (0, 100, 1))
+        for said in ([top, ("f", (10, 50, 1)), ("g", (30, 70, 1))], [top, (self.STATIC, (10, 50, 1)), ("g", (30, 70, 1))], [top, (self.STATIC, (10, 50, 1)), (self.STATIC, (30, 70, 1))], [top, ("f", (10, 50, 1), (30, 60, 1))], [top, ("f", (10, 50, 1), (5, 20, 1))],
+                     [top, ("f", (10, 50, 1), (20, 40, 1), (30, 45, 1))], [top, ("f", (10, 50, 1), (20, 40, 1), (20, 40, 0))], [top, ("f", (10, 50, 1), (10, 50, 0))], [top, ("f", (10, 50, 1)), ("g", (10, 50, 1))], [top, ("f", (10, 50, 1)), ("f", (10, 50, 1))],
+                     [top, ("f", (10, 50, 0), (20, 30, 1))], [("", (0, 100, 1), (20, 60, 0)), ("f", (50, 70, 1))]):
+            with self.subTest(said=said):
+                self.assertIsNone(s.ran(functions(*said)))
+
+    def test_against_the_definition_for_many_made_up_scripts(self):
+        chance = random.Random(1)
+
+        def fill(start, end, depth, out, blocks):
+            """Functions and blocks in START to END, each inside of what is around it."""
+            at = start
+            while depth and end - at > 3:
+                a = chance.randint(at, end - 2)
+                b = chance.randint(a + 1, end)
+                at = b
+                if (a, b) == (start, end):
+                    continue
+                if blocks is not None and chance.random() < 0.5:
+                    blocks.append((a, b, chance.randint(0, 1)))
+                    fill(a, b, depth - 1, out, blocks)
+                else:
+                    out.append(("f%d" % a, [(a, b, chance.randint(0, 1))]))
+                    mine = out[-1][1]
+                    fill(a, b, depth - 1, out, mine if mine[0][2] else None)
+        for _ in range(300):
+            out = [("", [(0, 60, 1)])]
+            fill(0, 60, 4, out, out[0][1])
+            said = functions(*[(name,) + tuple(ranges) for name, ranges in out])
+            if len({f["ranges"][0]["startOffset"] * 100 + f["ranges"][0]["endOffset"] for f in said[1:]}) < len(said) - 1 or any(len({(r["startOffset"], r["endOffset"]) for r in f["ranges"]}) < len(f["ranges"]) for f in said):
+                continue
+            parts, called = s.ran(said)
+            self.assertEqual({n for a, b in parts for n in range(a, b)}, slowly(said), said)
+            self.assertEqual(len(called), sum(f["ranges"][0]["count"] > 0 for f in said[1:]))
+            self.assertTrue(all(a < b for a, b in parts) and all(x[1] < y[0] for x, y in zip(parts, parts[1:])))
+
+
+class SourceMaps(unittest.TestCase):
+    """What is left out of a text. V8 in the pinned Node.js decides what is a comment."""
+    MAP = "//# sourceMappingURL=a.js.map"
+
+    def texts(self, *said):
+        """{text: what is left out of it}, for (text, whether it is a module)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for text, module in said:
+                with open(os.path.join(tmp, text_of(text).sha256 + ".txt"), "wb") as f:
+                    f.write(utf16(text))
+            wanted = {text_of(text, module) for text, module in said}
+            found = s.Texts(types.SimpleNamespace(name="x"), tmp, wanted, os.path.realpath(tmp))
+            whole = lambda text: utf16(text)
+            out = {}
+            for text, module in said:
+                about = text_of(text, module)
+                cut = [whole(text)[2 * a:2 * b].decode("utf-16-le", "surrogatepass") for a, b in found.left_out[about]]
+                self.assertEqual(found.size(about), units(text) - sum(map(units, cut)))
+                out[text] = cut
+            return out
+
+    def test_only_a_source_map_comment_at_the_end(self):
+        MAP, data = self.MAP, "//# sourceMappingURL=data:application/json;charset=utf-8;base64," + "QUJD" * 50
+        block, wrapped = "/*# sourceMappingURL=a.css.map */", "'use strict';async (__vite_ssr_exports__,require)=>{{%s\n}}"
+        url, cache = "//# sourceURL=file:///somewhere/a.ts", "//# vitestCache=W3siZmlsZSI6IjEifV0="
+        cases = {
+            "a;\n" + MAP: [MAP], "a;\n" + MAP + "\n": [MAP], "a;\r\n" + MAP + "\r\n": [MAP], "a;\n" + MAP + " \t \n\n  ": [MAP + " \t "], "a;\u2028" + MAP + "\u2029": [MAP], "a; " + MAP: [MAP], MAP: [MAP],
+            "a;\n" + data: [data], "a;\n" + block: [block], "a;\n" + block + "\r\n": [block], "a;\n//@ sourceMappingURL=a.map": ["//@ sourceMappingURL=a.map"], "a;\n//#sourceMappingURL=": ["//#sourceMappingURL="], "a;\n/*#\n sourceMappingURL=a.map\n*/": ["/*#\n sourceMappingURL=a.map\n*/"],
+            # What is not one stays, before it and after it.
+            "a;\n" + url: [], "a;\n" + MAP + "\n\n" + url: [MAP], "a;\n" + cache: [], "a;\n" + MAP + "\n// more\n/* and more */": [MAP], "a;\n" + MAP + "\n" + block: [MAP, block], "a;\n// first\n" + MAP: [MAP], "/* a *//*# sourceMappingURL=a.map */": ["/*# sourceMappingURL=a.map */"],
+            # Characters of two units, one unit, and half of a pair.
+            "'\U0001f600\u00e9';\n" + MAP: [MAP], "a;\n//# sourceMappingURL=\U0001f600.map\n": ["//# sourceMappingURL=\U0001f600.map"], "'\ud83d';\n" + MAP: [MAP],
+            # How Vitest puts a module into a function.
+            wrapped % ("a;\n" + MAP): [MAP], wrapped % ("a;\n" + data + "\n" + cache): [data], wrapped % ("a;\n" + cache): [], wrapped % MAP: [MAP], wrapped % ("a;\n" + MAP) + "\n": [], wrapped.replace("async", "async function") % MAP: [], "{{\n" + MAP + "\n}}": [],
+            # Not at the end.
+            MAP + "\na;": [], "a;\n" + MAP + "\nb;\n": [], block + " a": [], MAP + "\na;\n" + block: [block],
+            # Not a comment, whatever it looks like.
+            "`\n" + MAP + "`": [], "`\n" + MAP + "\n`": [], "'" + MAP + "'": [], '"' + MAP + '"': [], "'/*# sourceMappingURL=a */'": [], "x = /\\/*# sourceMappingURL=a*/": [], "`${1}" + MAP + "`": [], "x = `/*# sourceMappingURL=a*/`": [], "'\\\n" + MAP + "'": [],
+            # In another comment, or another comment.
+            "a; // see " + MAP: [], "/*\n//# sourceMappingURL=a*/": [], "a\n//*# sourceMappingURL=a*/": [], "//*# sourceMappingURL=a*/": [], "a;\n/" + MAP: [], "a;\n//## sourceMappingURL=a": [], "a;\n// # sourceMappingURL=a": [], "a;\n//# sourceMappingURL=a b": [], "a;\n//# sourcemappingurl=a": [], "a;\n//# sourceMappingURLs=a": [],
+            "x = /re//*# sourceMappingURL=a */": ["/*# sourceMappingURL=a */"], "x = 1 /" + block + " 2": [], "": [], "\n": [],
+        }
+        cases = {text.replace("a;", "var a;"): want for text, want in cases.items()}
+        self.assertEqual({text: want for text, want in self.texts(*[(text, False) for text in cases]).items() if want != cases[text]}, {})
+        # Those that Node.js could load as a module, among them one with what only a module may have.
+        modules = {text: want for text, want in cases.items() if "'use strict'" not in text}
+        modules.update({"export const a = await 1;\n" + MAP: [MAP], "import a from 'a';\nexport default `\n" + MAP + "`": []})
+        self.assertEqual({text: want for text, want in self.texts(*[(text, True) for text in modules]).items() if want != modules[text]}, {})
+        self.assertEqual(self.texts(("exports.a = 1; return;\n" + MAP, False)), {"exports.a = 1; return;\n" + MAP: [MAP]})
+
+    def test_a_text_that_v8_does_not_compile_again(self):
+        with self.assertRaisesRegex(c.Stop, "cannot be compiled again"):
+            self.texts(("export {};\n" + self.MAP, False))
+
+    def test_an_answer_that_makes_no_sense(self):
+        text = "a;\n" + self.MAP
+        for answer in ("", "{}", "[]", "[[], []]", "[null]", "[[[3]]]", "[[[3, 3]]]", "[[[4, 3]]]", "[[[0, 2]]]", "[[[3, 99]]]", "[[[3, 32], [3, 32]]]", "[[[3.0, 32]]]", "[[[true, 32]]]", "[[[-29, 32]]]"):
+            def start(args, *_, **__):
+                write(args[-1], answer)
+                return 0, ""
+            with self.subTest(answer=answer), mock.patch.object(s.h, "start", start), self.assertRaisesRegex(c.Stop, "cannot be found|makes no sense"):
+                self.texts((text, False))
+        with mock.patch.object(s.h, "start", lambda *_, **__: (1, "why")), self.assertRaisesRegex(c.Stop, "cannot be found:\nwhy"):
+            self.texts((text, False))
+
+    def test_what_ran_of_a_comment_does_not_count(self):
+        about, texts = text_of("x"), object.__new__(s.Texts)
+        texts.lengths, texts.left_out = {about: 100}, {about: [(50, 60), (70, 80)]}
+        for parts, want in ((None, 80), ([(0, 100)], 80), ([], 0), ([(0, 50)], 50), ([(0, 55)], 50), ([(55, 75)], 10), ([(50, 60)], 0), ([(52, 58)], 0), ([(40, 52), (58, 90)], 10 + 10 + 10), ([(80, 100)], 20)):
+            self.assertEqual(texts.size(about, parts), want, parts)
+
+
+class Place(unittest.TestCase):
+    def test_its_length_is_always_the_same_and_it_goes_again(self):
+        places = set()
+        for _ in range(3):
+            with self.assertRaisesRegex(ValueError, "stop"), s.short_place() as place:
+                s.require_short(place)
+                places.add(place)
+                self.assertEqual((len(place), os.path.realpath(place), os.stat(place).st_mode & 0o777, "file://" + urllib.parse.quote(place)), (32, place, 0o700, "file://" + place))
+                write(os.path.join(place, "a/b"))
+                raise ValueError("stop")
+            self.assertFalse(os.path.lexists(place))
+        self.assertEqual(len(places), 3)
+
+    def test_where_it_cannot_have_that_length(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            for name in ("a" * 40, "\u00e9"):
+                os.mkdir(os.path.join(tmp, name))
+                with mock.patch.object(s, "SHARED", os.path.join(tmp, name)), mock.patch.object(s, "ROOT_UNITS", len(tmp) + 30), self.assertRaisesRegex(c.Stop, "too long or has other characters"):
+                    s.short_place()
+                self.assertEqual(os.listdir(os.path.join(tmp, name)), [])
+            os.symlink(tmp, os.path.join(tmp, "link"))
+            for length, wrong in ((len(tmp) + 1, tmp), (len(tmp) + 1, tmp + "/"), (len(tmp) + 5, os.path.join(tmp, "link")), (len(tmp) + 2, os.path.join(tmp, "\u00e9"))):
+                with mock.patch.object(s, "ROOT_UNITS", length), self.assertRaisesRegex(c.Stop, "not the intended one"):
+                    s.require_short(wrong)
+
+    def test_what_node_js_and_the_tools_would_find_above_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            place = os.path.join(os.path.realpath(tmp), "a", "b")
+            os.makedirs(os.path.join(place, "node_modules"))  # In it, and not above it.
+            write(os.path.join(tmp, "a", "notes.json"))
+            s.require_alone(place)
+            for name in ("node_modules", "package.json", ".npmrc", ".env.local", "tsconfig.base.json", "vite.config.mts", "postcss.config.cjs", ".postcssrc", ".browserslistrc", "babel.config.json", "vitest.workspace.ts", ".git"):
+                for at in (tmp, os.path.join(tmp, "a")):
+                    write(os.path.join(at, name))
+                    with self.subTest(name=name), self.assertRaisesRegex(c.Stop, "could change what the tests load"):
+                        s.require_alone(place)
+                    os.remove(os.path.join(at, name))
+            s.require_alone(place)
 
 
 class Selections(unittest.TestCase):
@@ -284,13 +582,14 @@ class Selections(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
-    def selections(self, own=(100, 100), package=(100, 100), light=0):
+    def selections(self, own=(100, 100), package=(100, 100), light=0, sized=True):
         """Three selections. `own` and `package` are the median and the 90th percentile of the second, against 100."""
         def files(own, package, light):
             # Rank 29 is the median and rank 53 the 90th percentile. A light file has 0 or 99 own modules.
             row = lambda n: {"own": 99 if n < light else own[n >= 40], "package": package[n >= 40] - 1, "environment": 1, "test": 1, "test_support": 0, "runner": 0, "built_in": 1}
-            return [{"path": "test/%d.test.ts" % n, "passed": 1, "not_run": 0, "outcomes_sha256": "c" * 64, "scripts": row(n), "evaluations": {k: x for k, x in row(n).items() if k != "built_in"}} for n in range(60)]
-        about = lambda project, chosen, *more: {"project": project, "chosen": chosen, "commit": "a" * 40, "eligible": 60, "test_files": 60, "paths_sha256": "b" * 64, "passed": 60, "not_run": 0, "files": files(*more)}
+            size = lambda n, times: {k: x * times for k, x in row(n).items() if k != "built_in"}
+            return [dict({"path": "test/%d.test.ts" % n, "passed": 1, "not_run": 0, "outcomes_sha256": "c" * 64, "scripts": row(n), "evaluations": size(n, 1)}, **({"loaded_units": size(n, 10), "executed_units": size(n, 5), "functions_run": size(n, 2)} if sized else {})) for n in range(60)]
+        about = lambda project, chosen, *more: {"project": project, "chosen": chosen, "commit": "a" * 40, "eligible": 60, "test_files": 60, "paths_sha256": "b" * 64, "passed": 60, "not_run": 0, **({"observed_only": list(s.PROJECTS[project]["observed_only"])} if sized else {}), "files": files(*more)}
         return [about("element-web", "sha256", (200, 200), (100, 100), 0), about("generated", "sha256", own, package, light), about("generated", "workload", (1, 1), (1, 1), 0)]
 
     def verdicts(self, **more):
@@ -307,6 +606,21 @@ class Limits(unittest.TestCase):
         same = {"own": (200, 200), "package": (100, 100)}
         self.assertEqual([self.verdicts(light=n, **same)["Share of light tests"] for n in (0, 6, 7)], ["would pass", "would pass", "would fail"])
 
+    def test_the_two_lines_about_size_at_their_edges(self):
+        """element-web's medians are 2,000 and 1,000 units. Packages and environment are added up for each file."""
+        for measure, name, edge in (("Loaded size of own modules, median", "own", 2000), ("Loaded size of package scripts, median", "package", 1000)):
+            for value, want in ((-(-2 * edge // 3) - 1, "would fail"), (-(-2 * edge // 3), "would pass"), (edge * 3 // 2, "would pass"), (edge * 3 // 2 + 1, "would fail")):
+                found = self.selections(own=(200, 200))
+                for n, f in enumerate(found[1]["files"]):
+                    f["loaded_units"][name] = (0 if n < 29 else value if n == 29 else 9999) if name == "own" else 0
+                    if name == "package":
+                        # Neither class alone has this median, and the medians of the two do not add up to it.
+                        f["loaded_units"].update(package=0 if n < 29 else n % 2 * value, environment=0 if n < 29 else (n + 1) % 2 * value)
+                part = s.part_c(found)
+                row = next(row for row in part["limits"] if row["measure"] == measure)
+                with self.subTest(measure=measure, value=value):
+                    self.assertEqual((row["value"], row["primary"], row["verdict"]), (value, edge, want))
+
     def test_exactly_ten_points_apart_is_within_them(self):
         limit = next(passes for measure, _, _, passes, _ in s.LINES if measure == "Share of light tests")
         for few in range(55):
@@ -320,7 +634,7 @@ class Limits(unittest.TestCase):
         self.assertEqual(row, {"measure": "Share of light tests", "value": 14, "primary": 20, "of": 60, "limit": "10 points", "verdict": "would pass"})
 
     def test_what_is_not_measured_is_said_and_never_passes(self):
-        missing = ["Loaded size of own modules, median", "Loaded size of package scripts, median", "CPU time of 5 test files", "CPU time of 15 test files", "CPU time of 60 test files"]
+        missing = ["CPU time of 5 test files", "CPU time of 15 test files", "CPU time of 60 test files"]
         part = s.part_c(self.selections(own=(200, 200)))
         self.assertEqual([row["measure"] for row in part["limits"]], [measure for measure, *_ in s.LINES])
         self.assertEqual(len(s.LINES), 10)
@@ -328,6 +642,11 @@ class Limits(unittest.TestCase):
         self.assertTrue(all(row["value"] is None and row["primary"] is None for row in part["limits"] if row["measure"] in missing))
         self.assertEqual((part["enforced"], part["verdict"]), (False, "missing evidence"))
         self.assertEqual(s.part_c(self.selections())["verdict"], "would fail")
+        # A result from before the sizes says so about them.
+        old = s.part_c(self.selections(own=(200, 200), sized=False))
+        self.assertEqual([row["measure"] for row in old["limits"] if row["verdict"] == "missing evidence"], ["Loaded size of own modules, median", "Loaded size of package scripts, median"] + missing)
+        self.assertEqual((old["verdict"], "root_units" in old, part["root_units"]), ("missing evidence", False, 32))
+        self.assertNotIn("Loaded size, in", s.markdown(old))
         self.assertEqual(s.unmet(dict(part, enforced=True)), missing)
 
     def test_both_modes(self):
@@ -358,12 +677,16 @@ class Limits(unittest.TestCase):
         for found in counted:
             for f in found["files"]:
                 f["scripts"]["built_in"] = 1
+                for k in found["observed_only"]:
+                    f[k] = f["evaluations"]
         part = s.part_c(counted)
         self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][:4]},
                          {"Own modules, median": (26, 748), "Own modules, 90th percentile": (48, 767), "Package scripts, median": (3, 2563), "Package scripts, 90th percentile": (3, 2586)})
-        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail"] * 4 + ["missing evidence"] * 2 + ["would fail"] + ["missing evidence"] * 3)
+        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail"] * 7 + ["missing evidence"] * 3)
         self.assertEqual((part["enforced"], part["verdict"], s.unmet(part)), (False, "would fail", []))
+        self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (161789, 6309040), "Loaded size of package scripts, median": (3881, 12164306)})
         shown = s.markdown(part)
+        self.assertEqual(shown.count("**Observed only for element-web:** repeated runs of the same files differed"), 2)
         self.assertIn("Together: **would fail**.", shown)
         self.assertIn("| Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | **would fail** |", shown)
         self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 19 / 22 / 26 / 34 / 48 |", shown)
@@ -381,9 +704,13 @@ class Expected(unittest.TestCase):
         for found in counted:
             for f in found["files"]:
                 f["scripts"]["built_in"] = 7  # Not compared.
+                for k in found["observed_only"]:
+                    f[k] = {name: 7 for name in s.COMPARED}  # Neither is this.
         self.assertEqual(s.differences(counted, want), [])
+        self.assertEqual([x["observed_only"] for x in want], [["executed_units", "functions_run"], [], []])
+        self.assertTrue(all((k in f) == (k not in x["observed_only"]) for x in want for f in x["files"] for k in s.MEASURES))
         path = want[1]["files"][3]["path"]
-        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1434"),
+        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1434"),
                             (lambda x: x[0].update(paths_sha256="0"), "paths_sha256"), (lambda x: x[0].update(commit="0"), "commit"), (lambda x: x[0]["files"].pop(), "expected"), (lambda x: x[0]["files"].reverse(), "another order"), (lambda x: x.pop(), "other selections"), (lambda x: x.reverse(), "other selections")):
             found = copy.deepcopy(counted)
             change(found)
@@ -399,9 +726,9 @@ class RealNode(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = os.path.realpath(tmp.name)
-        self.repo, self.work, self.coverage, self.unnamed = (os.path.join(self.home, name) for name in ("repo", "work", "coverage", "unnamed"))
+        self.repo, self.work, self.coverage, self.texts = (os.path.join(self.home, name) for name in ("repo", "work", "coverage", "texts"))
         os.mkdir(self.work)
-        os.mkdir(self.unnamed)
+        os.mkdir(self.texts)
         self.files = {
             "package.json": '{"type": "module"}', "src/a.ts": 'import type { B } from "./b.ts";\nexport const a: number = 1;\nexport type C = B;\n', "src/b.ts": "export type B = string;\n",
             "src/twice.cjs": "module.exports = 1;\n",
@@ -414,10 +741,10 @@ class RealNode(unittest.TestCase):
         self.project = s.Project("generated", self.home, ["repo/" + path for path in self.files])
 
     def run_tests(self, *files):
-        return s.run_node(self.repo, list(files), self.work, s.watched(self.coverage, self.unnamed))
+        return s.run_node(self.repo, list(files), self.work, s.watched(self.coverage, self.texts))
 
     def read(self, *files):
-        return s.read_coverage(self.project, self.coverage, self.unnamed, ["repo/" + path for path in files])
+        return s.read_coverage(self.project, self.coverage, self.texts, ["repo/" + path for path in files], self.work)
 
     def add(self, path, text, tracked=True):
         write(os.path.join(self.repo, path), text)
@@ -464,7 +791,7 @@ class RealNode(unittest.TestCase):
                         self.read("test/three.test.ts")
                 else:
                     self.assertEqual(self.read("test/three.test.ts")[0]["scripts"]["environment"], 2)
-                subprocess.run(["rm", "-r", self.coverage], check=True)
+                shutil.rmtree(self.coverage)
 
     def test_a_snapshot_is_recognized_with_its_odd_characters(self):
         text = "// \U0001f600 \u00e9 \u2028\r\nreturn 1;"
@@ -472,10 +799,68 @@ class RealNode(unittest.TestCase):
         self.add("test/three.test.ts", 'import { it } from "node:test";\nit("makes it", () => { new Function("exports", %s)(); });\n' % json.dumps(text))
         self.run_tests("test/three.test.ts")
         self.assertEqual(self.read("test/three.test.ts")[0]["scripts"]["test_support"], 1)
-        # Nothing about scripts that have a name is written down.
-        [notes] = os.listdir(self.unnamed)
-        with open(os.path.join(self.unnamed, notes), encoding="utf-8", newline="\n") as f:
-            self.assertEqual([json.loads(line)[1] for line in f], [s.made("exports", text)])
+
+    MAPPED = "export const used = (a: number) => a > 1 ? \"\U0001f600\" : `no`;\nexport class Shape {\n  static sides = 1;\n  name = \"\";\n  area() { return 0; }\n  static make() { return new Shape(); }\n  size = 2;\n}\nexport function unused() { return 1; }\n//# sourceMappingURL=mapped.ts.map\r\n"
+    TESTS_IT = 'import { it } from "node:test";\nimport { used, Shape } from "../src/mapped.ts";\nit("works", () => { used(2); %sShape.make(); });\n'
+
+    def test_sizes_are_those_of_the_text_that_v8_compiled(self):
+        """Without types, with what Node.js adds to it, and not the bytes on the disk."""
+        self.add("src/mapped.ts", self.MAPPED)
+        self.add("test/three.test.ts", self.TESTS_IT % "")
+        self.run_tests("test/three.test.ts")
+        [row] = self.read("test/three.test.ts")
+        left = self.MAPPED.replace("(a: number)", "(a        )").replace("//# sourceMappingURL=mapped.ts.map", "")
+        compiled = left + "\n\n//# sourceURL=file://" + os.path.join(self.repo, "src/mapped.ts")
+        self.assertEqual(row["loaded_units"]["own"], units(compiled))
+        self.assertNotEqual(units(compiled), len(self.MAPPED.encode()))
+        dead = [": `no`", "area() { return 0; }", "export function unused() { return 1; }"]
+        ran = units(compiled) - sum(map(units, dead)) + units("export ")
+        self.assertEqual(row["executed_units"]["own"], ran)
+        # `used`, `make` and what sets up the static and the other fields.
+        self.assertEqual(row["functions_run"]["own"], 4)
+        self.assertEqual(row["loaded_units"]["package"], units("export default 2;\n") * row["scripts"]["package"])
+
+    def test_the_length_of_the_path_counts_and_repeated_runs_agree(self):
+        """Node.js writes the whole path into what it removed types from. So every project is counted in a
+        place whose path has a fixed length."""
+        seen = {}
+        for name in ("a", "b", "a" * 31):
+            home = os.path.join(self.home, name)
+            shutil.copytree(self.repo, os.path.join(home, "repo"))
+            shutil.copytree(os.path.join(self.home, "node_modules"), os.path.join(home, "node_modules"))
+            with mock.patch.multiple(self, repo=os.path.join(home, "repo"), project=s.Project("generated", home, self.project.tracked)):
+                self.run_tests("test/one.test.ts", "test/two.test.ts")
+                seen[name] = self.read("test/one.test.ts", "test/two.test.ts")
+            shutil.rmtree(self.coverage)
+        self.assertEqual(seen["a"], seen["b"])
+        for short, long in zip(seen["a"], seen["a" * 31]):
+            for k in ("scripts", "evaluations", "functions_run"):
+                self.assertEqual(short[k], long[k])
+            self.assertEqual(long["loaded_units"]["test"] - short["loaded_units"]["test"], 30)
+        self.assertEqual([long["loaded_units"]["own"] - short["loaded_units"]["own"] for short, long in zip(seen["a"], seen["a" * 31])], [30, 0])  # The second has no types.
+
+    def test_two_evaluations_of_one_script_run_different_parts(self):
+        self.add("src/parts.cjs", "exports.f = () => 1;\nexports.g = () => 2;\n")
+        self.add("test/three.test.ts", self.files["test/two.test.ts"].replace("twice", "parts").replace('require("../src/parts.cjs");\ndelete', 'require("../src/parts.cjs").f();\ndelete').replace('\nrequire("../src/parts.cjs");\nit(', '\nrequire("../src/parts.cjs").g();\nit('))
+        self.run_tests("test/three.test.ts")
+        [row] = self.read("test/three.test.ts")
+        size = len("exports.f = () => 1;\nexports.g = () => 2;\n")
+        self.assertEqual([row[k]["own"] for k in s.MEASURES], [1, 2, size, size, 2])
+
+    def test_a_worker_has_its_own_numbers(self):
+        """Its coverage and its notes have the number of the thread. Alone neither says which test file it is."""
+        self.add("src/worker.cjs", "exports.a = 1;\n")
+        self.add("test/three.test.ts", 'import { it } from "node:test";\nimport { Worker } from "node:worker_threads";\nit("starts one", async () => { await new Promise((done) => new Worker(new URL("../src/worker.cjs", import.meta.url)).on("exit", done)); });\n')
+        self.run_tests("test/three.test.ts")
+        notes = [name for name in os.listdir(self.texts) if name.startswith("scripts-")]
+        self.assertEqual((len(notes), len({name.split("-")[1] for name in notes})), (2, 1))
+        with self.assertRaisesRegex(c.Stop, "1 processes or workers ran no test file, not 0"):
+            self.read("test/three.test.ts")
+
+    def test_a_test_cannot_replace_what_notes_the_texts(self):
+        self.add("test/three.test.ts", 'import { it } from "node:test";\nimport fs from "node:fs";\nJSON.stringify = fs.writeFileSync = fs.appendFileSync = () => { throw new Error("no"); };\nglobalThis.Buffer = undefined;\nawait import("../src/a.ts");\nit("works", () => {});\n')
+        self.run_tests("test/three.test.ts")
+        self.assertEqual(self.read("test/three.test.ts")[0]["scripts"]["own"], 1)
 
     def test_whatever_is_not_a_clean_run(self):
         self.add("test/bad.test.ts", 'import { it } from "node:test";\nit("fails", () => { throw new Error("no"); });\n')

@@ -1,4 +1,5 @@
-"""Which scripts each test file loads, and what part C of docs/design-test-cost.md says about it.
+"""Which scripts each test file loads, how big they are and how much of them runs, and what part C of
+docs/design-test-cost.md says about it.
 
 calibrate.py loads this with `calibrate.program`. It is never started by itself. The counts come from V8's
 coverage of each test file's own process or worker. Nothing here is timed: every program is started by
@@ -8,6 +9,7 @@ counted. Whatever cannot be told apart for certain stops the count. docs/calibra
 """
 import collections
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -15,6 +17,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import urllib.parse
 
 # The very module that measures, so that this uses its places and its way to start Git.
@@ -37,17 +40,22 @@ CLASSES = ("own", "package", "environment", "test", "test_support", "runner", "b
 # evaluated before coverage starts, so how often is not known.
 COMPARED = CLASSES[:-1]
 TOGETHER = "package_and_environment"
+# What is counted for each class: different scripts, their evaluations, and for each different script its
+# length in UTF-16 units, the part of that which ran, and the functions that ran.
+MEASURES = ("scripts", "evaluations", "loaded_units", "executed_units", "functions_run")
+SIZES = MEASURES[2:]
 # The packages next to element-web's application that its tests need built, what building them makes, and
 # what Vitest keeps of the files that it transformed.
 SIBLINGS = ("shared-utils", "module-api", "shared-components")
 BUILT = ("packages/shared-utils/lib/", "packages/module-api/lib/", "packages/module-api/temp/", "packages/shared-components/dist/")
 TRANSFORMED = "node_modules/.vitest-cache/"
-# How the packages of each project are told apart, where its build puts what it makes, and how many
-# processes with coverage run no test file: Vitest starts its workers from one.
+# How the packages of each project are told apart, where its build puts what it makes, how many processes
+# with coverage run no test file: Vitest starts its workers from one. And what is published as it was
+# observed and never compared, because it was not the same in every run of the same files.
 PROJECTS = {
-    "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1},
+    "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1, "observed_only": ("executed_units", "functions_run")},
     # Node.js's own runner is built in, and nothing simulates a browser yet.
-    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0},
+    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0, "observed_only": ()},
 }
 # (project, how its test files are chosen), in the order of a result. The first two are compared.
 SELECTIONS = (("element-web", "sha256"), ("generated", "sha256"), ("generated", "workload"))
@@ -56,9 +64,18 @@ TEST_FILE = re.compile(r"\.test\.[cm]?tsx?$")
 # What Vite adds to a path when it makes a component of an image: other code than for the image alone.
 QUERIES = {"", "react"}
 COVERAGE_FILE = re.compile(r"coverage-([0-9]+)-[0-9]+-([0-9]+)\.json")
-# Loaded first wherever scripts are counted, to say what the scripts without a name are.
-PRELOAD = os.path.join(os.path.realpath(c.HERE), "unnamed-scripts.cjs")
+# Loaded first wherever scripts are counted, to write down their texts.
+PRELOAD = os.path.join(os.path.realpath(c.HERE), "script-texts.cjs")
+SOURCE_MAPS = os.path.join(os.path.realpath(c.HERE), "source-map-comments.cjs")
 NODE_REPORTER = os.path.join(os.path.realpath(c.HERE), "node-outcomes-reporter.mjs")
+# Both projects run in copies below a new directory whose real path always has this many characters. What
+# removes types and transforms modules writes absolute paths into the text, so its length depends on them.
+SHARED, ROOT_UNITS = "/var/tmp", 32
+# What Node.js, the tools and the packages look for in every directory above a file.
+LOOKED_FOR = re.compile(r"node_modules|\.git|package\.json|pnpm-workspace\.yaml|lerna\.json|[jt]sconfig.*\.json|browserslist|\.(npmrc|env|browserslistrc|postcssrc|babelrc|swcrc|svgrrc|oxc|prettierrc|editorconfig)(\..*)?|(vite|vitest|postcss|babel|svgr|tailwind|rolldown|rollup)\.(config|workspace)\..*")
+# The names that V8 gives to what sets up the fields of a class. Their ranges go from the first such field
+# to the last, so one can begin inside the other and end after it.
+FIELDS = {"<static_initializer>", "<instance_members_initializer>"}
 EDITED, EDITED_TEST, ENTRY_TEST = "src/shared/album/imported-album.ts", "test/shared/album/imported-album.test.ts", "test/main.test.ts"
 
 
@@ -127,17 +144,12 @@ def made(argument, body):
     return "(function anonymous(%s\n) {\n%s\n})" % (argument, body)
 
 
-def units(text):
-    """The length of a text as V8 counts it, in UTF-16 units."""
-    return len(text.encode("utf-16-le", "surrogatepass")) // 2
-
-
 def whole(n):
     """A count or a position. For Python, True is a number as well, and JSON's 1.0 equals 1."""
     return type(n) is int and n >= 0
 
 
-Script = collections.namedtuple("Script", "id url size times")
+Script = collections.namedtuple("Script", "id url size times functions")
 
 
 def script(project, said):
@@ -152,77 +164,241 @@ def script(project, said):
     clear = first["functionName"] == "" and (top["startOffset"], top["endOffset"]) == (0, size) and top["count"] >= 1
     # Some of Node.js's own run before coverage starts.
     require(clear or said["url"].startswith("node:"), "%s: it is not clear how often a script was evaluated" % project.name)
-    return Script(said["scriptId"], said["url"], size, top["count"])
+    return Script(said["scriptId"], said["url"], size, top["count"], said["functions"])
+
+
+def ran(functions):
+    """What ran of a script: [(start, end), ...] in order, without overlaps, and the (start, end) of every
+    function that ran but its top. Of the ranges that hold a character the innermost decides, as in V8: a
+    function that never ran can hold one that did, and what follows a branch not taken belongs to the
+    function again. None when the ranges do not fit into each other, so that no answer is certain."""
+    ranges, seen, called = [], set(), set()
+    for n, f in enumerate(functions):
+        name, (all_, *blocks) = f["functionName"], f["ranges"]
+        start, end = all_["startOffset"], all_["endOffset"]
+        # A function that is the whole text is inside the top. Two others in one place cannot be told apart.
+        if n:
+            if (start, end) in seen:
+                return None
+            seen.add((start, end))
+            if all_["count"]:
+                called.add((start, end))
+        length, inside = end - start, set()
+        ranges.append((start, -end, -length, n, all_["count"] > 0, name))
+        for r in blocks:
+            at = r["startOffset"], r["endOffset"]
+            if not (start <= at[0] and at[1] <= end) or at == (start, end) or at in inside or r["count"] and not all_["count"]:
+                return None
+            inside.add(at)
+            # Where a block and a function are the same characters, the function is inside: it is the shorter
+            # of the two functions.
+            ranges.append((at[0], -at[1], -length, n, r["count"] > 0, ""))
+    ranges.sort()
+    # [end, whether it ran, name] of the ranges that hold the character AT.
+    out, open_, at = [], [], 0
+
+    def advance(to):
+        nonlocal at
+        if to > at:
+            if open_[-1][1]:
+                if out and out[-1][1] == at:
+                    out[-1] = out[-1][0], to
+                else:
+                    out.append((at, to))
+            at = to
+    waiting = []
+    todo = iter(ranges)
+    following = next(todo, None)
+    while waiting or following:
+        if waiting and (following is None or waiting[0][:3] <= following[:3]):
+            start, end, _, _, did, name = heapq.heappop(waiting)
+        else:
+            start, end, _, _, did, name = following
+            following = next(todo, None)
+        end = -end
+        while open_ and open_[-1][0] <= start:
+            advance(open_[-1][0])
+            open_.pop()
+        if open_ and end > open_[-1][0]:
+            until, outer, other = open_[-1]
+            if {name, other} != FIELDS:
+                return None
+            # Both hold what they share, and either is enough. The rest goes on after the first one ends.
+            heapq.heappush(waiting, (until, -end, until - end, 0, did, name))
+            end, did = until, did or outer
+        if open_:
+            advance(start)
+        open_.append((end, did, name))
+    while open_:
+        advance(open_[-1][0])
+        open_.pop()
+    return out, called
+
+
+# --- The texts --------------------------------------------------------------------------------------
+
+Text = collections.namedtuple("Text", "sha256 module")
+
+
+def read_notes(project, path):
+    """{number: (URL, Text)} of the scripts that one process or worker compiled."""
+    try:
+        with open(path, encoding="utf-8", newline="\n") as f:
+            said = [json.loads(line) for line in f]
+    except (OSError, ValueError):
+        said = [None]
+    ok = all(isinstance(x, list) and len(x) == 4 and isinstance(x[0], str) and isinstance(x[1], str) and type(x[2]) is bool and isinstance(x[3], str) and re.fullmatch("[0-9a-f]{64}", x[3]) for x in said)
+    require(ok, "%s: the notes about the scripts of a process or worker cannot be read" % project.name)
+    require(len({x[0] for x in said}) == len(said), "%s: two scripts have one number" % project.name)
+    return {number: (url, Text(sha256, module)) for number, url, module, sha256 in said}
+
+
+class Texts:
+    """The texts in DIRECTORY as V8 compiled them. WANTED are those that some script has. Everything about a
+    text is known by its digest, whichever process wrote it."""
+
+    def __init__(self, project, directory, wanted, work):
+        self.project, self.directory, self.lengths, self.left_out = project, directory, {}, {}
+        for text in wanted:
+            self.lengths[text] = len(self.data(text)) // 2
+        asked, answer = os.path.join(work, "asked.json"), os.path.join(work, "answer.json")
+        order = sorted(self.lengths)
+        with open(asked, "w", encoding="ascii") as f:
+            json.dump(order, f)
+        status, said = h.start([h.NODE, "--no-warnings", "--experimental-vm-modules", SOURCE_MAPS, directory, asked, answer], work, work)
+        try:
+            with open(answer, encoding="ascii") as f:
+                found = json.load(f)
+            os.remove(answer)
+        except (OSError, ValueError):
+            found = None
+        require(status == 0 and isinstance(found, list) and len(found) == len(order), "%s: the source map comments cannot be found:\n%s" % (project.name, said[-2000:]))
+        os.remove(asked)
+        for text, spans in zip(order, found):
+            self.left_out[text] = self.checked(text, spans)
+
+    def data(self, text):
+        try:
+            with open(os.path.join(self.directory, text.sha256 + ".txt"), "rb") as f:
+                data = f.read()
+        except OSError:
+            data = b""
+        require(hashlib.sha256(data).hexdigest() == text.sha256 and len(data) % 2 == 0, "%s: the text of a script is not the one that was compiled" % self.project.name)
+        return data
+
+    def read(self, text):
+        return self.data(text).decode("utf-16-le", "surrogatepass")
+
+    def checked(self, text, spans):
+        """The source map comments of a text, if that is what they are."""
+        ok = isinstance(spans, list) and all(isinstance(x, list) and len(x) == 2 and whole(x[0]) and whole(x[1]) and x[0] < x[1] for x in spans)
+        ok = ok and all(a[1] <= b[0] for a, b in zip(spans, spans[1:] + [[self.lengths[text]]]))
+        data = self.data(text) if ok and spans else b""
+        ok = ok and all(re.match(r"/[/*][#@]\s*sourceMappingURL=", data[2 * a:2 * b].decode("utf-16-le", "surrogatepass")) for a, b in spans)
+        require(ok, "%s: the answer about source map comments makes no sense" % self.project.name)
+        return [tuple(x) for x in spans]
+
+    def size(self, text, parts=None):
+        """How long the text is, or PARTS of it, without the source map comments at its end."""
+        parts = [(0, self.lengths[text])] if parts is None else parts
+        return sum(b - a for a, b in parts) - sum(max(0, min(b, d) - max(a, c_)) for c_, d in self.left_out[text] for a, b in parts)
+
+
+def merged(parts):
+    out = []
+    for a, b in sorted(parts):
+        if out and a <= out[-1][1]:
+            out[-1] = out[-1][0], max(b, out[-1][1])
+        else:
+            out.append((a, b))
+    return out
 
 
 # --- What a test file loaded ------------------------------------------------------------------------
 
-def loaded(project, scripts, texts):
-    """The test file that one process or worker ran, and {class: {script: how often it was evaluated}}.
-    None when it ran no test file. TEXTS are those of its scripts without a name, by their numbers."""
+class Loaded:
+    """One different script in one process or worker, with all its evaluations."""
+
+    def __init__(self):
+        self.times, self.text, self.parts, self.functions = 0, None, [], set()
+
+    def add(self, project, name, s, text):
+        did = ran(s.functions)
+        require(did is not None, "%s: the ranges that ran contradict each other in %s" % (project.name, name))
+        # The same place in another text would be something else.
+        require(self.text in (None, text), "%s: one script had two texts: %s" % (project.name, name))
+        self.parts, self.functions = (merged(self.parts + did[0]) if self.parts else did[0]), self.functions | did[1]
+        self.times, self.text = self.times + s.times, text
+
+
+def loaded(project, scripts, notes, texts):
+    """The test file that one process or worker ran, and {class: {script: Loaded}}. None when it ran no test
+    file. NOTES are what `read_notes` gives for the same process."""
     require(isinstance(scripts, list) and scripts, "%s: coverage without scripts" % project.name)
     scripts = [script(project, said) for said in scripts]
     # What is compiled again has another number. One number that is there twice would count twice.
     require(len({s.id for s in scripts}) == len(scripts), "%s: the coverage has a script twice" % project.name)
     ours = [s for s in scripts if urllib.parse.unquote(s.url) == "file://" + PRELOAD]
-    require([s.times for s in ours] == [1], "%s: what notes the scripts without a name did not run once in every process and worker" % project.name)
+    require([s.times for s in ours] == [1], "%s: what notes the texts of the scripts did not run once in every process and worker" % project.name)
     # First, because a process without a test file is not counted, and loads other things.
     if not any(project.is_test(s.url) for s in scripts):
         return None, None
     named = [(s,) + project.locate(s.url) for s in scripts if s.url and not s.url.startswith("node:") and s not in ours]
     tests = {path for s, path, _ in named if project.is_test(s.url)}
     require(len(tests) == 1, "%s: one process or worker loaded several test files: %s" % (project.name, ", ".join(sorted(tests)[:5])))
-    test, found = tests.pop(), {name: collections.Counter() for name in CLASSES}
+    test, found = tests.pop(), {name: collections.defaultdict(Loaded) for name in CLASSES}
+
+    def text_of(s, name):
+        url, text = notes.get(s.id, (None, None))
+        require(text and url == s.url and texts.lengths[text] == s.size, "%s: the text of a script is not known: %s" % (project.name, name))
+        return text
     for s, path, query in named:
-        found[project.classify(path, test)][path, query] += s.times
+        found[project.classify(path, test)][path, query].add(project, path, s, text_of(s, path))
     packages = {name for name in project.rules["environment"] for path, _ in found["environment"] if "/node_modules/%s/" % name in "/" + path}
     for s in scripts:
         if not s.url:
-            require(s.id in texts and units(texts[s.id]) == s.size, "%s: it is not known what a script without a name is, in %s" % (project.name, test))
-            kind, name = project.explain(texts[s.id], test, packages)
-            found[kind][name, ""] += s.times
-    found["built_in"].update(s.url for s in scripts if s.url.startswith("node:"))
+            text = text_of(s, "one without a name in " + test)
+            kind, name = project.explain(texts.read(text), test, packages)
+            found[kind][name, ""].add(project, name, s, text)
+    for s in scripts:
+        if s.url.startswith("node:"):
+            found["built_in"][s.url].times += s.times
     return test, found
 
 
-def read_texts(project, path):
-    """{number: text} of the scripts without a name in one process or worker. There is no file if it has none."""
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, encoding="utf-8", newline="\n") as f:
-            said = [json.loads(line) for line in f]
-    except (OSError, ValueError):
-        said = [None]
-    require(all(isinstance(x, list) and len(x) == 2 and all(isinstance(y, str) for y in x) for x in said), "%s: the text of a script without a name cannot be read" % project.name)
-    require(len({number for number, _ in said}) == len(said), "%s: two scripts without a name have one number" % project.name)
-    return dict(said)
-
-
-def read_coverage(project, directory, unnamed, files):
+def read_coverage(project, directory, noted, files, work):
     """What each of FILES, paths below ROOT, loaded: one row each, in their order. DIRECTORY has V8's
-    coverage and UNNAMED the texts of the scripts without a name."""
-    found, without = {}, 0
-    names = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
+    coverage and NOTED what script-texts.cjs wrote."""
+    names, notes = sorted(os.listdir(directory)) if os.path.isdir(directory) else [], {}
     for name in names:
         of = COVERAGE_FILE.fullmatch(name)
         require(of, "%s: something else is among the coverage" % project.name)
+        notes[name] = read_notes(project, os.path.join(noted, "scripts-%s-%s.jsonl" % of.groups()))
+    texts = Texts(project, noted, {text for about in notes.values() for _, text in about.values()}, work)
+    rows, without = {}, 0
+    for name in names:
         try:
             with open(os.path.join(directory, name), encoding="utf-8") as f:
                 scripts = json.load(f)["result"]
         except (OSError, ValueError, KeyError, TypeError):
             raise c.Stop("%s: a coverage file cannot be read" % project.name)
-        test, about = loaded(project, scripts, read_texts(project, os.path.join(unnamed, "unnamed-%s-%s.jsonl" % of.groups())))
+        test, about = loaded(project, scripts, notes[name], texts)
         if test is None:
             without += 1
             continue
         require(test in files, "%s: a test file ran that was not selected: %s" % (project.name, test))
-        require(test not in found, "%s: two processes or workers ran %s" % (project.name, test))
-        found[test] = about
-    missing = [path for path in files if path not in found]
+        require(test not in rows, "%s: two processes or workers ran %s" % (project.name, test))
+        rows[test] = row(about, texts)
+    missing = [path for path in files if path not in rows]
     require(not missing, "%s: no coverage for %s" % (project.name, ", ".join(missing[:5])))
     require(without == project.rules["without_test"], "%s: %d processes or workers ran no test file, not %d" % (project.name, without, project.rules["without_test"]))
-    return [{"scripts": {name: len(found[path][name]) for name in CLASSES}, "evaluations": {name: sum(found[path][name].values()) for name in COMPARED}} for path in files]
+    return [rows[path] for path in files]
+
+
+def row(found, texts):
+    of = lambda measure: {name: sum(measure(x) for x in found[name].values()) for name in COMPARED}
+    return {"scripts": {name: len(found[name]) for name in CLASSES}, "evaluations": of(lambda x: x.times), "loaded_units": of(lambda x: texts.size(x.text)),
+            "executed_units": of(lambda x: texts.size(x.text, x.parts)), "functions_run": of(lambda x: len(x.functions))}
 
 
 # --- Which test files -------------------------------------------------------------------------------
@@ -261,6 +437,37 @@ def related(files):
 
 # --- Running them -----------------------------------------------------------------------------------
 
+def short_place():
+    """A new private directory for the copies, which is removed again. Its real path has ROOT_UNITS characters
+    on every system, and every one is the same in a URL."""
+    top = os.path.realpath(SHARED)
+    # Python adds eight random characters of a-z, 0-9 and _.
+    prefix = "redline".ljust(ROOT_UNITS - len(top) - 1 - 8, "-")
+    require(len(os.path.join(top, prefix)) + 8 == ROOT_UNITS and urllib.parse.quote(top) == top, "the real path of %s is too long or has other characters than a URL" % SHARED)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=top)
+
+
+def require_short(place):
+    require(len(place) == ROOT_UNITS and urllib.parse.quote(place) == place and os.path.realpath(place) == place, "the place for the copies is not the intended one")
+
+
+def require_alone(place):
+    """Nothing above PLACE is found by what looks for packages and settings there. Others can write to SHARED."""
+    at = place
+    while at != os.path.dirname(at):
+        at = os.path.dirname(at)
+        try:
+            found = sorted(name for name in os.listdir(at) if LOOKED_FOR.fullmatch(name))
+        except OSError as e:
+            raise c.Stop("cannot see what is in %s: %s" % (at, e.strerror))
+        require(not found, "%s has %s, which could change what the tests load" % (at, ", ".join(found[:5])))
+
+
+def copy(home, to, work):
+    # -a keeps permissions, which are compared as well. -c shares the contents until one side changes.
+    c.command(["cp", "-ca" if platform.system() == "Darwin" else "-a", home, to], work)
+
+
 class ReferenceCopy:
     """A copy of element-web whose sibling packages are built, which its tests need, as in
     validation/costs.py. The only thing added by hand is a link to the TypeScript 6.0.3 that its lockfile
@@ -270,8 +477,7 @@ class ReferenceCopy:
 
     def __init__(self, ref, work, verified):
         self.name, self.home, self.verified = ref["name"], os.path.join(work, ref["name"]), verified
-        # -a keeps permissions, which are compared as well. -c shares the contents until one side changes.
-        c.command(["cp", "-ca" if platform.system() == "Darwin" else "-a", os.path.join(c.STATE, ref["name"]), self.home], work)
+        copy(os.path.join(c.STATE, ref["name"]), self.home, work)
         shutil.rmtree(os.path.join(self.home, ".git"))
         provenance.apart(lambda: self.require_only({}))
         self.links = {}
@@ -315,9 +521,10 @@ def read_outcomes(name, status, text, report, files):
     return {path: dict(about, not_run=len(about["not_run"])) for path, about in found.items()}
 
 
-def watched(coverage, unnamed):
-    """The environment in which Node.js writes down what each process and worker loads."""
-    return {"NODE_V8_COVERAGE": coverage, "REDLINE_UNNAMED": unnamed, "NODE_OPTIONS": '--require "%s"' % PRELOAD.replace("\\", "\\\\").replace('"', '\\"')}
+def watched(coverage, texts):
+    """The environment in which Node.js writes down what each process and worker loads. By its documentation,
+    coverage is less precise for functions that come from its compile cache."""
+    return {"NODE_V8_COVERAGE": coverage, "REDLINE_TEXTS": texts, "NODE_DISABLE_COMPILE_CACHE": "1", "NODE_OPTIONS": '--require "%s"' % PRELOAD.replace("\\", "\\\\").replace('"', '\\"')}
 
 
 def run_vitest(ref, home, files, work, extra):
@@ -332,25 +539,31 @@ def run_node(repo, files, work, extra):
     return read_outcomes("generated", status, text, report, files)
 
 
-def count(ref, generated, commit, place, verified):
+def count(ref, generated, commit, verified):
     """Runs every selection once, without timing it. REF is element-web and GENERATED where the generated
     project is. VERIFIED gives the files of element-web as they were checked. Whatever changes a file of
     either project while the tests run stops the count."""
     require(ref["name"] == "element-web", "part C is judged against element-web")
-    # Short, and without links, as the coverage names its files.
-    work = os.path.join(os.path.realpath(place), "count")
-    os.mkdir(work)
+    with short_place() as work:
+        require_short(work)
+        require_alone(work)
+        out = count_in(work, ref, generated, commit, verified)
+        require_alone(work)
+    return out
+
+
+def count_in(work, ref, generated, commit, verified):
     h.require_offline(work)
     out = []
 
     def add(project, chosen, commit, eligible, directory, files, run):
-        coverage, unnamed = os.path.join(work, "coverage"), os.path.join(work, "unnamed")
-        os.mkdir(unnamed)
-        did = run(watched(coverage, unnamed))
-        rows = read_coverage(project, coverage, unnamed, [os.path.join(directory, path) for path in files])
+        coverage, texts = os.path.join(work, "coverage"), os.path.join(work, "texts")
+        os.mkdir(texts)
+        did = run(watched(coverage, texts))
+        rows = read_coverage(project, coverage, texts, [os.path.join(directory, path) for path in files], work)
         shutil.rmtree(coverage)
-        shutil.rmtree(unnamed)
-        out.append({"project": project.name, "chosen": chosen, "commit": commit, "eligible": eligible, "test_files": len(files), "paths_sha256": h.paths_sha256(files), "passed": sum(f["passed"] for f in did.values()), "not_run": sum(f["not_run"] for f in did.values()),
+        shutil.rmtree(texts)
+        out.append({"project": project.name, "chosen": chosen, "commit": commit, "eligible": eligible, "test_files": len(files), "paths_sha256": h.paths_sha256(files), "passed": sum(f["passed"] for f in did.values()), "not_run": sum(f["not_run"] for f in did.values()), "observed_only": list(project.rules["observed_only"]),
                     "files": [dict(path=path, **did[path], **row) for path, row in zip(files, rows)]})
     tracked = list(c.committed(os.path.join(c.STATE, ref["name"]), ref["commit"]))
     tests = [os.path.relpath(p, ref["directory"]) for p in tracked if p.startswith(ref["directory"] + "/src/") and re.search(r"\.test\.tsx?$", p)]
@@ -359,9 +572,12 @@ def count(ref, generated, commit, place, verified):
     add(Project(ref["name"], held.home, tracked), "sha256", ref["commit"], len(tests), ref["directory"], files, lambda extra: run_vitest(ref, held.home, files, work, extra))
     held.require_unchanged()
 
-    before, repo = provenance.generated_files(generated, commit), os.path.join(os.path.realpath(generated), "repo")
+    before, home = provenance.generated_files(generated, commit), os.path.join(work, "generated")
+    copy(generated, home, work)
+    provenance.require_same("the copy of the generated project", before, provenance.generated_files(home, commit))
+    repo = os.path.join(home, "repo")
     tracked = list(c.committed(repo, commit))
-    project = Project("generated", generated, [os.path.join("repo", path) for path in tracked])
+    project = Project("generated", home, [os.path.join("repo", path) for path in tracked])
     tests = [p for p in tracked if p.startswith("test/") and TEST_FILE.search(p)]
     texts = {}
     for path in tracked:
@@ -369,15 +585,17 @@ def count(ref, generated, commit, place, verified):
             texts[path] = f.read()
     for chosen, files, eligible in (("sha256", sample("generated", tests), len(tests)), ("workload", related(texts), len(tests) - (ENTRY_TEST in tests))):
         add(project, chosen, commit, eligible, "repo", files, lambda extra, files=files: run_node(repo, files, work, extra))
-    provenance.require_same("the generated project", before, provenance.generated_files(generated, commit))
+    for at in (home, generated):
+        provenance.require_same("the generated project", before, provenance.generated_files(at, commit))
     return out
 
 
 # --- What is expected -------------------------------------------------------------------------------
 
 def compared(selections):
-    """The part that has to be the same on every machine."""
-    return [dict(s, files=[dict(f, scripts={name: f["scripts"][name] for name in COMPARED}) for f in s["files"]]) for s in selections]
+    """The part that has to be the same on every machine: all but the number of Node.js's own modules and
+    what a selection itself calls observed only."""
+    return [dict(s, files=[dict({k: x for k, x in f.items() if k not in s.get("observed_only", ())}, scripts={name: f["scripts"][name] for name in COMPARED}) for f in s["files"]]) for s in selections]
 
 
 def differences(selections, expected):
@@ -405,11 +623,12 @@ PASS, FAIL, MISSING = "would pass", "would fail", "missing evidence"
 
 
 def percentiles(files):
-    """{scripts or evaluations: {class: its percentiles}}. Each is the value of a real test file."""
+    """{measure: {class: its percentiles}}. Each is the value of a real test file. Packages and the simulated
+    browser are added up for each file first. Older results have no sizes."""
     def of(counts):
         values = dict({name: [n[name] for n in counts] for name in counts[0]}, **{TOGETHER: [n["package"] + n["environment"] for n in counts]})
         return {name: {"p%d" % p: c.percentile(found, p) for p in PERCENTILES} for name, found in values.items()}
-    return {what: of([f[what] for f in files]) for what in ("scripts", "evaluations")}
+    return {what: of([f[what] for f in files]) for what in MEASURES if what in files[0]}
 
 
 def light_files(files):
@@ -427,7 +646,8 @@ def within_share(points, of):
 FACTOR = ("factor of 1.5", c.within_factor, None)
 LINES = [(label % at, lambda s, name=name, p=p: s["percentiles"]["scripts"][name][p]) + FACTOR
          for label, name in (("Own modules, %s", "own"), ("Package scripts, %s", TOGETHER)) for at, p in (("median", "p50"), ("90th percentile", "p90"))]
-LINES += [("Loaded size of %s, median" % what, None) + FACTOR for what in ("own modules", "package scripts")]
+# A result from before the sizes were counted has none.
+LINES += [("Loaded size of %s, median" % what, lambda s, name=name: s["percentiles"]["loaded_units"][name]["p50"] if "loaded_units" in s["percentiles"] else None) + FACTOR for what, name in (("own modules", "own"), ("package scripts", TOGETHER))]
 LINES += [("Share of light tests", lambda s: s["light_files"], "10 points", within_share(10, SAMPLE), SAMPLE)]
 LINES += [("CPU time of %d test files" % n, None) + FACTOR for n in (5, 15, 60)]
 
@@ -449,7 +669,13 @@ def part_c(selections):
     for measure, get, limit, passes, of in LINES:
         value, want = (get(generated), get(primary)) if get else (None, None)
         limits.append({"measure": measure, "value": value, "primary": want, "of": of, "limit": limit, "verdict": verdict(value, want, passes)})
-    return {"enforced": ENFORCED, "verdict": together([row["verdict"] for row in limits]), "limits": limits, "selections": found}
+    part = {"enforced": ENFORCED, "verdict": together([row["verdict"] for row in limits]), "limits": limits, "selections": found}
+    # The sizes hold for paths of this length only.
+    return dict(part, root_units=ROOT_UNITS) if sized(selections) else part
+
+
+def sized(selections):
+    return "loaded_units" in selections[0]["files"][0]
 
 
 def unmet(part):
@@ -471,14 +697,25 @@ COUNTS, TIMES = ({name: v.WHOLE for name in names} for names in (CLASSES, COMPAR
 SHOWN, SHOWN_TIMES = ({name: {"p%d" % p: v.WHOLE for p in PERCENTILES} for name in names + (TOGETHER,)} for names in (CLASSES, COMPARED))
 SELECTION = {"project": re.compile("|".join(PROJECTS)), "chosen": re.compile("sha256|workload"), "commit": v.GIT_ID, "eligible": v.WHOLE, "test_files": v.WHOLE, "paths_sha256": v.SHA256, "passed": v.WHOLE, "not_run": v.WHOLE,
              "light_files": v.WHOLE, "percentiles": {"scripts": SHOWN, "evaluations": SHOWN_TIMES}, "files": [{"path": re.compile(r"(?!.*\.\.)[A-Za-z0-9_@.-]+(/[A-Za-z0-9_@.-]+)*"), "passed": v.WHOLE, "not_run": v.WHOLE, "outcomes_sha256": v.SHA256, "scripts": COUNTS, "evaluations": TIMES}]}
+# As above, with the sizes.
+SIZED = dict(SELECTION, observed_only=[re.compile("|".join(SIZES))], percentiles=dict(SELECTION["percentiles"], **{what: SHOWN_TIMES for what in SIZES}), files=[dict(SELECTION["files"][0], **{what: TIMES for what in SIZES})])
 
 
-def problem(part, commits, expected_sha256):
+def contradiction(f):
+    """Whether the counts of one test file contradict each other."""
+    if f["scripts"]["test"] != 1 or any(not (f["scripts"][name] <= n and bool(n) == bool(f["scripts"][name])) for name, n in f["evaluations"].items()):
+        return True
+    # What was not loaded has no size, nothing runs outside of what was loaded, and no function without text.
+    return "loaded_units" in f and any(f["executed_units"][name] > f["loaded_units"][name] or not f["scripts"][name] and f["loaded_units"][name] or not f["executed_units"][name] and f["functions_run"][name] for name in COMPARED)
+
+
+def problem(part, commits, expected_sha256, with_sizes=True):
     """Why part C of a result is not whole or contradicts itself, or None. COMMITS are the projects' and
-    EXPECTED_SHA256 the digest of the expected counts, both as the result records them."""
+    EXPECTED_SHA256 the digest of the expected counts, both as the result records them. WITH_SIZES: whether
+    its schema has them."""
     if not isinstance(part, dict) or not isinstance(part.get("selections"), list):
         return "part C is missing"
-    wrong = v.mismatch(part["selections"], [SELECTION], "part_c.selections")
+    wrong = v.mismatch(part["selections"], [SIZED if with_sizes else SELECTION], "part_c.selections")
     if wrong:
         return wrong
     if [(s["project"], s["chosen"]) for s in part["selections"]] != list(SELECTIONS):
@@ -491,9 +728,10 @@ def problem(part, commits, expected_sha256):
             return "part C is about another project"
         if not all(f["passed"] for f in s["files"]) or any(s[k] != sum(f[k] for f in s["files"]) for k in ("passed", "not_run")):
             return "a test file of part C did not run, or the tests do not add up"
-        for f in s["files"]:
-            if f["scripts"]["test"] != 1 or any(not (f["scripts"][name] <= n and bool(n) == bool(f["scripts"][name])) for name, n in f["evaluations"].items()):
-                return "the counts of a test file contradict each other"
+        if with_sizes and s["observed_only"] != list(PROJECTS[s["project"]]["observed_only"]):
+            return "part C does not say what is only observed"
+        if any(contradiction(f) for f in s["files"]):
+            return "the counts of a test file contradict each other"
     raw = [{k: x for k, x in s.items() if k not in ("light_files", "percentiles")} for s in part["selections"]]
     # As text, because for Python 0 equals False and 1.0 equals 1.
     if part.get("enforced") is not ENFORCED or json.dumps(part, sort_keys=True) != json.dumps(part_c(raw), sort_keys=True):
@@ -516,11 +754,21 @@ def markdown(part):
     out += ["", "Together: **%s**." % part["verdict"], ""]
     out += ["Scripts loaded by one test file, 10th / 25th / 50th / 75th / 90th percentile of %d files. Each script counts once, however often it is evaluated." % SAMPLE, "",
             "| | %s |" % " | ".join("%s, %s" % (s["project"], "the workload's own" if s["chosen"] == "workload" else "by SHA-256") for s in part["selections"]), "|---|%s" % ("---|" * len(part["selections"]))]
-    labels = (("Own modules", "own"), ("Packages, with the simulated browser", TOGETHER), ("The simulated browser alone", "environment"), ("Test support", "test_support"), ("Test runner", "runner"), ("Built into Node.js", "built_in"))
+    labels = (("Own modules", "own"), ("Packages, with the simulated browser", TOGETHER), ("The simulated browser alone", "environment"), ("Test files", "test"), ("Test support", "test_support"), ("Test runner", "runner"), ("Built into Node.js", "built_in"))
     line = lambda s, what, name: " / ".join("{:,}".format(s["percentiles"][what][name]["p%d" % p]) for p in PERCENTILES)
-    out += ["| %s | %s |" % (label, " | ".join(line(s, "scripts", name) for s in part["selections"])) for label, name in labels]
+    head = out[-2:]
+
+    def rows(what):
+        return ["| %s | %s |" % (label, " | ".join(line(s, what, name) for s in part["selections"])) for label, name in labels if name in part["selections"][0]["percentiles"][what] and (what, name) != ("scripts", "test")]
+    out += rows("scripts")
     out += ["| Light tests, under %d own modules | %s |" % (LIGHT, " | ".join(share(s["light_files"], s["test_files"]) for s in part["selections"]))]
     again = [sum(n - f["scripts"][name] for f in s["files"] for name, n in f["evaluations"].items()) for s in part["selections"]]
     out += ["| Evaluated again, all files together, without Node.js's own | %s |" % " | ".join("{:,}".format(n) for n in again)]
     out += ["| Tests that passed / not run | %s |" % " | ".join("{:,} / {:,}".format(s["passed"], s["not_run"]) for s in part["selections"]), ""]
+    if sized(part["selections"]):
+        observed = sorted({s["project"] for s in part["selections"] if s["observed_only"]})
+        only = "**Observed only for %s:** repeated runs of the same files differed, so it is not compared with a record." % ", ".join(observed)
+        for what, title in (("loaded_units", "Loaded size, in UTF-16 units of the scripts as V8 compiled them, without a source map comment at their end. The projects were in a directory whose path has %d characters." % part["root_units"]),
+                            ("executed_units", "Executed size: the part of that in functions or blocks that ran at least once. " + only), ("functions_run", "Different functions that ran. The top of a script is not one. " + only)):
+            out += [title, ""] + head + rows(what) + [""]
     return "\n".join(out)

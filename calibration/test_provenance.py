@@ -38,7 +38,7 @@ def started(tool):
         with open(hook) as f:
             at, command = json.load(f).get(tool, (0, ""))
         if at == count:
-            subprocess.run(["/bin/sh", "-ec", command], cwd=ROOT, check=True)
+            subprocess.run(["/bin/sh", "-ec", command], cwd=ROOT, env=dict(os.environ, AT=os.getcwd()), check=True)
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -141,6 +141,10 @@ if sys.argv[1].endswith("vite.js"):
     started("build")
     write("dist/made.js" if os.path.basename(os.getcwd()) == "shared-components" else "lib/made.js", "made\n")
     sys.exit()
+if sys.argv[1] == "--no-warnings":  # Finds the source map comments: there are none.
+    with open(sys.argv[-2]) as f:
+        write(sys.argv[-1], json.dumps([[] for _ in json.load(f)]))
+    sys.exit()
 started("tests")
 files, vitest, wrong = [a for a in sys.argv[1:] if a.endswith(".test.ts")], sys.argv[1].endswith("vitest.mjs"), other("tests")
 top = os.path.realpath("../.." if vitest else "..")
@@ -156,7 +160,14 @@ if vitest:
     write(top + "/node_modules/.vitest-cache/made", "transformed")
 def cover(n, urls):
     urls = ["node:fs", "file://" + re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)] + urls
-    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 9, "count": 1}]}]} for i, url in enumerate(urls)]}))
+    size = 8 if wrong == "a script of another size" else 9
+    text = ("x" * size).encode("utf-16-le")
+    digest = hashlib.sha256(text).hexdigest()
+    result = [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": size, "count": 1}]}, {"functionName": "f", "ranges": [{"startOffset": 1, "endOffset": 4, "count": int(wrong != "less that runs")}]}]} for i, url in enumerate(urls)]
+    write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": result}))
+    write(os.environ["REDLINE_TEXTS"] + "/scripts-1-%d.jsonl" % n, "".join(json.dumps([x["scriptId"], x["url"], False, digest]) + "\n" for x in result[1:]))
+    with open(os.environ["REDLINE_TEXTS"] + "/" + digest + ".txt", "wb") as f:
+        f.write(text)
 if vitest:  # What starts the workers.
     cover(999, [])
 for n, file in enumerate(files[1:] if wrong == "one test file less" else files):
@@ -168,7 +179,7 @@ write(report, json.dumps({"reason": state, "unhandled_errors": [], "files": [{"p
 sys.exit(state == "failed")
 """
 NODE = """#!/bin/sh
-case "$1" in -e | --test | *vite.js | *vitest.mjs) exec '%s' -IS "$(dirname "$0")/../tests.py" "$@" ;; esac
+case "$1" in -e | --test | --no-warnings | *vite.js | *vitest.mjs) exec '%s' -IS "$(dirname "$0")/../tests.py" "$@" ;; esac
 exec '%s' -I "$@"
 """ % (sys.executable, sys.executable)
 # The files that `test-related` has to run: the edited module's own test, the only other one that loads it, and the rest by path.
@@ -424,6 +435,9 @@ class Whole(Real):
                     own = 1 + (s["project"] == "element-web")
                     for f in s["files"]:
                         self.assertEqual(f["scripts"], {"own": own, "package": 1, "environment": 0, "test": 1, "test_support": 0, "runner": 0, "built_in": 1})
+                        self.assertEqual([(f[k]["own"], f[k]["package"]) for k in ("loaded_units", "executed_units", "functions_run")], [(9 * own, 9), (9 * own, 9), (own, 1)])
+                self.assertEqual((part["root_units"], [s["observed_only"] for s in part["selections"]]), (32, [["executed_units", "functions_run"], [], []]))
+                self.assertIn("**Observed only for element-web:**", shown_calibration)
                 self.assertIn("**in evaluation mode**", shown_calibration)
             else:
                 self.assertEqual(origin["projects"][0]["corrections"]["files"], ["apps/web/@types/redline.d.ts", "apps/web/src/a.ts", "apps/web/src/b.ts", "apps/web/src/i18n/strings/en_EN.json", "apps/web/tsconfig.redline.json"])
@@ -584,16 +598,16 @@ class Counting(Real):
             alone = at.python("calibration/calibrate.py", "count")
             self.assertEqual(alone.returncode, 1)
             self.assertRegex(alone.stderr, why)
-        self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1"), ("another test of the same number", "do not load what is recorded(.|\n)*outcomes_sha256")], check)
+        self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1"), ("a script of another size", "do not load what is recorded(.|\n)*loaded_units"), ("less that runs", "generated, by sha256(.|\n)*functions_run"), ("another test of the same number", "do not load what is recorded(.|\n)*outcomes_sha256")], check)
 
     def test_a_change_while_the_tests_run(self):
         def check(at, during):
             at.hook(tests=(3, during))
             self.refused(at, "calibration", "changed|not the pinned ones for|not what was used")
-        self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/node-outcomes-reporter.mjs", "echo >> calibration/unnamed-scripts.cjs", "echo >> calibration/expected/scripts.json"], check)
+        self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/node-outcomes-reporter.mjs", "echo >> calibration/script-texts.cjs", "echo >> calibration/source-map-comments.cjs", "echo >> calibration/expected/scripts.json"], check)
 
     # In the copy of element-web, which only exists while the tests run.
-    COPY = "cd .toolchain/calibration/*/count/element-web; "
+    COPY = "cd \"$AT\"; while ! [ -e pnpm-lock.yaml ]; do cd ..; done; "
     UNREAD = "node_modules/.pnpm/dep@1/node_modules/dep/unread.js"
     # (when, what is done to a project, why it is refused). The counts and outcomes stay the same.
     TAMPERED = [
@@ -604,6 +618,8 @@ class Counting(Real):
         ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "not what was verified: node_modules/.vitest-cache/link"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
         ({"build": 1}, COPY + "echo x >> " + UNREAD, "not what was verified: " + UNREAD), ({"build": 3}, COPY + "echo >> pnpm-lock.yaml", "not what was verified: pnpm-lock.yaml"), ({"build": 2}, COPY + "echo x > packages/module-api/made.js", "not what was verified: packages/module-api/made.js"),
         ({"build": 2}, COPY + "mkdir packages/module-api/lib; ln -s ../src packages/module-api/lib/link", "build made a link"), ({"build": 3}, COPY + "mkdir node_modules/.vitest-cache", "build ran its tests"),
+        ({"tests": 2}, "cd \"$AT/..\"; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd \"$AT/..\"; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
+        # What it was copied from.
         ({"tests": 2}, "cd .toolchain/calibration/*/*/repo/..; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd .toolchain/calibration/*/*/repo/..; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
     ]
 
@@ -639,6 +655,32 @@ class Counting(Real):
             self.assertEqual(p.tree(at.at("calibration"), "it"), before)
         self.each(["count", "accept"], check)
 
+    def test_a_copy_of_the_generated_project_that_is_not_the_original_is_never_run(self):
+        def check(at, command):
+            write(at.at(".toolchain/node-24.24.0/bin/cp"), "#!/bin/sh\nset -e\n/bin/cp \"$@\"\ncase \"$3\" in */generated) echo x >> \"$3/node_modules/dep/index.d.ts\" ;; esac\n", 0o755)
+            at.hook()
+            done = at.python("calibration/calibrate.py", command)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("the copy of the generated project changed", done.stderr)
+            with open(os.path.join(at.place, "count-tests")) as f:
+                self.assertEqual(f.read(), "1")  # Only element-web's.
+        self.each(["count", "accept"], check)
+
+    def test_the_place_of_the_copies_is_private_short_and_gone_afterwards(self):
+        def check(at, case):
+            fails, during = case
+            seen = os.path.join(at.place, "seen")
+            at.hook(tests=(2, "cd \"$AT/../..\"; pwd -P > '%s'; ls -ld . >> '%s'; %s" % (seen, seen, during)))
+            done = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(done.returncode != 0, fails, done.stderr)
+            with open(seen) as f:
+                place, mode = f.read().splitlines()
+            self.assertRegex(place, "^(/private)?/var/tmp/redline-*[a-z0-9_]{8}$")
+            self.assertEqual((len(place), mode[:10]), (32, "drwx------"))
+            self.assertFalse(os.path.lexists(place))
+            self.assertNotIn(place, done.stdout)
+        self.each([(False, "true"), (True, "exit 1"), (True, "echo x >> generated/node_modules/dep/index.d.ts")], check)
+
     def test_alone_it_times_and_writes_nothing(self):
         def check(at, _):
             self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
@@ -668,8 +710,19 @@ class Counting(Real):
     def test_a_result_from_before_the_counts_can_still_be_shown(self):
         def check(at, _):
             result = self.result(at, "calibration")
-            old = uncounted(result, c.UNCOUNTED_SCHEMA)
+            old, unsized = uncounted(result, c.UNCOUNTED_SCHEMA), without_sizes(result)
             path = "results/calibration.json"
+            # With the numbers of scripts but without sizes, as `git show e5d6ec9` wrote it.
+            write(at.at(path), json.dumps(unsized))
+            shown = at.python("calibration/calibrate.py", "show", path)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("| Loaded size of own modules, median | not measured | not measured | factor of 1.5 | **missing evidence** |", shown.stdout)
+            self.assertNotIn("Loaded size, in", shown.stdout)
+            self.assertNotIn("| Test files |", shown.stdout)
+            files = result["provenance"]["files"]
+            for wrong in (dict(unsized, schema=c.SCHEMA), dict(result, schema=c.UNSIZED_SCHEMA), dict(unsized, part_c=result["part_c"]), dict(result, part_c=unsized["part_c"]), dict(unsized, provenance=result["provenance"]), dict(unsized, schema=c.UNCOUNTED_SCHEMA),
+                          dict(result, provenance=dict(result["provenance"], files={**files, "calibration/unnamed-scripts.cjs": "0" * 64})), dict(result, provenance=dict(result["provenance"], files={k: x for k, x in files.items() if "source-map" not in k}))):
+                self.assertIsNotNone(p.calibration_problem(wrong))
             write(at.at(path), json.dumps(old))
             shown = at.python("calibration/calibrate.py", "show", path)
             self.assertEqual(shown.returncode, 0, shown.stderr)
@@ -679,6 +732,25 @@ class Counting(Real):
             for wrong in (dict(old, part_c=result["part_c"]), dict(old, schema=c.SCHEMA), dict(result, schema=c.UNCOUNTED_SCHEMA)):
                 self.assertIsNotNone(p.calibration_problem(wrong))
         self.each([None], check)
+
+
+def without_sizes(result):
+    """The same result as the programs wrote it before they counted sizes. Its record was another one."""
+    result, sizes = copy.deepcopy(result), ("loaded_units", "executed_units", "functions_run")
+    result["schema"], files, part = c.UNSIZED_SCHEMA, result["provenance"]["files"], result["part_c"]
+    for path in ("calibration/script-texts.cjs", "calibration/source-map-comments.cjs"):
+        del files[path]
+    files.update({"calibration/unnamed-scripts.cjs": "0" * 64, "calibration/expected/scripts.json": "0" * 64})
+    del part["root_units"]
+    for s in part["selections"]:
+        del s["observed_only"]
+        for at in [s["percentiles"]] + s["files"]:
+            for k in sizes:
+                del at[k]
+    for row in part["limits"]:
+        if row["measure"].startswith("Loaded size"):
+            row.update(value=None, primary=None, verdict="missing evidence")
+    return result
 
 
 def uncounted(result, schema):
@@ -1236,7 +1308,9 @@ class Results(Real):
                 "lines by origin": lambda r: r["projects"][0]["complexity"]["lines_by_origin"].update(own_source=0), "a distribution": lambda r: r["projects"][0]["topology"]["imports_per_source_file"].update(median=9), "a warning left out": lambda r: r["warnings"].clear(),
                 "part C enforced": lambda r: r["part_c"].update(enforced=True), "part C in no known mode": lambda r: r["part_c"].update(enforced=0), "part C with 1.0 for 1": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=float(r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"]["p50"])),
                 "a count that is true": lambda r: r["part_c"]["selections"][0]["files"][0]["scripts"].update(test=True), "tests that do not add up": lambda r: r["part_c"]["selections"][0]["files"][0].update(passed=2), "other outcomes": lambda r: r["part_c"]["selections"][0]["files"][0].update(outcomes_sha256="0" * 64), "part C passed": lambda r: r["part_c"].update(verdict="would pass"), "a time out of nowhere": lambda r: r["part_c"]["limits"][-1].update(value=1, primary=1, verdict="would pass"),
-                "a line of part C less": lambda r: r["part_c"]["limits"].pop(), "another count": lambda r: r["part_c"]["selections"][1]["files"][0]["scripts"].update(own=2), "another percentile": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=9),
+                "a line of part C less": lambda r: r["part_c"]["limits"].pop(), **{"another " + k: lambda r, k=k: r["part_c"]["selections"][1]["files"][0][k].update(own=2) for k in ("loaded_units", "executed_units", "functions_run")}, "more that ran than was loaded": lambda r: r["part_c"]["selections"][0]["files"][0]["executed_units"].update(package=10),
+                "nothing said to be observed only": lambda r: r["part_c"]["selections"][0]["observed_only"].clear(), "more observed only": lambda r: r["part_c"]["selections"][1]["observed_only"].append("functions_run"), "another place": lambda r: r["part_c"].update(root_units=33), "a size without its limit": lambda r: r["part_c"]["limits"][4].update(verdict="missing evidence"), "a size left out": lambda r: r["part_c"]["selections"][0]["files"][0].pop("loaded_units"),
+                "another count": lambda r: r["part_c"]["selections"][1]["files"][0]["scripts"].update(own=2), "another percentile": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=9),
                 "a test file less": lambda r: r["part_c"]["selections"][0]["files"].pop(), "a selection less": lambda r: r["part_c"]["selections"].pop(), "counts of another commit": lambda r: r["part_c"]["selections"][0].update(commit="1" * 40)}),
             "known-errors": dict(both, **{
                 "no corrected files": lambda r: origin(r)["projects"][0]["corrections"]["files"].clear(), "no known errors": lambda r: r["projects"][0]["versions"][0].update(errors=0), "no types": lambda r: r["projects"][0]["versions"][1].update(types=0),
@@ -1302,12 +1376,12 @@ class Results(Real):
         scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
         counted = c.load("expected", "scripts.json")["selections"]
         for s in counted:
-            s["files"] = [dict(f, scripts=dict(f["scripts"], built_in=1)) for f in s["files"]]
+            s["files"] = [dict(f, scripts=dict(f["scripts"], built_in=1), **{k: f["evaluations"] for k in s["observed_only"]}) for f in s["files"]]
         part = scripts.part_c(counted)
         part.update(enforced=True, verdict="would pass", limits=[dict(row, verdict="would pass") for row in part["limits"]])
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "calibration.json")
-            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.SCHEMA):
+            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.UNSIZED_SCHEMA, c.SCHEMA):
                 for added in (part, None):
                     with self.subTest(schema=schema, added=added is not None):
                         write(path, json.dumps(dict(first, schema=schema, part_c=added)))
@@ -1335,9 +1409,10 @@ class Results(Real):
                 if kind == "calibration":
                     commits, counted = {q["name"]: q["commit"] for q in result["projects"]}, c.load("expected", "scripts.json")["selections"]
                     for s in counted:
-                        s.update(commit=commits[s["project"]], files=[dict(f, scripts=dict(f["scripts"], built_in=1)) for f in s["files"]])
+                        s.update(commit=commits[s["project"]], files=[dict(f, scripts=dict(f["scripts"], built_in=1), **{k: f["evaluations"] for k in s["observed_only"]}) for f in s["files"]])
                     result["part_c"] = json.loads(json.dumps(scripts.part_c(counted)))
                     self.assertIsNone(PROBLEM[kind](uncounted(result, c.UNCOUNTED_SCHEMA)))
+                    self.assertIsNone(PROBLEM[kind](without_sizes(result)))
                     self.assertIn("Together: **would fail**.", c.to_markdown(result))
                 self.assertIsNone(PROBLEM[kind](result))
 
