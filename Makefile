@@ -46,6 +46,13 @@ noted-build:
 	$(MAKE) build
 	BLOOD='$(BLOOD)' python3 -I -B calibration/calibrate.py built
 
+# Only what the test files of element-web and of the generated project load, compared with what is
+# recorded. Nothing is timed and no result is written. See docs/calibration.md.
+.PHONY: count-scripts
+count-scripts: noted-build
+	python3 -I calibration/calibrate.py fetch
+	python3 -I -B calibration/calibrate.py count
+
 # How much the references' known compiler errors change the result. Run `make calibrate` first.
 calibrate-errors: noted-build
 	python3 -I -B calibration/known_errors.py $(CALIBRATE)
@@ -58,6 +65,7 @@ installed-baselines: build
 
 test-calibrate:
 	python3 -B calibration/test_calibrate.py
+	python3 -B calibration/test_loaded_scripts.py
 	python3 -B calibration/test_provenance.py
 
 # The held-out reference, Tailwind CSS: installs it once, then runs its tests without a network and

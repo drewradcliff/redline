@@ -5,6 +5,8 @@ generated project itself.
 usage: calibrate.py fetch                   download and install the references (network)
        calibrate.py measure [--allow-busy]  generate the project, measure all three (no network), write
                                             results/ and fail if a limit is not met
+       calibrate.py count                   only what the tests load, compared with what is recorded: nothing
+                                            is timed and nothing written (no network)
        calibrate.py accept                  record what they contain now as what is expected
        calibrate.py show FILE               print a result as Markdown
        calibrate.py building | built        only for the Makefile: note what build/ is built from
@@ -42,7 +44,9 @@ TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/4"
+SCHEMA = "redline.calibration/5"
+# Says nothing about what the tests load.
+UNCOUNTED_SCHEMA = "redline.calibration/4"
 # Says which packages were installed, but had no independent record to compare them with.
 OBSERVED_SCHEMA = "redline.calibration/3"
 # The results of 2026-12-25. They do not say which programs measured, and nothing can tell now.
@@ -843,7 +847,7 @@ def settings(allow_busy):
 
 
 def measure(allow_busy):
-    provenance = program("calibration/provenance.py")
+    provenance, scripts = program("calibration/provenance.py"), program("calibration/loaded_scripts.py")
     # Before waiting, because reading every installed file is work too.
     record = provenance.Record("calibration", settings(allow_busy))
     host, load_at_start = wait_until_quiet(allow_busy)
@@ -860,6 +864,9 @@ def measure(allow_busy):
             require_expected(ref, facts)
         runs = time_in_turn(described)
         load_at_end = os.getloadavg()[0]
+        # After the last timed run, so that it cannot affect one.
+        counted = scripts.count(primary, home, generator["commit"], tmp)
+        scripts.require_expected(counted)
         record.require_generated(home)
     projects = [summarize(ref, about, runs[ref["name"]]) for ref, about in described]
     result = {
@@ -868,20 +875,44 @@ def measure(allow_busy):
         "runs_per_kind": RUNS, "load_average_at_start": load_at_start, "load_average_at_end": load_at_end, "warnings": warnings_about(host, allow_busy),
         "provenance": record.finish(), "generator": generator, "projects": projects,
     }
-    result.update(compared(projects))
+    result.update(compared(projects), part_c=scripts.part_c(counted))
     provenance.write("calibration.json", to_json(result), provenance.calibration_problem)
     missed = [row["measure"] for row in result["against_primary"]["generated"] if not row["within"]]
     print(to_markdown(result))
     print("Wrote results/calibration.json, with every raw run.")
     if missed:
         raise Stop("the generated project misses %d of %d limits: %s. Do not relax them: the design has to be reviewed." % (len(missed), len(LIMITS), ", ".join(missed)))
+    unmet = scripts.unmet(result["part_c"])
+    if unmet:
+        raise Stop("the generated project does not meet part C: %s. Do not relax it: the design has to be reviewed." % ", ".join(unmet))
+
+
+def count():
+    """What the tests load, without timing anything: also the generator is started without a clock."""
+    require_tools()
+    provenance, scripts = program("calibration/provenance.py"), program("calibration/loaded_scripts.py")
+    record = provenance.Record("counts", None)
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        home = os.path.join(tmp, "generated")
+        status, text = scripts.h.start([os.path.join(ROOT, "build", "generate-project"), home], tmp, tmp)
+        if status != 0:
+            raise Stop("the generated project is not the recorded one: run build/generate-project on a new directory to see why")
+        generator = json.loads(text)
+        record.note_generated(home, generator)
+        counted = scripts.count(load("references.json")["references"][0], home, generator["commit"], tmp)
+        scripts.require_expected(counted)
+        record.require_generated(home)
+    record.finish()
+    print(scripts.markdown(scripts.part_c(counted)))
+    print("Exactly the recorded counts. Nothing was timed, and no result was written.")
 
 
 def to_json(value):
-    """Indented JSON, with each run and each distribution on a line of its own."""
+    """Indented JSON, with each run, each distribution and each test file on a line of its own."""
     text = json.dumps(value, indent=2)
     short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
     text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
+    text = re.sub(r'\{\s*"path": "[^"]*",\s*"scripts": \{[^{}]*\},\s*"evaluations": \{[^{}]*\}\s*\}', short, text)
     return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
 
@@ -982,21 +1013,28 @@ def to_markdown(result):
         if peak:
             out += ["Peak resident memory is %s. It has no limit." % ("not known" if peak["ratio"] is None else "%.2f times %s's%s" % (
                 peak["ratio"], projects[0]["name"], ", **which should be investigated**" if peak["investigate"] and name == "generated" else "")), ""]
+    if "part_c" in result:
+        out.append((sys.modules.get("loaded_scripts") or program("calibration/loaded_scripts.py")).markdown(result["part_c"]))
     return "\n".join(out)
 
 
 def accept():
     require_tools()
-    provenance, pins = program("calibration/provenance.py"), load("references.json")
+    provenance, scripts, pins = program("calibration/provenance.py"), program("calibration/loaded_scripts.py"), load("references.json")
     for ref in pins["references"]:
         check_reference(ref)
         provenance.require_pinned(ref, provenance.reference(ref, pins)[1]["installed"])
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
-        found = [(ref, describe(ref)[2]) for ref in load("references.json")["references"]] + [(GENERATED, describe(GENERATED, generate(tmp)[0])[2])]
+        home, generator = generate(tmp)
+        found = [(ref, describe(ref)[2]) for ref in pins["references"]] + [(GENERATED, describe(GENERATED, home)[2])]
+        counted = scripts.count(pins["references"][0], home, generator["commit"], tmp)
     for ref, facts in found:
         with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(facts, indent=2) + "\n")
         print("%s: %d files, %d types, %d errors" % (ref["name"], facts["files"], facts["types"], len(facts["errors"])))
+    with open(os.path.join(HERE, "expected", "scripts.json"), "w", encoding="utf-8") as f:
+        f.write(to_json({"selections": scripts.compared(counted)}))
+    print("what the tests load: %d selections of %d test files" % (len(counted), scripts.SAMPLE))
 
 
 def main(args):
@@ -1004,6 +1042,8 @@ def main(args):
         fetch()
     elif args in (["measure"], ["measure", "--allow-busy"]):
         measure(len(args) == 2)
+    elif args == ["count"]:
+        count()
     elif args == ["accept"]:
         accept()
     elif len(args) == 2 and args[0] == "show":
