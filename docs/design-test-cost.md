@@ -1,6 +1,6 @@
 # Design: tests that load what real tests load
 
-**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, with part C in evaluation mode. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, with part C in evaluation mode. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
@@ -154,7 +154,7 @@ The [origin of exploratory data](validation.md#where-a-new-result-comes-from) is
 The present project fails part C, and `main` must not have a calibration that always fails. So part C arrives **in evaluation mode:**
 
 - `make calibrate` works it out, prints each line as "would pass" or "would fail", and writes it to the result with `"enforced": false`. Its exit status depends on the twelve old limits only.
-- CI requires the exact counts, which are the same everywhere, and never the times.
+- CI requires the exact counts, which are the same everywhere, and never the times. What element-web's tests execute [is not the same in every run](calibration.md#what-is-not-the-same-in-every-run), so it is published and not required. No limit uses it.
 - **The pull request that makes the tests heavier turns enforcement on,** when all of part C is met and reviewed. Tests cover both modes. Turning it off again needs review, like any limit.
 
 ## The trial
@@ -247,7 +247,7 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), and [the number of scripts and evaluations](calibration.md#what-the-tests-load) for each test file. By them the present project would fail. **Still missing:** sizes, functions, initialization, sharing, transformations, and every time. Part C calls its five lines about size and CPU time "missing evidence" until then.
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), and [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file. By them the present project would fail. **Still missing:** initialization, sharing, transformations, and every time. Part C calls its three lines about CPU time "missing evidence" until then.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.

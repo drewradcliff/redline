@@ -22,7 +22,9 @@ v = c.program("validation/validate.py")
 PROGRAMS = ("calibration/calibrate.py", "calibration/provenance.py", "validation/validate.py")
 CONFIGURATION = ("calibration/references.json", "calibration/element-web.tsconfig.json", "calibration/expected/element-web.json", "calibration/expected/playwright.json")
 # What counts the scripts that the tests load. Of held_out.py only its way to run tests is used.
-COUNTING = ("calibration/loaded_scripts.py", "calibration/held_out.py", "calibration/outcomes-reporter.mjs", "calibration/node-outcomes-reporter.mjs", "calibration/unnamed-scripts.cjs", "calibration/expected/scripts.json")
+COUNTING = ("calibration/loaded_scripts.py", "calibration/held_out.py", "calibration/outcomes-reporter.mjs", "calibration/node-outcomes-reporter.mjs", "calibration/script-texts.cjs", "calibration/source-map-comments.cjs", "calibration/expected/scripts.json")
+# The same for results without sizes. Another program, now gone, noted only the scripts without a name.
+COUNTING_UNSIZED = tuple(path for path in COUNTING if path not in ("calibration/script-texts.cjs", "calibration/source-map-comments.cjs")) + ("calibration/unnamed-scripts.cjs",)
 # Every file of this repository that decides what is measured and how, for each kind of result.
 # "counts" are the counts alone, which are compared and shown but not written.
 MEASURING = {"calibration": PROGRAMS + CONFIGURATION + ("calibration/expected/generated.json",) + COUNTING, "known-errors": PROGRAMS + CONFIGURATION + ("calibration/known_errors.py",),
@@ -471,7 +473,7 @@ PER_LINE = ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")
 COUNTS = ("files", "lines", "symbols", "types", "instantiations")
 ORIGINS = ("own_source", "own_tests", "own_declarations_and_json", "dependency_declarations", "dependency_source", "typescript_libraries")
 CALIBRATION = dict(COMMON, **{
-    "schema": re.compile("|".join(map(re.escape, (c.SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA)))), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
+    "schema": re.compile("|".join(map(re.escape, (c.SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA)))), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
     "generator": {"commit": v.GIT_ID, "packages_sha256": v.SHA256, "expected": v.BOOLEAN, "files": v.WHOLE, "bytes": v.WHOLE, "shape": {k: v.WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
                   "runs": [dict(SAMPLE, kind=re.compile("generate"))], "cpu_ns": STATISTICS, "wall_ns": STATISTICS, "peak_rss_bytes": v.Maybe(STATISTICS)},
     "projects": [{
@@ -484,10 +486,10 @@ CALIBRATION = dict(COMMON, **{
 })
 
 
-def origin_problem(result, kind, observed, without=()):
+def origin_problem(result, kind, observed, counting=COUNTING):
     """Why a result does not say where it comes from, or None. OBSERVED: it is of the older kind, whose
-    packages were not compared with a pin. WITHOUT: files that this schema did not use yet."""
-    files = {path: v.SHA256 for path in MEASURING[kind] if path not in without}
+    packages were not compared with a pin. COUNTING: what counted scripts for this schema."""
+    files = {path: v.SHA256 for path in [p for p in MEASURING[kind] if p not in COUNTING] + [p for p in counting if kind == "calibration"]}
     projects = [dict(PROJECT, installed=v.Maybe(OBSERVED if observed else PINNED))]
     wrong = v.mismatch(result.get("provenance"), dict(PROVENANCE, files=files, projects=projects, executables={path: v.SHA256 for path in STARTED[kind] + ("typescript/lib/tsc",)}), "provenance")
     if wrong:
@@ -553,9 +555,9 @@ def shape_problem(p):
 def calibration_problem(result):
     """Why a new calibration result is not whole or contradicts itself, or None. Derived figures have to
     follow from the raw runs."""
-    if not isinstance(result, dict) or result.get("schema") not in (c.SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA):
+    if not isinstance(result, dict) or result.get("schema") not in (c.SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA):
         return "the schema is not %s" % c.SCHEMA
-    counted = result["schema"] == c.SCHEMA
+    sized, counted = result["schema"] == c.SCHEMA, result["schema"] in (c.SCHEMA, c.UNSIZED_SCHEMA)
     # What has its own check, or varies in a way that a specification cannot say.
     derived = ("provenance", "against_primary", "peak_against_primary", "generated_passes")
     apart_ = derived + ("part_c",) * counted
@@ -564,7 +566,7 @@ def calibration_problem(result):
         for p in plain["projects"]:
             # Only the origins that a project has are there.
             p["complexity"] = dict(p["complexity"], **{k: dict({o: 0 for o in ORIGINS}, **p["complexity"][k]) for k in ("files_by_origin", "lines_by_origin")})
-        wrong = v.mismatch(plain, CALIBRATION, "result") or origin_problem(result, "calibration", result["schema"] == c.OBSERVED_SCHEMA, () if counted else COUNTING)
+        wrong = v.mismatch(plain, CALIBRATION, "result") or origin_problem(result, "calibration", result["schema"] == c.OBSERVED_SCHEMA, COUNTING if sized else COUNTING_UNSIZED if counted else ())
         if wrong:
             return wrong
         settings = result["provenance"]["settings"]
@@ -598,7 +600,7 @@ def calibration_problem(result):
             return "the comparison does not follow from the projects"
         if counted:
             scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
-            return scripts.problem(result.get("part_c"), {p["name"]: p["commit"] for p in result["projects"]}, result["provenance"]["files"]["calibration/expected/scripts.json"])
+            return scripts.problem(result.get("part_c"), {p["name"]: p["commit"] for p in result["projects"]}, result["provenance"]["files"]["calibration/expected/scripts.json"], sized)
     except (AttributeError, KeyError, TypeError, StopIteration, ArithmeticError, IndexError, ValueError):
         return "a part is missing or of another kind"
     return None
