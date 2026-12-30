@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -776,7 +777,7 @@ class Running(Case):
         self.fake(body)
         machine = {"label": "mac-a", "host": copy.deepcopy(REAL["environment"]["host"]), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
         source = {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64}
-        with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda: source), mock.patch.object(v, "ROOT", self.tmp.name), \
+        with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda strict: source), mock.patch.object(v, "ROOT", self.tmp.name), \
                 mock.patch("os.getloadavg", lambda: load), mock.patch("builtins.print"), \
                 mock.patch.object(v, "conditions", conditions or (lambda: dict(MAC, load_average=load[0]))):
             return v.run_set(kind, files, "mac-a", None, False, rehearsal)
@@ -840,6 +841,372 @@ class Running(Case):
             self.assertEqual(v.other_work((0, 0), (500, 1000), 4 * 10**9, 10**9), 10.0)
             self.assertEqual(v.other_work((0, 0), (100, 1000), 4 * 10**9, 10**9), 0.0)
         self.assertIsNone(v.other_work(None, (1, 1), 1, 1))
+
+
+# --- The real commands, in a small repository of their own ---------------------------------------------
+# Committed there as part of its validate.py: a machine that is always idle and on mains power. The
+# program itself has no such switch. A script in PLACE named after a moment runs at that moment.
+START = '\nif __name__ == "__main__":\n    try:\n'
+SIMULATED = """
+
+def moment_of_test(name):
+    script = os.path.join(%(place)r, name)
+    if os.path.exists(script):
+        subprocess.run(["/bin/sh", script], cwd=ROOT, check=True)
+
+
+def idle(count=[0]):
+    count[0] += 1
+    moment_of_test("wait-%%d" %% count[0])
+    return 0.1, 0, 0
+
+
+os.getloadavg = idle
+private_words = set  # CI's user is called "runner", which is no secret.
+virtual_and_container = lambda: (False, False)
+
+
+def conditions(count=[0]):
+    count[0] += 1
+    if count[0] %% 2 == 0:  # The first reading is made before the set, and two more for every run.
+        moment_of_test("ready-%%d" %% (count[0] // 2))
+    return dict(%(mac)r, power_source="battery" if os.path.exists(os.path.join(%(place)r, "battery")) else "ac")
+"""
+# In Redline's place: it gives the next prepared result, as if it had just been measured.
+REDLINE = """#!%(python)s -I
+import datetime, os, subprocess, sys
+place = %(place)r
+if sys.argv[1] == "doctor":
+    open(os.path.join(place, "doctored"), "w").close()
+    sys.stdout.write(open(os.path.join(place, "doctor")).read())
+    sys.exit(0)
+started = datetime.datetime.now(datetime.timezone.utc).strftime("%%Y-%%m-%%dT%%H:%%M:%%S.%%fZ")
+with open(os.path.join(place, "runs"), "a") as f:
+    f.write("run\\n")
+number = os.path.getsize(os.path.join(place, "runs")) // 4
+script = os.path.join(place, "run-%%d" %% number)
+status = subprocess.run(["/bin/sh", script], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).returncode if os.path.exists(script) else 0
+if status == 0:
+    sys.stdout.write(open(os.path.join(place, "result-%%d" %% number)).read().replace("STARTED", started))
+sys.exit(status)
+"""
+# In the compiler's place: `blood build MODULE -o PATH`.
+BLOOD = """#!/bin/sh
+[ "$1" = build ] && cp "%(place)s/redline" "$4" && chmod 755 "$4"
+"""
+# Changes a source file so that `git status` stays silent.
+HIDDEN = "git update-index --assume-unchanged src/main.blood && echo more >>src/main.blood"
+# Every published set as it was when this was written: the digest of its files' names and digests.
+PUBLISHED = {
+    "2026-12-26-mac-m4-mix-1": "c7b43dfc4523317a4403d8b325b3a954e3ae828651cdc7bf427fc614a7a47677",
+    "2026-12-26-mac-m4-repeat-1": "eb1e9662794b19e418be7f0b94e983408dce2453ba12a31ea932af2324679494",
+    "2026-12-26-mac-m4-repeat-2": "4fa22bd23a9b7bc98db35f18e1856d619e2bbf63d91d23ef77f792ebe15efdf4",
+}
+
+
+def replayed():
+    """{number of test files: a published result}, for the real selections."""
+    home, out = os.path.join(v.HERE, "results", "2026-12-26-mac-m4-mix-1"), {}
+    for p in v.mix_plan(1):
+        with open(os.path.join(home, "attempt-%02d.json" % p["number"]), "rb") as f:
+            out[p["test_files"]] = v.parse(f.read())
+    return out
+
+
+class Source(unittest.TestCase):
+    """What is on disk must be what the commit holds. Nothing is measured here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = replayed()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.realpath(tmp.name)
+        self.fresh()
+
+    def fresh(self, name="redline"):
+        """A committed checkout with its built program, and a place beside it for everything simulated."""
+        self.root, self.place = os.path.join(self.home, name), os.path.join(self.home, name + ".place")
+        os.mkdir(self.place)
+        names = {"place": self.place, "python": sys.executable, "mac": MAC}
+        with open(os.path.join(v.HERE, "validate.py"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count(START), 1)
+        self.write("validation/validate.py", text.replace(START, SIMULATED % names + START))
+        for path in ("Makefile", "package.blood"):
+            shutil.copy(os.path.join(v.ROOT, path), self.at(path))
+        for path, text in ((".gitignore", "/build/\n/results/\n.DS_Store\n"), ("README.md", "x\n"), ("src/main.blood", "x\n"), ("src/deep/er.blood", "x\n"), ("scripts/a.sh", "x\n")):
+            self.write(path, text)
+        os.chmod(self.at("scripts/a.sh"), 0o755)
+        self.write(os.path.join(self.place, "redline"), REDLINE % names)
+        self.write(os.path.join(self.place, "blood"), BLOOD % names)
+        os.chmod(os.path.join(self.place, "blood"), 0o755)
+        host = self.results[1]["environment"]["host"]
+        self.write(os.path.join(self.place, "doctor"), json.dumps({"host": host, "tools": [{"name": n, "state": "ready"} for n in v.TOOLS]}))
+        self.write("build/redline", REDLINE % names)
+        os.chmod(self.at("build/redline"), 0o755)
+        self.sh("git init -q && git add -A && git commit -qm all")
+
+    def at(self, path):
+        return os.path.join(self.root, path)
+
+    def write(self, path, text, mode="w"):
+        os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
+        with open(self.at(path), mode, encoding="utf-8") as f:
+            f.write(text)
+
+    def when(self, moment, script):
+        self.write(os.path.join(self.place, moment), script + "\n")
+
+    def sh(self, script):
+        env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/nonexistent"}
+        env.update({"GIT_%s_%s" % (who, what): "t@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
+        subprocess.run(["/bin/sh", "-ec", script], cwd=self.root, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def prepare(self, plan, protocol):
+        """The results that the stand-in gives, one for every run of the plan. Every step takes about
+        10 us, so that they fit in the time that the stand-in really takes."""
+        for p in plan:
+            r = copy.deepcopy(self.results[p["test_files"]])
+            r["started_at"] = "STARTED"
+            r["setup"]["fixture_ns"] = 1
+            r["configuration"].update(iterations=protocol["iterations"], warmup_iterations=protocol["warmup"])
+            r["environment"]["load_average_before"] = 1.0
+            r["iterations"] = []
+            for i in range(protocol["warmup"] + protocol["iterations"]):
+                steps = [{"step": s, "category": c, "duration_ns": 10_000} for s, c in v.STEPS]
+                steps[0]["duration_ns"] += next(UNIQUE)
+                r["iterations"].append({"index": i, "warmup": i < protocol["warmup"], "status": "completed", "steps": steps, "total_ns": sum(s["duration_ns"] for s in steps), "failure": None})
+            summarize(r)
+            self.write(os.path.join(self.place, "result-%d" % p["number"]), json.dumps(r))
+        if os.path.exists(os.path.join(self.place, "runs")):
+            os.remove(os.path.join(self.place, "runs"))
+
+    def start(self, args, **env):
+        done = subprocess.run(args, cwd=self.root, env=dict({"PATH": os.environ["PATH"], "HOME": "/nonexistent"}, **env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    def validate(self, *args, **env):
+        return self.start([sys.executable, "-B", env.pop("program", "validation/validate.py")] + list(args), **env)
+
+    def make(self, *args, **env):
+        return self.start(["make", "BLOOD=" + os.path.join(self.place, "blood")] + list(args), **env)
+
+    def repeat(self, **env):
+        self.prepare(v.repeat_plan(1, 5), v.REPEAT)
+        return self.validate("run", "repeat", "--files", "1", "--machine", "mac-a", **env)
+
+    def runs(self):
+        path = os.path.join(self.place, "runs")
+        return os.path.getsize(path) // 4 if os.path.exists(path) else 0
+
+    def set(self, number=1, kind="repeat"):
+        """The local set of that number, and its manifest."""
+        local = self.at("results/validation")
+        name = next(n for n in os.listdir(local) if n.endswith("-mac-a-%s-%d" % (kind, number)))
+        with open(os.path.join(local, name, "manifest.json")) as f:
+            return os.path.join("results", "validation", name), json.load(f)
+
+    def assertNothingStarted(self, said, status, why):
+        self.assertEqual(status, 1, said)
+        self.assertRegex(said, why)
+        self.assertNotIn("Traceback", said)
+        self.assertFalse(os.path.exists(self.at("results")))
+        self.assertEqual(self.runs(), 0)
+
+    def assertUnusable(self, home):
+        for command in ("check", "import", "report"):
+            status, said = self.validate(command, home)
+            self.assertEqual(status, 1, said)
+            self.assertIn("the source had changes", said)
+        self.assertFalse(os.path.exists(self.at("validation/results")))
+
+    def test_whole_sets_through_make_and_every_command(self):
+        # None of this is a source of a set, and none of Git's variables may reach Git.
+        self.write("README.md", "more\n", "a")
+        self.write("docs/note.md", "x\n")
+        self.write("validation/note.txt", "x\n")
+        self.sh("git add docs")
+        hostile = {"GIT_DIR": "/nonexistent", "GIT_WORK_TREE": self.place, "GIT_INDEX_FILE": "/nonexistent/index", "GIT_OBJECT_DIRECTORY": "/nonexistent", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.worktree",
+                   "GIT_CONFIG_VALUE_0": self.place, "GIT_NAMESPACE": "x", "GIT_CEILING_DIRECTORIES": self.root, "GIT_LITERAL_PATHSPECS": "0"}
+        for kind, plan, protocol, args in (("repeat", v.repeat_plan(1, 5), v.REPEAT, ["validate-repeat", "FILES=1"]), ("mix", v.mix_plan(5), v.MIX, ["validate-mix"])):
+            self.prepare(plan, protocol)
+            status, said = self.make("MACHINE=mac-a", *args, **hostile)
+            self.assertEqual((status, self.runs()), (0, len(plan)), said)
+            home, m = self.set(kind=kind)
+            self.assertEqual((m["schema"], m["state"], m["void_reason"], m["source"]["changed_files"]), (v.SCHEMA, "complete", None, False))
+            self.assertRegex(self.validate("check", home)[1], "ok, complete")
+            self.assertEqual(self.validate("import", home), (0, "imported %s\n" % m["set"]))
+        # Later the checkout may be anything: a set is judged by what it holds.
+        self.sh(HIDDEN + " && mv .git gone && rm -r build")
+        self.assertEqual(self.make("check-validation")[0], 0)
+        status, said = self.validate("report", "validation/results/" + m["set"], home)
+        self.assertEqual((status, said.count("Complete.")), (0, 2))
+
+    def test_a_source_that_is_not_the_commits_starts_nothing(self):
+        same = "cp src/main.blood kept && %s && mv kept src/main.blood"
+        flag = "git update-index --%s src/main.blood && "
+        # Where the file system tells letters apart, there is no Makefile to read at all.
+        renamed = "a file is missing" if os.path.exists(self.at("MAKEFILE")) else "the Makefile or the checkout cannot be read"
+        for n, (script, why) in enumerate([
+            ("echo more >>src/main.blood", "contents or mode"), ("echo more >>src/main.blood && git add src", "contents or mode"),
+            (same % "echo more >>src/main.blood && git add src", "changes that are not committed$"),
+            ("git rm -q --cached src/main.blood", "changes that are not committed$"),
+            (HIDDEN, "contents or mode"), (flag % "skip-worktree" + "echo more >>src/main.blood", "contents or mode"),
+            (flag % "skip-worktree" + "rm src/main.blood", "a file is missing"), ("rm src/main.blood", "a file is missing"),
+            ("git update-index --assume-unchanged validation/validate.py && echo '# more' >>validation/validate.py", "contents or mode"),
+            ("git update-index --assume-unchanged Makefile && echo '# more' >>Makefile", "contents or mode"),
+            ("git config core.fileMode false && chmod -x scripts/a.sh", "contents or mode"), ("git config core.fileMode false && chmod +x src/main.blood", "contents or mode"),
+            ("echo 'src/* filter=same' >.git/info/attributes && git config filter.same.clean 'echo x; :' && echo more >>src/main.blood && git add src", "contents or mode"),
+            ("cp README.md src/secretname.blood", "commit does not have"), ("echo secretname >.git/info/exclude && touch scripts/secretname", "commit does not have"), ("touch src/deep/.DS_Store", "commit does not have"),
+            ("printf x >\"src/a$(printf '\\nb')\"", "commit does not have"), ("git mv src/main.blood src/m && git commit -qm x && mv src/m src/M", "commit does not have"),
+            ("git config core.ignoreCase true && git mv Makefile m && git commit -qm x && mv m makefile", renamed),
+            ("ln -s ../README.md src/secretname.blood", "a link or special file"), (flag % "assume-unchanged" + "mv src/main.blood kept && ln -s ../kept src/main.blood", "a link or special file"),
+            ("rm src/main.blood && ln -s deep/er.blood src/main.blood && git add src && git commit -qm x", "a link or special file"),
+            ("mv src elsewhere && ln -s elsewhere src", "a link or special file"), ("mv src/deep elsewhere && ln -s ../elsewhere src/deep", "a link or special file"),
+            ("mv validation elsewhere && ln -s elsewhere validation", "a link or special file"),
+            ("mkfifo src/pipe", "a link or special file"), ("git init -q src/deep", "commit does not have"),
+            # Git would show the other commit's files as this one's.
+            ("echo more >>src/main.blood && git commit -qam other && other=$(git rev-parse HEAD) && git reset -q --hard HEAD~1 && git replace HEAD $other && git reset -q --hard", "contents or mode"),
+            ("git config core.worktree ../redline-0", "must run in a Git checkout"), ("rm -rf .git", "must run in a Git checkout"), ("rm -rf .git && cd .. && git init -q", "must run in a Git checkout"),
+            ("git update-ref -d HEAD", "must run in a Git checkout"),
+        ]):
+            with self.subTest(script):
+                self.fresh("redline-%d" % n)
+                self.sh(script)
+                status, said = self.repeat()
+                self.assertNothingStarted(said, status, "(?m)" + why)
+                self.assertNotIn("secretname", said)
+                shutil.rmtree(os.path.join(self.home, ".git"), ignore_errors=True)
+        # Through `make` it is the same.
+        self.fresh("last")
+        self.sh(HIDDEN)
+        for args in (["validate-mix"], ["validate-repeat", "FILES=1"]):
+            status, said = self.make("MACHINE=mac-a", *args)
+            self.assertNotEqual(status, 0)
+            self.assertNothingStarted(said, 1, "contents or mode")
+
+    def test_a_program_or_makefile_that_is_no_file_of_its_own_is_neither_read_nor_started(self):
+        """Reading a pipe would wait for ever, and what a link leads to could change unseen."""
+        for n, (script, why) in enumerate([
+            ("rm Makefile && mkfifo Makefile", "Makefile is not a regular file"), ("git update-index --skip-worktree Makefile && rm Makefile && mkfifo Makefile", "Makefile is not a regular file"),
+            ("mv Makefile kept && ln -s kept Makefile", "Makefile is a link"), ("rm Makefile && mkfifo kept && ln -s kept Makefile", "Makefile is a link"),
+            ("rm build/redline && mkfifo build/redline", "build/redline is not a regular file"), ("mv build/redline build/other && ln -s other build/redline", "build/redline is a link"),
+            ("mv build other && ln -s other build", "build/redline is a link, or is reached through one"), ("rm build/redline && mkdir build/redline", "cannot be read"), ("rm build/redline", "cannot be read"),
+        ]):
+            with self.subTest(script):
+                self.fresh("redline-%d" % n)
+                self.sh(script)
+                status, said = self.repeat()
+                self.assertNothingStarted(said, status, why)
+                self.assertFalse(os.path.exists(os.path.join(self.place, "doctored")))
+                # A rehearsal may use a link, but does not wait for a pipe either.
+                self.prepare(v.mix_plan(1)[:2], v.REHEARSAL)
+                status, said = self.validate("run", "mix", "--machine", "mac-a", "--rehearsal")
+                works = "ln -s" in script and "mkfifo" not in script
+                self.assertEqual((status, self.runs(), "Traceback" in said), (0, 2, False) if works else (1, 0, False), said)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read everything")
+    def test_a_source_that_cannot_be_read_starts_nothing(self):
+        for path in ("src/main.blood", "src/deep"):
+            self.sh("git update-index --assume-unchanged src/main.blood src/deep/er.blood")
+            os.chmod(self.at(path), 0)
+            status, said = self.repeat()
+            os.chmod(self.at(path), 0o755 if path == "src/deep" else 0o644)
+            self.assertNothingStarted(said, status, "cannot all be read")
+
+    def test_only_the_committed_program_runs(self):
+        for name in ("json", "platform"):
+            self.write("validation/%s.py" % name, "raise SystemExit('a stand-in ran')\n")
+            self.write("%s.py" % name, "raise SystemExit('a stand-in ran')\n")
+        shutil.copy(self.at("validation/validate.py"), self.at("validation/copy.py"))
+        self.prepare(v.repeat_plan(1, 5), v.REPEAT)
+        status, said = self.validate("run", "repeat", "--files", "1", "--machine", "mac-a", program="validation/copy.py")
+        self.assertEqual((status, "the program that runs is not validation/validate.py" in said, os.path.exists(self.at("results"))), (1, True, False), said)
+        status, said = self.repeat(PYTHONPATH=self.at("validation"))
+        self.assertEqual(status, 0, said)
+
+    def test_a_change_during_a_set_ends_it_for_good(self):
+        save, back = "cp -Rp . ../saved", "find . -mindepth 1 -maxdepth 1 ! -name results -exec rm -rf {} + && cp -Rp ../saved/. ."
+        pipe = "rm %s && mkfifo %s"
+        other = "cp build/redline build/new && echo '# more' >>build/new && mv build/new build/redline"
+        for n, (moment, script, attempts, what) in enumerate([
+            ("wait-1", HIDDEN, 0, "changed_files"), ("wait-3", HIDDEN, 2, "changed_files"), ("run-2", HIDDEN, 2, "changed_files"), ("run-5", HIDDEN, 5, "changed_files"),
+            ("run-5", "touch src/.DS_Store", 5, "changed_files"), ("run-3", "echo '# more' >>validation/validate.py", 3, "changed_files"),
+            ("wait-2", other, 1, "binary_sha256"), ("run-5", other, 5, "binary_sha256"), ("run-1", "rm build/redline", 1, "cannot be read"), ("ready-3", "rm build/redline", 2, "cannot be read"),
+            ("run-1", pipe % (("build/redline",) * 2), 1, "not a regular file"), ("ready-2", pipe % (("build/redline",) * 2), 1, "not a regular file"), ("run-5", pipe % (("Makefile",) * 2), 5, "not a regular file"),
+            ("run-1", "mv build/redline build/other && ln -s other build/redline", 1, "is a link"), ("run-5", "mv build/redline build/other && ln -s other build/redline", 5, "is a link"),
+            ("wait-2", "mv build other && ln -s other build", 1, "reached through one"), ("wait-3", "mv Makefile kept && ln -s kept Makefile", 2, "is a link"),
+            ("wait-5", "git commit -q --allow-empty -m next", 4, "commit"), ("run-5", "git commit -q --allow-empty -m next", 5, "commit"), ("run-4", "mv .git gone", 4, "must run in a Git checkout"),
+            # Also when the run failed: that alone would be an ordinary void set.
+            ("run-2", HIDDEN + "; exit 1", 2, "changed_files"),
+        ]):
+            with self.subTest(moment=moment, script=script):
+                shutil.rmtree(os.path.join(self.home, "saved"), ignore_errors=True)
+                self.fresh("redline-%d" % n)
+                self.sh(save)
+                self.when(moment, "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t\n" + script)
+                status, said = self.repeat()
+                self.assertEqual((status, self.runs()), (1, attempts), said)
+                self.assertRegex(said, "can never be used or imported: .*" + what)
+                self.assertNotIn("Traceback", said)
+                self.sh(back)
+                home, m = self.set()
+                self.assertEqual((m["state"], len(m["attempts"]), m["source"]["changed_files"]), ("void", attempts, True))
+                self.assertEqual(m["void_reason"], "the source or the program was not the recorded one %s run %s" % ("after" if moment.startswith("run") else "before", moment[-1]))
+                for a in m["attempts"]:
+                    with open(self.at(os.path.join(home, a["file"])), "rb") as f:
+                        self.assertEqual(hashlib.sha256(f.read()).hexdigest(), a["sha256"])
+                self.assertUnusable(home)
+        # It is not forgotten: the next set names it, and cannot be published as if it had been the first.
+        os.remove(os.path.join(self.place, moment))
+        self.assertEqual(self.repeat()[0], 0)
+        again, second = self.set(2)
+        self.assertEqual(second["earlier_sets"], [m["set"]])
+        self.assertEqual(self.validate("import", again)[0], 0)
+        status, said = self.validate("check")
+        self.assertEqual((status, "the earlier set %s is not published" % m["set"] in said), (1, True))
+
+    def test_an_ordinary_void_set_is_still_published(self):
+        for number, (moment, script, reason, attempts) in enumerate([
+            ("run-2", "exit 1", "run 2 failed", 2), ("run-3", "touch %s/battery" % self.place, "power conditions changed during run 3", 3), ("wait-4", "kill -INT $PPID", "interrupted while waiting for run 4", 3),
+        ]):
+            self.when(moment, script)
+            status, said = self.repeat()
+            home, m = self.set(number + 1)
+            self.assertEqual((status, m["state"], m["void_reason"], len(m["attempts"]), m["source"]["changed_files"]), (1, "void", reason, attempts, False), said)
+            self.assertEqual(self.validate("import", home)[0], 0)
+            for name in (moment, "battery"):
+                if os.path.exists(os.path.join(self.place, name)):
+                    os.remove(os.path.join(self.place, name))
+        self.assertEqual(self.validate("check")[0], 0)
+
+    def test_a_rehearsal_runs_with_any_source_and_says_so(self):
+        for script, changed in (("true", False), (HIDDEN, True)):
+            self.sh(script)
+            self.prepare(v.mix_plan(1)[:2], v.REHEARSAL)
+            self.when("run-1", "echo more >>src/deep/er.blood")
+            status, said = self.make("validate-rehearsal")
+            self.assertEqual((status, self.runs()), (0, 2), said)
+            local = self.at("results/validation")
+            name, = os.listdir(local)
+            with open(os.path.join(local, name, "manifest.json")) as f:
+                m = json.load(f)
+            self.assertEqual((m["purpose"], m["state"], m["source"]["changed_files"]), ("rehearsal", "complete", changed))
+            self.sh("git checkout -q src/deep")
+            self.assertRegex(self.validate("import", os.path.join(local, name))[1], "it is a rehearsal")
+
+
+class Published(unittest.TestCase):
+    def test_the_first_sets_are_unchanged(self):
+        for name, digest in PUBLISHED.items():
+            lines = []
+            for file in sorted(os.listdir(os.path.join(v.HERE, "results", name))):
+                with open(os.path.join(v.HERE, "results", name, file), "rb") as f:
+                    lines.append("%s  %s\n" % (hashlib.sha256(f.read()).hexdigest(), file))
+            self.assertEqual(hashlib.sha256("".join(lines).encode()).hexdigest(), digest, name)
 
 
 if __name__ == "__main__":
