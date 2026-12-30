@@ -39,7 +39,12 @@
       "lockfile_sha256": "359912d4968f843efab9adb32e3a9e93386d569163431e461b0382b9971cd3bf",
       "directory": "apps/web",
       "config": "tsconfig.redline.json",
-      "config_from": "element-web.tsconfig.json"
+      "config_from": "element-web.tsconfig.json",
+      "installed_sha256": {
+        "Darwin arm64": "cb63918fb6d522368de11524621f428f6407d564613317f417744246c97d525f",
+        "Linux x86_64": "dfc39844cef6c06e9ee9819d8ca2f879558aee9dbc30d9ca220d4c3a2db50c0b",
+        "Linux aarch64": "201e197ab282c7338f20e29033d788e675cbeec2265b5ecf5aaa5c83cf1f4d53"
+      }
     },
     {
       "name": "playwright",
@@ -52,7 +57,12 @@
       "lockfile_sha256": "968f10c922622e0e254a29a460f386938826d5ef89775239e4939ce2eb0d3f8d",
       "directory": ".",
       "config": "tsconfig.json",
-      "config_from": null
+      "config_from": null,
+      "installed_sha256": {
+        "Darwin arm64": "065979773e32a234222d6fe25e0c2c631d764fc5335c91a7b41c2994c0cf6fa5",
+        "Linux x86_64": "c4266b4a497cbecf5f9dc20b2413ccc127dff982894ab2c886fdbdd2b9a56377",
+        "Linux aarch64": "e42887991ab9afe9607a186f9b0992bbab6c5935308cd6ac7697be774e9865c4"
+      }
     }
   ]
 }

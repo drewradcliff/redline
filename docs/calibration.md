@@ -64,7 +64,12 @@ This installs both references and [the held-out one](#the-held-out-reference) **
 - **A pin comes from its own platform,** never from another one or from an installation that was used to measure.
 - **The held-out reference is only installed and compared** with the record it already had. None of its tests run.
 
-**No pin is recorded yet,** so `make calibrate` refuses to start.
+The present pins are from 2026-12-30, made at commit `07382ccadb10783dfb39166187b980f25a813e14`. Every pair agreed, and the held-out reference gave the digest that it already had on each platform:
+
+| Platform | Where the pairs were installed |
+|---|---|
+| Linux x86-64, Linux ARM64 | One pair each on GitHub's machines, in [this CI run](https://github.com/drewradcliff/redline/actions/runs/52783289301) |
+| macOS ARM64 | Two pairs outside CI, by separate runs in separate checkouts, which agreed with each other. GitHub had no macOS machine free for that run |
 
 #### What a pin covers
 
