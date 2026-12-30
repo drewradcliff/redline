@@ -777,7 +777,7 @@ class Running(Case):
         self.fake(body)
         machine = {"label": "mac-a", "host": copy.deepcopy(REAL["environment"]["host"]), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
         source = {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64}
-        with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda: source), mock.patch.object(v, "ROOT", self.tmp.name), \
+        with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda strict: source), mock.patch.object(v, "ROOT", self.tmp.name), \
                 mock.patch("os.getloadavg", lambda: load), mock.patch("builtins.print"), \
                 mock.patch.object(v, "conditions", conditions or (lambda: dict(MAC, load_average=load[0]))):
             return v.run_set(kind, files, "mac-a", None, False, rehearsal)
@@ -877,6 +877,7 @@ REDLINE = """#!%(python)s -I
 import datetime, os, subprocess, sys
 place = %(place)r
 if sys.argv[1] == "doctor":
+    open(os.path.join(place, "doctored"), "w").close()
     sys.stdout.write(open(os.path.join(place, "doctor")).read())
     sys.exit(0)
 started = datetime.datetime.now(datetime.timezone.utc).strftime("%%Y-%%m-%%dT%%H:%%M:%%S.%%fZ")
@@ -984,7 +985,7 @@ class Source(unittest.TestCase):
             os.remove(os.path.join(self.place, "runs"))
 
     def start(self, args, **env):
-        done = subprocess.run(args, cwd=self.root, env=dict({"PATH": os.environ["PATH"], "HOME": "/nonexistent"}, **env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        done = subprocess.run(args, cwd=self.root, env=dict({"PATH": os.environ["PATH"], "HOME": "/nonexistent"}, **env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
         return done.returncode, done.stdout + done.stderr
 
     def validate(self, *args, **env):
@@ -1085,6 +1086,26 @@ class Source(unittest.TestCase):
             self.assertNotEqual(status, 0)
             self.assertNothingStarted(said, 1, "contents or mode")
 
+    def test_a_program_or_makefile_that_is_no_file_of_its_own_is_neither_read_nor_started(self):
+        """Reading a pipe would wait for ever, and what a link leads to could change unseen."""
+        for n, (script, why) in enumerate([
+            ("rm Makefile && mkfifo Makefile", "Makefile is not a regular file"), ("git update-index --skip-worktree Makefile && rm Makefile && mkfifo Makefile", "Makefile is not a regular file"),
+            ("mv Makefile kept && ln -s kept Makefile", "Makefile is a link"), ("rm Makefile && mkfifo kept && ln -s kept Makefile", "Makefile is a link"),
+            ("rm build/redline && mkfifo build/redline", "build/redline is not a regular file"), ("mv build/redline build/other && ln -s other build/redline", "build/redline is a link"),
+            ("mv build other && ln -s other build", "build/redline is a link, or is reached through one"), ("rm build/redline && mkdir build/redline", "cannot be read"), ("rm build/redline", "cannot be read"),
+        ]):
+            with self.subTest(script):
+                self.fresh("redline-%d" % n)
+                self.sh(script)
+                status, said = self.repeat()
+                self.assertNothingStarted(said, status, why)
+                self.assertFalse(os.path.exists(os.path.join(self.place, "doctored")))
+                # A rehearsal may use a link, but does not wait for a pipe either.
+                self.prepare(v.mix_plan(1)[:2], v.REHEARSAL)
+                status, said = self.validate("run", "mix", "--machine", "mac-a", "--rehearsal")
+                works = "ln -s" in script and "mkfifo" not in script
+                self.assertEqual((status, self.runs(), "Traceback" in said), (0, 2, False) if works else (1, 0, False), said)
+
     @unittest.skipIf(os.geteuid() == 0, "root can read everything")
     def test_a_source_that_cannot_be_read_starts_nothing(self):
         for path in ("src/main.blood", "src/deep"):
@@ -1107,11 +1128,15 @@ class Source(unittest.TestCase):
 
     def test_a_change_during_a_set_ends_it_for_good(self):
         save, back = "cp -Rp . ../saved", "find . -mindepth 1 -maxdepth 1 ! -name results -exec rm -rf {} + && cp -Rp ../saved/. ."
+        pipe = "rm %s && mkfifo %s"
         other = "cp build/redline build/new && echo '# more' >>build/new && mv build/new build/redline"
         for n, (moment, script, attempts, what) in enumerate([
             ("wait-1", HIDDEN, 0, "changed_files"), ("wait-3", HIDDEN, 2, "changed_files"), ("run-2", HIDDEN, 2, "changed_files"), ("run-5", HIDDEN, 5, "changed_files"),
             ("run-5", "touch src/.DS_Store", 5, "changed_files"), ("run-3", "echo '# more' >>validation/validate.py", 3, "changed_files"),
             ("wait-2", other, 1, "binary_sha256"), ("run-5", other, 5, "binary_sha256"), ("run-1", "rm build/redline", 1, "cannot be read"), ("ready-3", "rm build/redline", 2, "cannot be read"),
+            ("run-1", pipe % (("build/redline",) * 2), 1, "not a regular file"), ("ready-2", pipe % (("build/redline",) * 2), 1, "not a regular file"), ("run-5", pipe % (("Makefile",) * 2), 5, "not a regular file"),
+            ("run-1", "mv build/redline build/other && ln -s other build/redline", 1, "is a link"), ("run-5", "mv build/redline build/other && ln -s other build/redline", 5, "is a link"),
+            ("wait-2", "mv build other && ln -s other build", 1, "reached through one"), ("wait-3", "mv Makefile kept && ln -s kept Makefile", 2, "is a link"),
             ("wait-5", "git commit -q --allow-empty -m next", 4, "commit"), ("run-5", "git commit -q --allow-empty -m next", 5, "commit"), ("run-4", "mv .git gone", 4, "must run in a Git checkout"),
             # Also when the run failed: that alone would be an ordinary void set.
             ("run-2", HIDDEN + "; exit 1", 2, "changed_files"),

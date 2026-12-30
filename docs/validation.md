@@ -64,7 +64,7 @@ Only by the runner, while it makes an acceptance set. `git status` still has to 
 | **Which files** | `src`, `scripts`, `Makefile`, `package.blood` and `validation/validate.py`. Changes anywhere else do not matter |
 | **What must agree** | Every byte, whether a file is executable, and the exact names. Refused are missing files, added ones even if Git ignores them, links (also in place of a directory above), special files, and whatever cannot be read |
 | **When** | Before a set is created: if it fails, nothing is written. Then before each run, after the wait, and after each run, also the last. Never while a run is timed |
-| **What must stay the same** | All of the above, the commit, the tree of `src`, the compiler's version and the digest of `build/redline` |
+| **What must stay the same** | All of the above, the commit, the tree of `src`, the compiler's version and the digest of `build/redline`. That program has to be a regular file too, not a link or below one, and this is checked before it is started for the first time |
 
 **If that changes during a set, or cannot be checked, the set ends and can never be used,** also when the checkout is put back:
 

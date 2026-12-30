@@ -832,6 +832,20 @@ def git(*args):
     return os.fsdecode(done.stdout).strip()
 
 
+def own_file(path, strict=True):
+    """The contents of a file of this checkout. It never waits, as opening a pipe would. STRICT also
+    refuses a link, in place of the file or of a directory above it: what it leads to is not here."""
+    at = ROOT
+    for part in path.split("/"):
+        at = os.path.join(at, part)
+        if strict and stat.S_ISLNK(os.lstat(at).st_mode):
+            raise Stop("%s is a link, or is reached through one" % path)
+    with open(at, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK | (os.O_NOFOLLOW if strict else 0))) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise Stop("%s is not a regular file" % path)
+        return f.read()
+
+
 def unlike_commit(commit):
     """How the INPUTS on disk differ from the commit's, without naming a file. Every byte is read,
     because Git's index can be told to overlook a change, and its settings to filter or ignore one."""
@@ -850,8 +864,7 @@ def unlike_commit(commit):
                 if any((inner + "/").startswith(top + "/") or top.startswith(inner + "/") for top in INPUTS):
                     look(inner)
         elif stat.S_ISREG(mode):
-            with open(at, "rb") as f:
-                data = f.read()
+            data = own_file(path)
             found[path] = ("100755" if mode & 0o100 else "100644", hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
         else:
             # What a link leads to could change unseen.
@@ -871,16 +884,17 @@ def unlike_commit(commit):
     return sorted(out)
 
 
-def source_facts():
+def source_facts(strict=False):
+    """STRICT is for acceptance data. A rehearsal and `costs.py` may use a linked program or Makefile."""
     try:
-        with open(BINARY, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
+        digest = hashlib.sha256(own_file("build/redline", strict)).hexdigest()
+        makefile = own_file("Makefile", strict).decode("utf-8", "replace")
         here = os.path.samefile(git("rev-parse", "--show-toplevel"), ROOT)
     except OSError:
-        raise Stop("build/redline or the checkout cannot be read")
+        raise Stop("build/redline, the Makefile or the checkout cannot be read: use `make validate-mix` or `make validate-repeat`")
     if not here:
         raise Stop("this must run in a Git checkout of Redline")
-    pin = re.search(r"blood-(\d+\.\d+\.\d+)", text_of(os.path.join(ROOT, "Makefile")) or "")
+    pin = re.search(r"blood-(\d+\.\d+\.\d+)", makefile)
     if not pin:
         raise Stop("the Makefile does not name a compiler")
     commit = git("rev-parse", "HEAD")
@@ -891,7 +905,7 @@ def source_facts():
 def source_change(source):
     """What is no longer as SOURCE says, or None. A check that fails counts as a change."""
     try:
-        found = source_facts()
+        found = source_facts(strict=True)
     except Exception as e:
         return str(e) if isinstance(e, Stop) else "the check failed: %s" % type(e).__name__
     return ", ".join(k for k in source if found[k] != source[k]) or None
@@ -963,7 +977,9 @@ def run_once(files, warmup, iterations, out_path, log_path, work):
 
 
 def run_set(kind, files, label, note, mains, rehearsal):
-    machine, source = machine_facts(label, note, mains), source_facts()
+    # The source first: this is what looks at the program before it is started.
+    source = source_facts(strict=not rehearsal)
+    machine = machine_facts(label, note, mains)
     if not rehearsal:
         wrong = ineligible(machine) + power_problems(conditions(), mains) + (["the source has changes that are not committed"] + unlike_commit(source["commit"]) if source["changed_files"] else [])
         if wrong:
