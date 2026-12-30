@@ -255,7 +255,7 @@ Every file's own row is in `calibration/expected/scripts.json`. It has the count
 
 So both projects are copied to a new directory below `/var/tmp`, whose real path has 32 characters on every system, for example `/private/var/tmp/redline________`. Only its own user can open it. The result records that length as `root_units`. Checkouts with other paths gave the same sizes.
 
-- **Nothing above that directory may change what the tests load.** Node.js and the tools look for packages and settings in every directory above a file, and other users can write to `/var/tmp`. If one of those directories has a `node_modules`, a `package.json` or the settings file of a tool in use, there is no count. This is checked before and after. A script from outside of the copy stops the count in any case.
+- **Nothing above that directory may change what the tests load.** Node.js and the tools look for packages and settings in every directory above a file, and other users can write to `/var/tmp`. If one of those directories has a `node_modules`, a `package.json` or the settings file of a tool in use, in upper or lower case, there is no count. This is checked before and after. A script from outside of the copy stops the count in any case.
 - **It is removed when the count ends,** also when it fails. One that was stopped with `SIGKILL` stays and can be deleted.
 
 ### What is not the same in every run

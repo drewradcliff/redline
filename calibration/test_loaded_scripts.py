@@ -402,13 +402,46 @@ class WhatRan(unittest.TestCase):
         self.check([("", (0, 100, 1)), (self.STATIC, (10, 60, 0)), (self.MEMBERS, (20, 90, 1)), (self.STATIC, (62, 80, 0)), (self.MEMBERS, (70, 85, 0))], [(0, 10), (20, 62), (85, 100)], [(20, 90)])
         self.check([("", (0, 100, 1)), (self.STATIC, (10, 60, 1)), (self.MEMBERS, (20, 90, 1)), (self.STATIC, (30, 40, 0)), (self.MEMBERS, (35, 45, 0))], [(0, 30), (45, 100)], [(10, 60), (20, 90)])
 
+        # A block that begins where the first one ends, and fills the rest of the second.
+        self.check([("", (0, 100, 1)), (self.STATIC, (10, 50, 0)), (self.MEMBERS, (30, 70, 1), (50, 70, 0))], [(0, 10), (30, 50), (70, 100)], [(30, 70)])
+
     def test_what_does_not_fit_together_has_no_answer(self):
         top = ("", (0, 100, 1))
         for said in ([top, ("f", (10, 50, 1)), ("g", (30, 70, 1))], [top, (self.STATIC, (10, 50, 1)), ("g", (30, 70, 1))], [top, (self.STATIC, (10, 50, 1)), (self.STATIC, (30, 70, 1))], [top, ("f", (10, 50, 1), (30, 60, 1))], [top, ("f", (10, 50, 1), (5, 20, 1))],
                      [top, ("f", (10, 50, 1), (20, 40, 1), (30, 45, 1))], [top, ("f", (10, 50, 1), (20, 40, 1), (20, 40, 0))], [top, ("f", (10, 50, 1), (10, 50, 0))], [top, ("f", (10, 50, 1)), ("g", (10, 50, 1))], [top, ("f", (10, 50, 1)), ("f", (10, 50, 1))],
-                     [top, ("f", (10, 50, 0), (20, 30, 1))], [("", (0, 100, 1), (20, 60, 0)), ("f", (50, 70, 1))]):
+                     [top, ("f", (10, 50, 0), (20, 30, 1))], [("", (0, 100, 1), (20, 60, 0)), ("f", (50, 70, 1))],
+                     # Three that set up classes, each over the next: one class has two at most.
+                     [top, (self.STATIC, (10, 50, 0)), (self.MEMBERS, (30, 70, 0)), (self.STATIC, (40, 80, 1))], [top, (self.STATIC, (10, 50, 0)), (self.MEMBERS, (30, 70, 0)), (self.STATIC, (60, 80, 1))], [top, (self.MEMBERS, (10, 50, 1)), (self.STATIC, (30, 70, 1)), (self.MEMBERS, (40, 60, 1))],
+                     [top, (self.STATIC, (10, 60, 1)), (self.MEMBERS, (20, 90, 1)), (self.STATIC, (30, 40, 0)), (self.MEMBERS, (35, 65, 0))], [top, (self.STATIC, (10, 50, 1)), (self.MEMBERS, (30, 70, 1)), ("f", (45, 55, 1))],
+                     [top, (self.STATIC, (10, 50, 1)), (self.MEMBERS, (30, 70, 0)), ("f", (50, 90, 1))],
+                     # A function without any text.
+                     [("", (0, 5, 1)), ("fake", (1, 1, 1))], [top, ("f", (100, 100, 0))], [top, ("f", (0, 0, 1))], [("", (0, 0, 1)), ("f", (0, 0, 1))]):
             with self.subTest(said=said):
                 self.assertIsNone(s.ran(functions(*said)))
+
+    def test_classes_beside_and_inside_each_other(self):
+        top = ("", (0, 100, 1))
+        self.check([top, (self.STATIC, (10, 30, 1)), (self.MEMBERS, (20, 40, 0)), (self.STATIC, (40, 60, 0)), (self.MEMBERS, (50, 70, 1))], [(0, 30), (50, 100)], [(10, 30), (50, 70)])  # One ends where the next begins: not an overlap.
+        self.check([top, (self.STATIC, (10, 80, 1)), (self.STATIC, (20, 40, 0)), (self.MEMBERS, (30, 50, 0)), (self.MEMBERS, (60, 90, 0))], [(0, 20), (50, 80), (90, 100)], [(10, 80)])
+        self.check([top, (self.MEMBERS, (10, 80, 0)), (self.STATIC, (20, 40, 1))], [(0, 10), (20, 40), (80, 100)], [(20, 40)])  # One inside the other.
+
+    def test_any_ranges_have_the_defined_answer_or_none(self):
+        """Without any order in them, so most have none."""
+        chance, answers = random.Random(2), 0
+        for _ in range(20000):
+            said = [("", (0, 12, 1))]
+            for _ in range(chance.randint(1, 5)):
+                a, b = sorted((chance.randint(0, 12), chance.randint(0, 12)))
+                did = chance.randint(0, 1)
+                said.append((chance.choice((self.STATIC, self.MEMBERS, "f")), (a, b, did)) + ((tuple(sorted((chance.randint(a, b), chance.randint(a, b)))) + (0,),) if chance.random() < 0.3 else ()))
+            said = functions(*sorted(said[1:], key=lambda f: (f[1][0], -f[1][1])))
+            said = functions(("", (0, 12, 1))) + said
+            answer = s.ran(said)
+            if answer is not None:
+                answers += len(said) > 3
+                self.assertEqual({n for a, b in answer[0] for n in range(a, b)}, slowly(said), said)
+                self.assertTrue(all(b > a for a, b in answer[1]))
+        self.assertGreater(answers, 500)
 
     def test_against_the_definition_for_many_made_up_scripts(self):
         chance = random.Random(1)
@@ -481,7 +514,12 @@ class SourceMaps(unittest.TestCase):
             "`\n" + MAP + "`": [], "`\n" + MAP + "\n`": [], "'" + MAP + "'": [], '"' + MAP + '"': [], "'/*# sourceMappingURL=a */'": [], "x = /\\/*# sourceMappingURL=a*/": [], "`${1}" + MAP + "`": [], "x = `/*# sourceMappingURL=a*/`": [], "'\\\n" + MAP + "'": [],
             # In another comment, or another comment.
             "a; // see " + MAP: [], "/*\n//# sourceMappingURL=a*/": [], "a\n//*# sourceMappingURL=a*/": [], "//*# sourceMappingURL=a*/": [], "a;\n/" + MAP: [], "a;\n//## sourceMappingURL=a": [], "a;\n// # sourceMappingURL=a": [], "a;\n//# sourceMappingURL=a b": [], "a;\n//# sourcemappingurl=a": [], "a;\n//# sourceMappingURLs=a": [],
-            "x = /re//*# sourceMappingURL=a */": ["/*# sourceMappingURL=a */"], "x = 1 /" + block + " 2": [], "": [], "\n": [],
+            "x = /re//*# sourceMappingURL=a */": ["/*# sourceMappingURL=a */"],
+            # Directly after a token that ends with a slash, and lookalikes in which that slash begins a comment.
+            "a;/*license*/" + MAP: [MAP], "a;/*license*/" + data + "\n": [data], "x = /ok/" + MAP: [MAP], "x = /ok/" + MAP + "\r\n": [MAP], "x = /[/]\\//" + MAP: [MAP], "x = /ok/" + block: [block], "a;/**/" + block + MAP: [block, MAP], "a;/*/*/" + MAP: [MAP], "a;" + block + MAP: [block, MAP],
+            wrapped % ("a;/*license*/" + MAP): [MAP], wrapped % ("x = /ok/" + MAP): [MAP], wrapped % ("a;\n/" + MAP): [], wrapped % ("a\n/" + block): [],
+            "x = 1\n/" + MAP: [], "x = 1\n/" + block: [], "/" + MAP: [], "//" + MAP: [], "a;\n//" + block: [], "a;\n///" + MAP: [], "x = /ok//" + MAP: [], "x = /ok/ /" + MAP: [], "x = /ok//" + block: [], "a;/*b*//" + MAP: [], "a;/*b*//" + block: [], "a;/" + MAP + "/g": [], "a;/" + MAP + "\n/* b */": [],
+            "x = `/" + MAP + "`": [], "x = '/" + MAP + "'": [], "x = '*/" + MAP + "'": [], "x = /[/*]\\/" + "\\/# sourceMappingURL=a/": [], "/* b /" + MAP + "*/": [], "a;/*b*/ // /" + MAP: [], "x = 1 /" + block + " 2": [], "": [], "\n": [],
         }
         cases = {text.replace("a;", "var a;"): want for text, want in cases.items()}
         self.assertEqual({text: want for text, want in self.texts(*[(text, False) for text in cases]).items() if want != cases[text]}, {})
@@ -505,6 +543,36 @@ class SourceMaps(unittest.TestCase):
                 self.texts((text, False))
         with mock.patch.object(s.h, "start", lambda *_, **__: (1, "why")), self.assertRaisesRegex(c.Stop, "cannot be found:\nwhy"):
             self.texts((text, False))
+
+    def test_only_whole_comments_are_believed(self):
+        """Whatever the helper says is held against the text."""
+        def checked(text, *spans):
+            texts, about = object.__new__(s.Texts), text_of(text)
+            texts.project, texts.lengths, texts.data = types.SimpleNamespace(name="x"), {about: units(text)}, lambda _: utf16(text)
+            return texts.checked(about, [list(x) for x in spans])
+        MAP, block, wrapped = self.MAP, "/*# sourceMappingURL=a.map */", "'use strict';async (a,b)=>{{%s\n}}"
+
+        def at(text, part, start=0):
+            n = units(text[:text.index(part, start)])
+            return n, n + units(part)
+        good = [("a;\n" + MAP, [MAP]), ("a;\n" + MAP + "\r\n\r\n", [MAP]), ("'\U0001f600';\n" + MAP + "\u2028//# sourceURL=\U0001f600\n", [MAP]), ("a;" + block + "\ufeff\n" + MAP, [block, MAP]), (wrapped % ("a;\n" + MAP + "\n//# vitestCache=x"), [MAP]), ("'\ud83d';" + block, [block])]
+        for text, parts in good:
+            spans = [at(text, part) for part in parts]
+            with self.subTest(text=text):
+                self.assertEqual(checked(text, *spans), spans)
+            for n, (a, b) in enumerate(spans):
+                # Every other beginning or end: only a part of it, or something besides.
+                others = [(x, y) for x in range(max(0, a - 4), b) for y in (b, a + 24) if (x, y) != (a, b) and x < y] + [(a, y) for y in range(a + 1, units(text) + 2) if y != b]
+                for other in others:
+                    with self.subTest(text=text, other=other), self.assertRaisesRegex(c.Stop, "makes no sense"):
+                        checked(text, *(spans[:n] + [other] + spans[n + 1:]))
+        a, b = at("a;" + block + MAP, block), at("a;" + block + MAP, MAP)
+        for spans in ((b, a), (a,), (a, a), (a, b, b), ((a[0], b[1]),)):  # Another order, one left out, one twice, both as one.
+            with self.subTest(spans=spans), self.assertRaisesRegex(c.Stop, "makes no sense"):
+                checked("a;" + block + MAP, *spans)
+        for text in ("a;\n" + MAP + "\nb;", "a;" + block + "b;", "a;\n" + MAP + "\n}}", wrapped % ("a;\n" + MAP + "\n}}"), "a;\n" + MAP + "\n/* open", "a;\n" + MAP + "\n\x1c", "a;\n" + MAP + " b"):
+            with self.subTest(text=text), self.assertRaisesRegex(c.Stop, "makes no sense"):
+                checked(text, at(text, block if block in text else MAP))
 
     def test_what_ran_of_a_comment_does_not_count(self):
         about, texts = text_of("x"), object.__new__(s.Texts)
@@ -551,6 +619,20 @@ class Place(unittest.TestCase):
                     with self.subTest(name=name), self.assertRaisesRegex(c.Stop, "could change what the tests load"):
                         s.require_alone(place)
                     os.remove(os.path.join(at, name))
+            s.require_alone(place)
+
+    def test_other_letter_case_is_no_way_around_it(self):
+        """Where the file system does not tell them apart, Node.js finds these as well."""
+        with tempfile.TemporaryDirectory() as tmp:
+            place = os.path.join(os.path.realpath(tmp), "place")
+            os.mkdir(place)
+            for name in ("NODE_MODULES", "Node_Modules", "Package.JSON", "TSConfig.json", ".NPMRC", "Vite.Config.TS", ".Git", ".ENV"):
+                os.mkdir(os.path.join(tmp, name))
+                with self.subTest(name=name), self.assertRaisesRegex(c.Stop, "has %s, which could change" % name):
+                    s.require_alone(place)
+                if os.path.exists(os.path.join(tmp, name.swapcase())):  # Such a file system, as on most Macs.
+                    self.assertTrue(os.path.exists(os.path.join(tmp, name.lower())))
+                os.rmdir(os.path.join(tmp, name))
             s.require_alone(place)
 
 

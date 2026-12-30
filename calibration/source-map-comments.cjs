@@ -48,12 +48,15 @@ function atTheEnd(text, isModule) {
   // V8 decides whether two characters begin a comment. A control character is an error in code, but allowed
   // in a string, a template, a regular expression and another comment.
   const matters = (at) => !compiles(text.slice(0, at) + "\x01\x01" + text.slice(at + 2), isModule);
+  // In `//*` and `///` the comment begins one character earlier, and is another one. A space after that
+  // first character would leave a division without its second number, or an open regular expression. But
+  // a `/` that ends a comment or a regular expression is a whole token, and a space after it changes nothing.
+  const apart = (at) => text[at - 1] !== "/" || compiles(text.slice(0, at) + " " + text.slice(at), isModule);
   for (const { index: at } of text.matchAll(MARK)) {
     const found = comments(text, at, end);
     if (found === null) continue;
     if (!compiles(text, isModule)) throw new Error("a script cannot be compiled again");
-    // In `//*` and `///` the comment begins one character earlier, and is another one.
-    if (!matters(at) || (text[at - 1] === "/" && matters(at - 1))) continue;
+    if (!matters(at) || !apart(at)) continue;
     return found.filter(([, , body]) => SOURCE_MAP.test(body)).map(([from, to]) => [from, to]);
   }
   return [];

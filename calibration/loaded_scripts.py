@@ -16,6 +16,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import urllib.parse
@@ -71,8 +72,9 @@ NODE_REPORTER = os.path.join(os.path.realpath(c.HERE), "node-outcomes-reporter.m
 # Both projects run in copies below a new directory whose real path always has this many characters. What
 # removes types and transforms modules writes absolute paths into the text, so its length depends on them.
 SHARED, ROOT_UNITS = "/var/tmp", 32
-# What Node.js, the tools and the packages look for in every directory above a file.
-LOOKED_FOR = re.compile(r"node_modules|\.git|package\.json|pnpm-workspace\.yaml|lerna\.json|[jt]sconfig.*\.json|browserslist|\.(npmrc|env|browserslistrc|postcssrc|babelrc|swcrc|svgrrc|oxc|prettierrc|editorconfig)(\..*)?|(vite|vitest|postcss|babel|svgr|tailwind|rolldown|rollup)\.(config|workspace)\..*")
+# What Node.js, the tools and the packages look for in every directory above a file. In any case: where the
+# file system does not tell upper and lower case apart, NODE_MODULES is found as node_modules.
+LOOKED_FOR = re.compile(r"node_modules|\.git|package\.json|pnpm-workspace\.yaml|lerna\.json|[jt]sconfig.*\.json|browserslist|\.(npmrc|env|browserslistrc|postcssrc|babelrc|swcrc|svgrrc|oxc|prettierrc|editorconfig)(\..*)?|(vite|vitest|postcss|babel|svgr|tailwind|rolldown|rollup)\.(config|workspace)\..*", re.IGNORECASE)
 # The names that V8 gives to what sets up the fields of a class. Their ranges go from the first such field
 # to the last, so one can begin inside the other and end after it.
 FIELDS = {"<static_initializer>", "<instance_members_initializer>"}
@@ -167,18 +169,37 @@ def script(project, said):
     return Script(said["scriptId"], said["url"], size, top["count"], said["functions"])
 
 
+def pairs(functions):
+    """Whether V8's functions that set up classes overlap only as those of one class do: each with at most one
+    other, of the other kind. Then every overlap has one meaning."""
+    current, partners = [], collections.Counter()
+    for start, end, name in sorted((f["ranges"][0]["startOffset"], f["ranges"][0]["endOffset"], f["functionName"]) for f in functions if f["functionName"] in FIELDS):
+        current = [x for x in current if x[1] > start]
+        for x in current:
+            if x[0] < start and x[1] < end:
+                partners[x] += 1
+                partners[start, end, name] += 1
+                if x[2] == name or partners[x] > 1 or partners[start, end, name] > 1:
+                    return False
+        current.append((start, end, name))
+    return True
+
+
 def ran(functions):
     """What ran of a script: [(start, end), ...] in order, without overlaps, and the (start, end) of every
     function that ran but its top. Of the ranges that hold a character the innermost decides, as in V8: a
     function that never ran can hold one that did, and what follows a branch not taken belongs to the
     function again. None when the ranges do not fit into each other, so that no answer is certain."""
+    if not pairs(functions):
+        return None
     ranges, seen, called = [], set(), set()
     for n, f in enumerate(functions):
         name, (all_, *blocks) = f["functionName"], f["ranges"]
         start, end = all_["startOffset"], all_["endOffset"]
         # A function that is the whole text is inside the top. Two others in one place cannot be told apart.
         if n:
-            if (start, end) in seen:
+            # Every function has some text. Only a whole script can be empty.
+            if (start, end) in seen or start == end:
                 return None
             seen.add((start, end))
             if all_["count"]:
@@ -210,12 +231,11 @@ def ran(functions):
     todo = iter(ranges)
     following = next(todo, None)
     while waiting or following:
-        if waiting and (following is None or waiting[0][:3] <= following[:3]):
-            start, end, _, _, did, name = heapq.heappop(waiting)
+        if waiting and (following is None or waiting[0][0] <= following[0]):
+            start, end, did, name = heapq.heappop(waiting)
         else:
             start, end, _, _, did, name = following
-            following = next(todo, None)
-        end = -end
+            following, end = next(todo, None), -end
         while open_ and open_[-1][0] <= start:
             advance(open_[-1][0])
             open_.pop()
@@ -223,8 +243,9 @@ def ran(functions):
             until, outer, other = open_[-1]
             if {name, other} != FIELDS:
                 return None
-            # Both hold what they share, and either is enough. The rest goes on after the first one ends.
-            heapq.heappush(waiting, (until, -end, until - end, 0, did, name))
+            # Both hold what they share, and either is enough. The rest goes on after the first one ends. It
+            # comes before all that begins there: what is not longer is inside of it, and what is longer crosses it.
+            heapq.heappush(waiting, (until, end, did, name))
             end, did = until, did or outer
         if open_:
             advance(start)
@@ -238,6 +259,16 @@ def ran(functions):
 # --- The texts --------------------------------------------------------------------------------------
 
 Text = collections.namedtuple("Text", "sha256 module")
+# As in source-map-comments.cjs, for one character for each UTF-16 unit. What JavaScript calls whitespace
+# is not what Python does.
+SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+TRIVIA = re.compile("[%s]+|//[^\n\r\u2028\u2029]*|/\\*[\\s\\S]*?\\*/" % SPACE)
+SOURCE_MAP = re.compile("[#@][%s]*sourceMappingURL=[^%s]*[%s]*" % (SPACE, SPACE, SPACE))
+WRAPPED = re.compile(r"'use strict';async \([A-Za-z0-9_$,]*\)=>\{\{")
+
+
+def one_for_each_unit(data):
+    return "".join(map(chr, struct.unpack("<%dH" % (len(data) // 2), data)))
 
 
 def read_notes(project, path):
@@ -290,11 +321,22 @@ class Texts:
         return self.data(text).decode("utf-16-le", "surrogatepass")
 
     def checked(self, text, spans):
-        """The source map comments of a text, if that is what they are."""
+        """The source map comments of a text, if that is what they are: whole comments, every one from the
+        first on, in order, and with nothing but whitespace and other comments up to the end."""
         ok = isinstance(spans, list) and all(isinstance(x, list) and len(x) == 2 and whole(x[0]) and whole(x[1]) and x[0] < x[1] for x in spans)
-        ok = ok and all(a[1] <= b[0] for a, b in zip(spans, spans[1:] + [[self.lengths[text]]]))
-        data = self.data(text) if ok and spans else b""
-        ok = ok and all(re.match(r"/[/*][#@]\s*sourceMappingURL=", data[2 * a:2 * b].decode("utf-16-le", "surrogatepass")) for a, b in spans)
+        if ok and spans:
+            said = one_for_each_unit(self.data(text))
+            end = len(said) - 2 if WRAPPED.match(said) and said.endswith("\n}}") else len(said)
+            at, found = spans[0][0], []
+            while at < end:
+                part = TRIVIA.match(said, at, end)
+                if not part:
+                    break
+                body = part.group()[2:-2] if part.group().startswith("/*") else part.group()[2:]
+                if part.group()[0] == "/" and SOURCE_MAP.fullmatch(body):
+                    found.append([at, part.end()])
+                at = part.end()
+            ok = at == end and found == spans
         require(ok, "%s: the answer about source map comments makes no sense" % self.project.name)
         return [tuple(x) for x in spans]
 
