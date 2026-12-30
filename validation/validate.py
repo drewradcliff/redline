@@ -14,6 +14,13 @@ machine's real name. --mains states that the machine is on mains power, where it
 
 This is a development tool. `redline` never runs it. It uses only Python's standard library.
 """
+import os
+import sys
+
+if __name__ == "__main__":
+    # Python looks beside the program first, so a file here could replace one of its own modules.
+    beside = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p) not in (beside, os.path.dirname(beside))]
 import argparse
 import collections
 import ctypes
@@ -22,14 +29,13 @@ import datetime
 import getpass
 import hashlib
 import json
-import os
 import platform
 import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
-import sys
 import tempfile
 import time
 from fractions import Fraction
@@ -39,6 +45,8 @@ ROOT = os.path.dirname(HERE)
 PUBLISHED = os.path.join(HERE, "results")
 LOCAL = os.path.join(ROOT, "results", "validation")
 BINARY = os.path.join(ROOT, "build", "redline")
+# The files of this repository that decide what a set measures. This program loads no other.
+INPUTS = ("src", "package.blood", "Makefile", "scripts", "validation/validate.py")
 SCHEMA = "redline.validation/2"
 # Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
 FIRST_SCHEMA = "redline.validation/1"
@@ -812,18 +820,81 @@ def now():
 
 
 def git(*args):
-    done = subprocess.run(["git", "-C", ROOT] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"})
+    """What Git says about this checkout. Nothing of the caller's reaches it, no object is replaced by
+    another, and it neither writes the index nor starts a monitor."""
+    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
+    try:
+        done = subprocess.run(["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", ROOT] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Stop("Git cannot be asked about this checkout")
     if done.returncode != 0:
         raise Stop("this must run in a Git checkout of Redline")
-    return done.stdout.decode().strip()
+    return os.fsdecode(done.stdout).strip()
+
+
+def unlike_commit(commit):
+    """How the INPUTS on disk differ from the commit's, without naming a file. Every byte is read,
+    because Git's index can be told to overlook a change, and its settings to filter or ignore one."""
+    committed, found, out = {}, {}, set()
+    for line in git("ls-tree", "-r", "-z", "--full-tree", commit, "--", *INPUTS).split("\0")[:-1]:
+        facts, path = line.split("\t", 1)
+        mode, _, name = facts.split(" ")
+        committed[path] = (mode, name)
+
+    def look(path):
+        at = os.path.join(ROOT, path)
+        mode = os.lstat(at).st_mode
+        if stat.S_ISDIR(mode):
+            # The names come from the directory itself: opening one could find it in other letters.
+            for inner in (os.path.join(path, name) for name in os.listdir(at)):
+                if any((inner + "/").startswith(top + "/") or top.startswith(inner + "/") for top in INPUTS):
+                    look(inner)
+        elif stat.S_ISREG(mode):
+            with open(at, "rb") as f:
+                data = f.read()
+            found[path] = ("100755" if mode & 0o100 else "100644", hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
+        else:
+            # What a link leads to could change unseen.
+            out.add("a link or special file is among its files")
+    try:
+        look("")
+    except OSError:
+        return ["its files cannot all be read"]
+    if set(committed) - set(found) or any(not any((path + "/").startswith(top + "/") for path in found) for top in INPUTS):
+        out.add("a file is missing")
+    if set(found) - set(committed):
+        out.add("there is a file that the commit does not have, which Git may ignore")
+    if any(found[path] != committed[path] for path in set(found) & set(committed)):
+        out.add("a file's contents or mode are not the commit's")
+    if os.path.abspath(__file__) != os.path.join(ROOT, INPUTS[-1]):
+        out.add("the program that runs is not %s" % INPUTS[-1])
+    return sorted(out)
 
 
 def source_facts():
-    with open(BINARY, "rb") as f:
-        digest = hashlib.sha256(f.read()).hexdigest()
-    pin = re.search(r"blood-(\d+\.\d+\.\d+)", text_of(os.path.join(ROOT, "Makefile")))
-    return {"commit": git("rev-parse", "HEAD"), "source_tree": git("rev-parse", "HEAD:src"), "changed_files": bool(git("status", "--porcelain", "--", "src", "package.blood", "Makefile", "scripts", "validation/validate.py")),
+    try:
+        with open(BINARY, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        here = os.path.samefile(git("rev-parse", "--show-toplevel"), ROOT)
+    except OSError:
+        raise Stop("build/redline or the checkout cannot be read")
+    if not here:
+        raise Stop("this must run in a Git checkout of Redline")
+    pin = re.search(r"blood-(\d+\.\d+\.\d+)", text_of(os.path.join(ROOT, "Makefile")) or "")
+    if not pin:
+        raise Stop("the Makefile does not name a compiler")
+    commit = git("rev-parse", "HEAD")
+    return {"commit": commit, "source_tree": git("rev-parse", commit + ":src"), "changed_files": bool(git("status", "--porcelain", "--", *INPUTS)) or bool(unlike_commit(commit)),
             "compiler": "blood %s" % pin.group(1), "binary_sha256": digest}
+
+
+def source_change(source):
+    """What is no longer as SOURCE says, or None. A check that fails counts as a change."""
+    try:
+        found = source_facts()
+    except Exception as e:
+        return str(e) if isinstance(e, Stop) else "the check failed: %s" % type(e).__name__
+    return ", ".join(k for k in source if found[k] != source[k]) or None
 
 
 def private_words():
@@ -894,7 +965,7 @@ def run_once(files, warmup, iterations, out_path, log_path, work):
 def run_set(kind, files, label, note, mains, rehearsal):
     machine, source = machine_facts(label, note, mains), source_facts()
     if not rehearsal:
-        wrong = ineligible(machine) + power_problems(conditions(), mains) + (["the source has changes that are not committed"] if source["changed_files"] else [])
+        wrong = ineligible(machine) + power_problems(conditions(), mains) + (["the source has changes that are not committed"] + unlike_commit(source["commit"]) if source["changed_files"] else [])
         if wrong:
             raise Stop("no acceptance data can come from this: %s" % "; ".join(wrong))
     settings = REHEARSAL if rehearsal else MIX if kind == "mix" else REPEAT
@@ -925,27 +996,47 @@ def run_set(kind, files, label, note, mains, rehearsal):
         manifest.update(state="void", void_reason=reason)
         save(directory, manifest)
         return directory, manifest
+
+    def refuse(when, changed):
+        """Ends a set of which the source or the program did not stay the recorded one. The attempts are
+        kept, but `read_set` never accepts it, also when the checkout is as it was again."""
+        manifest.update(source=dict(source, changed_files=True), state="void", void_reason="the source or the program was not the recorded one %s" % when)
+        save(directory, manifest)
+        raise Stop("%s, so nothing more was run and the set can never be used or imported: %s\nIts attempts stay in results/validation/%s" % (manifest["void_reason"], changed, name))
     # Linux often keeps /tmp in memory.
     with tempfile.TemporaryDirectory(prefix="redline-validation-", dir="/var/tmp" if platform.system() == "Linux" else None) as work:
         for p in plan:
             try:
                 waited = 0.0 if rehearsal else wait_until_quiet(quiet, QUIET_WAIT_S)
+                changed = None if rehearsal or waited is None else source_change(source)
             except KeyboardInterrupt:
                 return void("interrupted while waiting for run %d" % p["number"])
             if waited is None:
                 return void("the machine did not become quiet before run %d" % p["number"])
+            if changed:
+                refuse("before run %d" % p["number"], changed)
             before = conditions()
             if not rehearsal and power_problems(before, mains):
                 return void("power conditions changed before run %d" % p["number"])
             file = "attempt-%02d.json" % p["number"]
             started = now()
-            code, asked, wall, cpu, other = run_once(p["test_files"], settings["warmup"], settings["iterations"], os.path.join(directory, file), os.path.join(logs, file + ".log"), work)
+            try:
+                code, asked, wall, cpu, other = run_once(p["test_files"], settings["warmup"], settings["iterations"], os.path.join(directory, file), os.path.join(logs, file + ".log"), work)
+            except OSError:
+                changed = None if rehearsal else source_change(source)
+                if changed:  # The program is gone since the check just before.
+                    refuse("before run %d" % p["number"], changed)
+                raise
             ended, after = now(), conditions()
             with open(os.path.join(directory, file), "rb") as f:
                 data = f.read()
             state = "interrupted" if asked or code == 130 else "completed" if code == 0 else "failed"
+            # Before the attempt is recorded, so that no set on disk ever holds one that was not checked.
+            changed = None if rehearsal else source_change(source)
             manifest["attempts"].append(dict(p, state=state, file=file, sha256=hashlib.sha256(data).hexdigest(), exit_status=code, waited_s=round(waited, 1), started_at=started, ended_at=ended,
                                              wall_ns=wall, cpu_ns=cpu, other_cpu_percent=other, before=before, after=after))
+            if changed:
+                refuse("after run %d" % p["number"], changed)
             save(directory, manifest)
             print("  run %d of %d: %d test files, waited %.0f s, load %.2f, %s in %.0f s, other work %s%%" % (
                 p["number"], len(plan), p["test_files"], waited, before["load_average"], state, wall / 1e9, other), flush=True)

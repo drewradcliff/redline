@@ -2,7 +2,7 @@
 
 **Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. A physical Linux laptop is ready but has not been measured, and nor has any other second machine. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
-The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How to run it](#how-to-run-it) and the results were added later too.
+The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set. [How to run it](#how-to-run-it) and the results were added later too.
 
 It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
 
@@ -54,6 +54,31 @@ From what the set recorded, by `check`, `import`, `report` and `compare` alike. 
 The power source comes from the mains adapter's own entry. `--mains`, the operator's word, counts only where Linux names no source **and** says that there is no battery.
 
 The three sets of 2026-12-26 were checked again this way, unchanged, and pass.
+
+### How the source is checked
+
+Only by the runner, while it makes an acceptance set. `git status` still has to show no change. But Git can be told to overlook one, so the files on disk are also compared with the commit itself, without Git's index:
+
+| | |
+|---|---|
+| **Which files** | `src`, `scripts`, `Makefile`, `package.blood` and `validation/validate.py`. Changes anywhere else do not matter |
+| **What must agree** | Every byte, whether a file is executable, and the exact names. Refused are missing files, added ones even if Git ignores them, links (also in place of a directory above), special files, and whatever cannot be read |
+| **When** | Before a set is created: if it fails, nothing is written. Then before each run, after the wait, and after each run, also the last. Never while a run is timed |
+| **What must stay the same** | All of the above, the commit, the tree of `src`, the compiler's version and the digest of `build/redline` |
+
+**If that changes during a set, or cannot be checked, the set ends and can never be used,** also when the checkout is put back:
+
+- Its manifest says `changed_files: true` and is void, with the reason. `check`, `import`, `report` and `compare` refuse it. `changed_files` is set also when only the commit or the program changed.
+- What was run stays in `results/validation`. Do not delete it. It keeps its number, and every later set of its kind from that machine names it. **So `make check-validation` fails for those later sets, and review has to decide what happens.** The tool has no way around this, and another machine label is not one.
+- An ordinary void set, such as after a failed run or an interrupt, is published as before.
+
+Finder can add a `.DS_Store` to a directory that it shows. In `src` or `scripts` that counts as an added file, so do not open them there during a set.
+
+**Not covered:**
+- A change that is put back between two checks is not noticed.
+- That `build/redline` was made from these files rests on `make`, which builds it just before. Nothing proves it.
+- Python, its modules and Git itself are not recorded.
+- The three sets of 2026-12-26 had only `git status`, before the first run. Nothing can add the rest now. They stay valid, and reading a set never looks at the present checkout.
 
 ### Repeat sets
 
@@ -317,7 +342,7 @@ The raw exploratory data is in [`validation/costs`](../validation/costs), and `m
 | `tests` | `d1dcde4` with the corrected check. **The file says that nothing had changed, which is wrong** | No. `25b2ae4` has the same correction, together with later additions |
 | `bundles` | With the `bundles` experiment added | It should be `25b2ae4`, but no digest was taken |
 
-Nor do they record a digest of `calibration/calibrate.py`, which starts and times every command. Only `tests` names element-web's commit and its sample. **So this data stays exploratory, and no decision may rest on it alone.** It is not measured again to repair this, and the tool says so whenever it shows one of these files. The repeat and mix sets are not affected: they record the commit, the source tree, the program's digest, and whether `validate.py` had changed.
+Nor do they record a digest of `calibration/calibrate.py`, which starts and times every command. Only `tests` names element-web's commit and its sample. **So this data stays exploratory, and no decision may rest on it alone.** It is not measured again to repair this, and the tool says so whenever it shows one of these files. The repeat and mix sets are not affected: they record the commit, the source tree, the program's digest, and whether `validate.py` had changed, as far as `git status` showed it.
 
 ### Where a new result comes from
 
@@ -360,7 +385,7 @@ A file that already differs from the commit does not stop an experiment. The res
 
 ### Follow-ups for the tooling
 
-Found in review. Number 1 is done, and number 4 but for one part. The others are not, and each names what has to wait for it.
+Found in review. Numbers 1 and 5 are done, and number 4 but for one part. The others are not, and each names what has to wait for it.
 
 | | Today | Needed | Before |
 |---|---|---|---|
@@ -368,7 +393,7 @@ Found in review. Number 1 is done, and number 4 but for one part. The others are
 | 2. **Process trees on Linux** | `costs.py processes` reads a process's children from `/proc`. Where the kernel does not offer that list, or it cannot be read, **it takes this for "no children" and would report the parent alone.** A process whose memory cannot be read is left out in the same way, on macOS too. The published data is from macOS and shows up to 10 processes | An unreadable list or process stops the experiment, or the figure is null with the reason. "Ended meanwhile" is told apart from "not readable". Children started by other threads are found too. Tests with a missing and an unreadable list | Any process or memory figure from Linux |
 | 3. **Privacy of contributed sets** | Unknown fields and paths are refused. But names are looked for only at import, and only the user name and host name **of the machine that imports.** A contributor's own names are not known there, and `--note` and the machine's label are free words | The check happens where a set is made, before anything is written, with that machine's names: user, full name, host and Git identity. The note becomes a choice from a list or is dropped. Import checks again, and does not count as the only check. A person reads every contributed file before it is published | Accepting sets from anybody outside the project |
 | 4. **Origin of calibration results** | **Done** for `calibrate.py` and `known_errors.py`, [with more than number 1](calibration.md#where-a-result-comes-from): the build, the tools and every installed package too. The published results stay without it | **An independent record of the references' installed packages.** Today a result shows only that they [did not change](calibration.md#the-references-installed-packages) | Any new published calibration, and part C of [the design](design-test-cost.md#part-c-provisional-limits) |
-| 5. **Changes that Git overlooks, in acceptance sets** | `validate.py` asks `git status` whether the source has changes. A file marked `assume-unchanged` or `skip-worktree` would be missed | The comparison with the commit's contents that `costs.py` now makes | Any new acceptance set |
+| 5. **Changes that Git overlooks, in acceptance sets** | **Done**, [as described above](#how-the-source-is-checked). Tests run the real commands in a small repository, with a stand-in for Redline | | Any new acceptance set |
 
 Until number 3 is done, the only sets published are from the project's own machines.
 
