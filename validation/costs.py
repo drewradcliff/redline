@@ -23,12 +23,14 @@ sys.path[:] = [p for p in sys.path if os.path.realpath(p) not in {os.path.realpa
 import collections
 import ctypes
 import datetime
+import errno
 import glob
 import hashlib
 import json
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -68,6 +70,8 @@ RUNS = 5
 SAMPLED_RUNS = 3
 BUNDLE_RUNS = 3
 SAMPLE_S = 0.02
+# How often a process is read again because its threads end meanwhile.
+ATTEMPTS = 100
 PARTS = (5, 15, 60)
 # Selects no case, so that a test file is loaded and nothing in it runs.
 NOTHING = "^no such case$"
@@ -493,62 +497,214 @@ def graph(work, inputs):
 class Processes:
     """Reads a process tree without extra rights. Memory is what each process adds to the system: the
     physical footprint on macOS, the proportional set size on Linux. Neither counts a shared page
-    twice, so values read at the same moment can be added up."""
+    twice, so values read at the same moment can be added up.
+
+    A process that has ended counts for nothing, but only the system's word shows that it has. Anything
+    else that cannot be read or understood raises v.Stop, because a sum without it would look whole."""
 
     def __init__(self):
         self.mac = platform.system() == "Darwin"
+        self.proc = "/proc"
         if self.mac:
-            self.lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+            self.lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 
     def children(self, pid):
-        if self.mac:
-            buffer = (ctypes.c_int * 1024)()
-            count = self.lib.proc_listchildpids(pid, buffer, ctypes.sizeof(buffer))
-            return list(buffer[:max(0, count)])
-        found = v.text_of("/proc/%d/task/%d/children" % (pid, pid))
-        return [int(p) for p in (found or "").split()]
+        return self.children_on_macos(pid) if self.mac else self.children_on_linux(pid)
 
     def memory(self, pid):
         """None when the process has ended."""
-        if self.mac:
-            # struct rusage_info_v0: a 16-byte UUID and then 64-bit fields, of which the eighth is it.
-            buffer = (ctypes.c_uint64 * 64)()
-            return buffer[2 + 7] if self.lib.proc_pid_rusage(pid, 0, ctypes.byref(buffer)) == 0 else None
-        found = re.search(r"^Pss:\s+(\d+) kB", v.text_of("/proc/%d/smaps_rollup" % pid) or "", re.M)
-        return int(found.group(1)) * 1024 if found else None
+        found, why = self.footprint(pid) if self.mac else self.proportional_set_size(pid)
+        # No running process uses nothing. macOS reports 0 for one that is exiting or not yet collected.
+        if found:
+            return found
+        require(self.ended(pid), "the memory of a running process cannot be read: %s" % (why or "the system says 0"))
+        return None
+
+    def ended(self, pid):
+        """Whether the system says that the process is gone, exiting, or waiting to be collected."""
+        return self.ended_on_macos(pid) if self.mac else self.ended_on_linux(pid)
 
     def tree(self, pid):
-        out, todo = [], [pid]
+        out, todo = [pid], [pid]
         while todo:
-            at = todo.pop()
-            out.append(at)
-            todo += self.children(at)
+            # A process that gets another parent meanwhile can be in two lists.
+            new = sorted(set(self.children(todo.pop())) - set(out))
+            out += new
+            todo += new
         return out
+
+    # macOS
+
+    def children_on_macos(self, pid):
+        for size in (2**n for n in range(10, 21)):
+            buffer = (ctypes.c_int * size)()
+            ctypes.set_errno(0)
+            count = self.lib.proc_listchildpids(pid, buffer, ctypes.sizeof(buffer))
+            # A failure is also a count of 0, so only errno tells it from "no children".
+            require(count >= 0 and not (count == 0 and ctypes.get_errno()), "the children of a process cannot be listed: %s" % os.strerror(ctypes.get_errno()))
+            # A list that does not fit is cut off without a word.
+            if count < size:
+                require(all(p > 0 for p in buffer[:count]), "the list of a process's children is malformed")
+                return buffer[:count]
+        raise v.Stop("the list of a process's children does not end")
+
+    def footprint(self, pid):
+        # struct rusage_info_v0: a 16-byte UUID and then 64-bit fields, of which the eighth is it.
+        buffer = (ctypes.c_uint64 * 64)()
+        ctypes.set_errno(0)
+        if self.lib.proc_pid_rusage(pid, 0, ctypes.byref(buffer)) != 0:
+            return None, os.strerror(ctypes.get_errno())
+        return buffer[2 + 7], None
+
+    def ended_on_macos(self, pid):
+        # PROC_PIDT_SHORTBSDINFO of struct proc_bsdshortinfo, 64 bytes. The 1 asks for zombies too.
+        buffer = (ctypes.c_uint32 * 16)()
+        ctypes.set_errno(0)
+        size = self.lib.proc_pidinfo(pid, 13, 1, ctypes.byref(buffer), ctypes.sizeof(buffer))
+        if size <= 0:
+            return ctypes.get_errno() == errno.ESRCH
+        # pbsi_status is SZOMB, or pbsi_flags has PROC_FLAG_INEXIT.
+        return size == ctypes.sizeof(buffer) and (buffer[3] == 5 or bool(buffer[8] & 4))
+
+    # Linux
+
+    def read(self, *path):
+        """None when it is not there. That alone does not show that its process has ended: the kernel
+        may not offer the file, and /proc can hide processes."""
+        try:
+            with open(os.path.join(self.proc, *map(str, path)), "rb") as f:
+                return f.read()
+        except OSError as e:
+            if e.errno in (errno.ENOENT, errno.ESRCH):
+                return None
+            raise
+
+    def threads(self, pid):
+        """The main thread first. Empty when there is no such list."""
+        try:
+            names = os.listdir(os.path.join(self.proc, str(pid), "task"))
+        except OSError as e:
+            require(e.errno in (errno.ENOENT, errno.ESRCH), "the threads of a process cannot be listed: %s" % e.strerror)
+            return []
+        require(all(re.fullmatch(r"[1-9][0-9]*", n) for n in names), "the list of a process's threads is malformed")
+        return sorted(map(int, names), key=lambda t: (t != pid, t))
+
+    def children_on_linux(self, pid):
+        """Each thread has a list of its own. When a thread ends, its children go to another one, which
+        may have been read already. So all are read again until no thread has ended meanwhile."""
+        found = set()
+        for _ in range(ATTEMPTS):
+            threads, missing = self.threads(pid), set()
+            for thread in threads:
+                try:
+                    text = self.read(pid, "task", thread, "children")
+                except OSError as e:
+                    raise v.Stop("the children of a process cannot be listed: %s" % e.strerror)
+                if text is None:
+                    missing.add(thread)
+                    continue
+                require(re.fullmatch(rb"\s*([1-9][0-9]*(\s+|$))*", text), "the list of a process's children is malformed")
+                found |= set(map(int, text.split()))
+            left = self.threads(pid)
+            if not threads or not left:
+                require(self.ended(pid), "the threads of a running process cannot be listed")
+                return sorted(found)
+            require(not missing & set(left), "the children of a running thread cannot be listed: the kernel does not offer them")
+            if set(threads) <= set(left):
+                return sorted(found)
+        raise v.Stop("the children of a process cannot be listed: its threads kept ending")
+
+    def proportional_set_size(self, pid):
+        """The main thread can have left the memory while others still use it, so they are asked next."""
+        try:
+            for place in [()] + [("task", thread) for thread in self.threads(pid)]:
+                text = self.read(pid, *place, "smaps_rollup")
+                if text:
+                    found = re.findall(rb"^Pss:(.*)$", text, re.M)
+                    require(len(found) == 1 and re.fullmatch(rb"\s*[0-9]+ kB", found[0]), "the memory of a process is malformed")
+                    return int(found[0].split()[0]) * 1024, None
+        except OSError as e:
+            return None, e.strerror
+        return None, "the kernel offers no figure"
+
+    def ended_on_linux(self, pid):
+        for _ in range(ATTEMPTS):
+            threads = self.threads(pid)
+            states = [self.exiting(pid, thread) for thread in threads]
+            if not threads or None not in states:
+                break
+        if threads and all(states):
+            return True
+        try:
+            os.kill(pid, 0)  # Sends nothing. It also finds a process that /proc hides.
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        return False
+
+    def exiting(self, pid, thread):
+        """None when the thread is not there."""
+        try:
+            text = self.read(pid, "task", thread, "stat")
+        except OSError as e:
+            raise v.Stop("the state of a process cannot be read: %s" % e.strerror)
+        if text is None:
+            return None
+        # The name can hold anything, brackets too. Then the state, five numbers and the flags.
+        found = re.match(rb"[0-9]+ \(.*\) ([A-Za-z])(?: -?[0-9]+){5} ([0-9]+) ", text, re.S)
+        require(found, "the state of a process is malformed")
+        # Dead, a zombie, or PF_EXITING, which is set before the memory is given up.
+        return found.group(1) in b"ZXx" or bool(int(found.group(2)) & 4)
 
 
 def sampled(args, cwd, env):
     """Runs a command and looks at its processes every 20 ms. What happens between two looks is not
-    seen, so the highest values are lower bounds."""
-    processes, looks, done = Processes(), [], threading.Event()
+    seen, so the highest values are lower bounds. One look that fails ends the command, and there is
+    no result."""
+    processes, looks, failures, done = Processes(), [], [], threading.Event()
     with tempfile.TemporaryFile() as out:
         start = time.monotonic_ns()
-        child = subprocess.Popen(args, cwd=cwd, env=dict({"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, **env), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        # In a group of its own, so that it can be ended with everything that it started.
+        child = subprocess.Popen(args, cwd=cwd, env=dict({"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, **env), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+
+        def end_all():
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass  # None is left. macOS says the second when there are only zombies.
 
         def look():
-            while not done.is_set():
-                at = time.monotonic_ns()
-                tree = processes.tree(child.pid)
-                memory = [m for m in map(processes.memory, tree) if m is not None]
-                looks.append((at, len(memory), sum(memory)))
-                done.wait(SAMPLE_S)
+            try:
+                while not done.is_set():
+                    at = time.monotonic_ns()
+                    tree = processes.tree(child.pid)
+                    memory = [m for m in map(processes.memory, tree) if m is not None]
+                    looks.append((at, len(memory), sum(memory)))
+                    done.wait(SAMPLE_S)
+            except BaseException as e:  # An exception in a thread reaches nobody by itself.
+                failures.append(e)
+                end_all()
         thread = threading.Thread(target=look)
-        thread.start()
-        status = child.wait()
-        end = time.monotonic_ns()
-        done.set()
-        thread.join()
+        try:
+            thread.start()
+            status = child.wait()
+            end = time.monotonic_ns()
+            done.set()
+            thread.join()
+            if failures:
+                raise failures[0] if isinstance(failures[0], v.Stop) else v.Stop("the sampler failed: %s" % type(failures[0]).__name__)
+            require(status == 0, "a sampled command failed")
+        except BaseException:
+            end_all()
+            raise
+        finally:
+            done.set()
+            if thread.ident:
+                thread.join()
+            child.wait()
     looks = [l for l in looks if l[0] < end and l[1]]
-    require(status == 0 and looks, "a sampled command failed")
+    require(looks, "a sampled command ended before it was seen")
     spans = [b[0] - a[0] for a, b in zip(looks, looks[1:] + [(end, 0, 0)])]
     return {"wall_ns": end - start, "looks": len(looks), "most_processes": max(l[1] for l in looks), "mean_processes": round(sum(l[1] * s for l, s in zip(looks, spans)) / sum(spans), 2),
             "highest_memory_bytes": max(l[2] for l in looks)}

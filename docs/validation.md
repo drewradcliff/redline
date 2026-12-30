@@ -363,6 +363,27 @@ A file that already differs from the commit does not stop an experiment. The res
 - Python and its own modules are not recorded.
 - A file that changes and is put back before the end is not noticed.
 
+### How processes and memory are read
+
+Since 2026-12-30, by `costs.py processes`. No new result has been made with it. **A process that runs and cannot be read ends the experiment, and nothing is written.** It is never left out of a sum.
+
+| | Linux | macOS |
+|---|---|---|
+| Children | The list of every thread, because each has its own. A list that is missing, unreadable or malformed ends the experiment. If a thread ends meanwhile, all are read again, since its children go to another thread | A failure is told apart from an empty list, and a list that does not fit is read again with more room |
+| Memory | `Pss` in `smaps_rollup`. Missing, malformed or 0 is not a figure | The physical footprint. A failure or 0 is not a figure |
+| Ended | The system no longer knows the process, or all its threads are dead or exiting. That a file is missing is not enough | The system no longer knows the process, or calls it a zombie or exiting |
+
+Only a process that has ended is left out. One failed look ends the command and everything in its process group, also after good looks. A command that fails, or that was never seen running, leaves no result either.
+
+**What a look cannot show:**
+- It is many reads one after another, not one moment. Processes start, end and change their memory in between, and the time between looks is 20 ms plus the look itself.
+- When a process ends before its children were listed, they get another parent, and this look and later ones miss them. The same goes for a process that leaves the tree on purpose.
+- Linux can leave children out of a list while others of the same list end, and does not say so.
+- On Linux, a process that is just being started can share all its memory with its parent for a moment, and then both count it. So there a highest value could, rarely, be too high.
+- If a process ends and its number is given to another one within a look, the other one is read.
+
+The published file of 2026-12-26 was made before this and stays as it is. The program then also counted processes that were exiting or not yet collected, with a memory of 0, and would have left out one that it could not read. Whether either happened is not recorded.
+
 ## Recommendation
 
 **Keep 60 as the provisional number, and do not fix version 1.**
@@ -385,12 +406,12 @@ A file that already differs from the commit does not stop an experiment. The res
 
 ### Follow-ups for the tooling
 
-Found in review. Numbers 1 and 5 are done, and number 4 but for one part. The others are not, and each names what has to wait for it.
+Found in review. Numbers 1, 2 and 5 are done, and number 4 but for one part. The others are not, and each names what has to wait for it.
 
 | | Today | Needed | Before |
 |---|---|---|---|
 | 1. **Origin of exploratory data** | **Done** for `costs.py`, [as described above](#where-a-new-result-comes-from). A test alters each file and requires it to show | | Any new cost, coverage or process measurement |
-| 2. **Process trees on Linux** | `costs.py processes` reads a process's children from `/proc`. Where the kernel does not offer that list, or it cannot be read, **it takes this for "no children" and would report the parent alone.** A process whose memory cannot be read is left out in the same way, on macOS too. The published data is from macOS and shows up to 10 processes | An unreadable list or process stops the experiment, or the figure is null with the reason. "Ended meanwhile" is told apart from "not readable". Children started by other threads are found too. Tests with a missing and an unreadable list | Any process or memory figure from Linux |
+| 2. **Process trees on Linux** | **Done**, on macOS too, [as described below](#how-processes-and-memory-are-read). Tests include a missing and an unreadable list | | Any process or memory figure from Linux |
 | 3. **Privacy of contributed sets** | Unknown fields and paths are refused. But names are looked for only at import, and only the user name and host name **of the machine that imports.** A contributor's own names are not known there, and `--note` and the machine's label are free words | The check happens where a set is made, before anything is written, with that machine's names: user, full name, host and Git identity. The note becomes a choice from a list or is dropped. Import checks again, and does not count as the only check. A person reads every contributed file before it is published | Accepting sets from anybody outside the project |
 | 4. **Origin of calibration results** | **Done** for `calibrate.py` and `known_errors.py`, [with more than number 1](calibration.md#where-a-result-comes-from): the build, the tools and every installed package too. The published results stay without it | **An independent record of the references' installed packages.** Today a result shows only that they [did not change](calibration.md#the-references-installed-packages) | Any new published calibration, and part C of [the design](design-test-cost.md#part-c-provisional-limits) |
 | 5. **Changes that Git overlooks, in acceptance sets** | **Done**, [as described above](#how-the-source-is-checked). Tests run the real commands in a small repository, with a stand-in for Redline | | Any new acceptance set |
