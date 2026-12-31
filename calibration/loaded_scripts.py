@@ -59,8 +59,8 @@ TRANSFORMED = "node_modules/.vitest-cache"
 # published as it was observed and never compared, because it was not the same in every run of the same files.
 PROJECTS = {
     "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1, "transformed_by": "vitest", "observed_only": ("executed_units", "functions_run")},
-    # Node.js's own runner is built in, and nothing simulates a browser yet.
-    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0, "transformed_by": "node", "observed_only": ()},
+    # Node.js's own runner is built in. One of the generated packages simulates the page.
+    "generated": {"runner": re.compile("(?!)"), "environment": ("page-kit",), "built": (), "without_test": 0, "transformed_by": "node", "observed_only": ()},
 }
 # (project, how its test files are chosen), in the order of a result. The first two are compared.
 SELECTIONS = (("element-web", "sha256"), ("generated", "sha256"), ("generated", "workload"))
@@ -610,7 +610,7 @@ def related(files):
             break
         distance.update(dict.fromkeys(reached, step))
         step += 1
-    tests = [path for path in files if path.startswith("test/") and path != ENTRY_TEST]
+    tests = [path for path in files if path.startswith("test/") and path.endswith(".test.ts") and path != ENTRY_TEST]
     chosen = sorted(tests, key=lambda path: (0 if path == EDITED_TEST else distance.get(path, step), path))[:SAMPLE]
     require(h.paths_sha256(chosen) == v.SELECTIONS[SAMPLE][2], "the workload's test files are not the recorded ones")
     return chosen

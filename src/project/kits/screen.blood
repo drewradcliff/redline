@@ -1,0 +1,320 @@
+/// Finds and uses what is on a page as a person does. Only the tests use it.
+namespace redline.project.kits.screen
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 18] = [
+    ("index.d.ts", """
+        /** Finds and uses what is on a page, as a person does. */
+        import type { View } from "view-kit";
+
+        /** Each of these but `all` and `texts` fails unless there is exactly one, and says what there is instead. */
+        export interface Screen {
+          /** Every element that is a `role`, and with `name` is called that. */
+          all(role: string, name?: string): HTMLElement[];
+          role(role: string, name?: string): HTMLElement;
+          /** The innermost element that says exactly this. */
+          text(text: string): HTMLElement;
+          /** The field that is labeled so. */
+          label(title: string): HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement;
+          texts(role: string): string[];
+          /** Waits until something says this. */
+          soon(text: string): Promise<HTMLElement>;
+        }
+        export declare function screenOf(top: Element): Screen;
+
+        export interface Shown extends Screen {
+          readonly container: HTMLElement;
+          update(view: View): void;
+          remove(): void;
+        }
+        /** Shows a view on the page, until `remove` or `cleanUp` is called. */
+        export declare function show(view: View): Shown;
+        export declare function cleanUp(): void;
+
+        export declare function click(element: HTMLElement): void;
+        /** Replaces what is in a field. */
+        export declare function type(field: HTMLInputElement | HTMLTextAreaElement, text: string): void;
+        export declare function choose(list: HTMLSelectElement, text: string): void;
+        /** Presses a key where the focus is. */
+        export declare function press(key: string, options?: { readonly shiftKey?: boolean }): void;
+
+        """),
+    ("index.js", """
+        export { screenOf } from "./queries/screen.js";
+        export { cleanUp, show } from "./show.js";
+        export { choose } from "./user/choose.js";
+        export { click } from "./user/click.js";
+        export { press } from "./user/press.js";
+        export { type } from "./user/type.js";
+
+        """),
+    ("names/accessible-name.js", """
+        import { textOf } from "./text-of.js";
+
+        /** Elements that are called what is written in them. */
+        const NAMED_BY_CONTENT = "a, button, h1, h2, h3, option, summary";
+
+        /** What an element is called: what it says itself, what its label says, or what is in it. */
+        export function accessibleName(element) {
+          const own = element.getAttribute("aria-label");
+          if (own !== null) return own;
+          const labels = element.labels ?? [];
+          if (labels.length > 0) return labels.map(textOf).join(" ");
+          return element.matches(NAMED_BY_CONTENT) ? textOf(element) : "";
+        }
+
+        """),
+    ("names/roles.js", """
+        /** What an element is to a person who does not see it, when it does not say so itself. */
+        const ROLES = [
+          ["a[href]", "link"],
+          ["article", "article"],
+          ["button", "button"],
+          ["dd", "definition"],
+          ["details", "group"],
+          ["dt", "term"],
+          ["form", "form"],
+          ["h1, h2, h3", "heading"],
+          ["input[type=checkbox]", "checkbox"],
+          ["input:not([type]), textarea", "textbox"],
+          ["li", "listitem"],
+          ["option", "option"],
+          ["select", "combobox"],
+          ["table", "table"],
+          ["tr", "row"],
+          ["ul", "list"],
+        ];
+
+        export function roleOf(element) {
+          return element.getAttribute("role") ?? ROLES.find(([selector]) => element.matches(selector))?.[1] ?? null;
+        }
+
+        """),
+    ("names/text-of.js", """
+        /** The text of an element as a person reads it: with single spaces, and none around it. */
+        export function textOf(element) {
+          return element.textContent.replace(/\\s+/g, " ").trim();
+        }
+
+        """),
+    ("queries/by-label.js", """
+        import { textOf } from "../names/text-of.js";
+        import { visibleIn } from "./visible.js";
+
+        /** The fields whose label says `title`. */
+        export function byLabel(top, title) {
+          return visibleIn(top).filter((element) => element.labels?.some((label) => textOf(label) === title));
+        }
+
+        """),
+    ("queries/by-role.js", """
+        import { accessibleName } from "../names/accessible-name.js";
+        import { roleOf } from "../names/roles.js";
+        import { visibleIn } from "./visible.js";
+
+        /** The elements that are a `role`, and with `name` only those that are called so. */
+        export function byRole(top, role, name) {
+          return visibleIn(top).filter((element) => roleOf(element) === role && (name === undefined || accessibleName(element) === name));
+        }
+
+        """),
+    ("queries/by-text.js", """
+        import { textOf } from "../names/text-of.js";
+        import { visibleIn } from "./visible.js";
+
+        /** The innermost elements that say exactly `text`. */
+        export function byText(top, text) {
+          const found = visibleIn(top).filter((element) => textOf(element) === text);
+          return found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
+        }
+
+        """),
+    ("queries/only.js", """
+        import { outline } from "./outline.js";
+
+        /** The one element that was found. Otherwise it says what was looked for, and what there is instead. */
+        export function only(found, what, top) {
+          if (found.length === 1) return found[0];
+          throw new Error(`$${found.length === 0 ? "nothing" : `$${found.length} elements`} found for $${what} in $${outline(top)}`);
+        }
+
+        """),
+    ("queries/outline.js", """
+        import { accessibleName } from "../names/accessible-name.js";
+        import { roleOf } from "../names/roles.js";
+        import { visibleIn } from "./visible.js";
+
+        /** What a person could find below `top`, on one line. */
+        export function outline(top) {
+          const parts = visibleIn(top)
+            .filter((element) => roleOf(element) !== null)
+            .map((element) => `$${roleOf(element)} "$${accessibleName(element)}"`);
+          return parts.length > 0 ? parts.join(", ") : "an empty page";
+        }
+
+        """),
+    ("queries/screen.js", """
+        import { textOf } from "../names/text-of.js";
+        import { waitFor } from "../wait-for.js";
+        import { byLabel } from "./by-label.js";
+        import { byRole } from "./by-role.js";
+        import { byText } from "./by-text.js";
+        import { only } from "./only.js";
+
+        /** Finds what is below `top` in the ways a person does. */
+        export function screenOf(top) {
+          return {
+            all: (role, name) => byRole(top, role, name),
+            role: (role, name) => only(byRole(top, role, name), `$${role} "$${name ?? "of any name"}"`, top),
+            text: (text) => only(byText(top, text), `the text "$${text}"`, top),
+            label: (title) => only(byLabel(top, title), `a field for "$${title}"`, top),
+            /** What is written at each of the elements that are a `role`. */
+            texts: (role) => byRole(top, role).map(textOf),
+            /** Waits until something says `text`. */
+            soon: (text) => waitFor(() => only(byText(top, text), `the text "$${text}"`, top), top),
+          };
+        }
+
+        """),
+    ("queries/visible.js", """
+        import { isShown } from "page-kit";
+
+        /** The elements below `top` that a person can see. */
+        export function visibleIn(top) {
+          return top.querySelectorAll("*").filter(isShown);
+        }
+
+        """),
+    ("show.js", """
+        import { render } from "view-kit";
+        import { screenOf } from "./queries/screen.js";
+
+        const shown = new Set();
+
+        /** Shows a view on the page, and gives the ways to look at it. */
+        export function show(view) {
+          const container = document.body.appendChild(document.createElement("div"));
+          const root = render(view, container);
+          const remove = () => {
+            if (!shown.delete(remove)) return;
+            root.remove();
+            container.remove();
+          };
+          shown.add(remove);
+          return { ...screenOf(container), container, update: root.update, remove };
+        }
+
+        /** Takes away everything that is still shown, so that the next test starts with an empty page. */
+        export function cleanUp() {
+          for (const remove of [...shown]) remove();
+        }
+
+        """),
+    ("user/choose.js", """
+        import { click } from "./click.js";
+
+        /** Chooses the option of a list that says `text`. */
+        export function choose(list, text) {
+          const option = list.options.find((one) => one.text === text);
+          if (!option) throw new Error(`there is no "$${text}" to choose`);
+          click(list);
+          list.value = option.value;
+          list.dispatchEvent(new InputEvent("input"));
+          list.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        """),
+    ("user/click.js", """
+        import { isShown } from "page-kit";
+
+        /** Presses the main button of a mouse on `element`. What cannot be seen cannot be clicked. */
+        export function click(element) {
+          if (!isShown(element)) throw new Error("a person cannot click what is not shown");
+          const pressed = element.dispatchEvent(new MouseEvent("mousedown", { button: 0, detail: 1 }));
+          if (pressed) focusNear(element);
+          element.dispatchEvent(new MouseEvent("mouseup", { button: 0, detail: 1 }));
+          element.click();
+        }
+
+        /** The focus goes to the nearest thing that can have it, or away from what had it. */
+        function focusNear(element) {
+          const before = document.activeElement;
+          for (let at = element; at; at = at.parentElement) {
+            at.focus();
+            if (document.activeElement === at) return;
+          }
+          before.blur();
+        }
+
+        """),
+    ("user/press.js", """
+        import { tabOrder } from "page-kit";
+
+        /** What a key does by itself, unless the page prevents it. */
+        const USUAL = {
+          Enter(element) {
+            if (element.matches("button, a[href], summary")) element.click();
+            else if (element.matches("input")) element.form?.requestSubmit();
+          },
+          Tab(element, back) {
+            const order = tabOrder(document);
+            const at = order.indexOf(element);
+            // From nowhere, Tab goes to the first, and back to the last.
+            const to = back ? (at < 0 ? order.length : at) - 1 : at + 1;
+            if (order[to]) order[to].focus();
+            else element.blur();
+          },
+        };
+
+        /** Presses a key where the focus is. */
+        export function press(key, { shiftKey = false } = {}) {
+          const element = document.activeElement;
+          if (element.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey }))) USUAL[key]?.(element, shiftKey);
+          document.activeElement.dispatchEvent(new KeyboardEvent("keyup", { key, shiftKey }));
+        }
+
+        """),
+    ("user/type.js", """
+        import { click } from "./click.js";
+
+        /** Replaces what is in a field with `text`, one character after another. */
+        export function type(field, text) {
+          click(field);
+          field.value = "";
+          for (const key of text) {
+            if (!field.dispatchEvent(new KeyboardEvent("keydown", { key }))) continue;
+            field.value += key;
+            field.dispatchEvent(new InputEvent("input", { data: key }));
+            field.dispatchEvent(new KeyboardEvent("keyup", { key }));
+          }
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        """),
+    ("wait-for.js", """
+        /** Asks again after every change below `top` until `ask` does not fail. After `most` milliseconds it
+         *  fails as `ask` did last. */
+        export function waitFor(ask, top, most = 10_000) {
+          return new Promise((resolve, reject) => {
+            let failure;
+            const attempt = () => {
+              try {
+                finish(resolve, ask());
+              } catch (error) {
+                failure = error;
+              }
+            };
+            const observer = new MutationObserver(attempt);
+            const timer = setTimeout(() => finish(reject, failure), most);
+            const finish = (settle, value) => {
+              observer.disconnect();
+              clearTimeout(timer);
+              settle(value);
+            };
+            observer.observe(top, { attributes: true, characterData: true, childList: true, subtree: true });
+            attempt();
+          });
+        }
+
+        """),
+]

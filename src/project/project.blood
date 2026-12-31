@@ -10,7 +10,7 @@ namespace redline.project
 pub struct Shape {
     pub sources: u64
     pub tests: u64
-    /// Packages apart from the three small libraries that the project calls.
+    /// Packages apart from the small libraries in [[redline.project.packages.KITS]].
     pub packages: u64
     /// Lines of declarations in those packages.
     pub declaration_lines: u64
@@ -22,8 +22,8 @@ pub struct Shape {
 pub const STANDARD: Shape = Shape { sources: 2000, tests: 400, packages: 300, declaration_lines: 345_000, library_modules: 39, seed: 2010 }
 
 /// The commit that holds the standard project, and the digest of its packages, which are outside Git.
-pub const COMMIT: str = "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e"
-pub const PACKAGES_SHA256: str = "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09"
+pub const COMMIT: str = "3b5136fdd378f9cc3d32a54708f9649395442b98"
+pub const PACKAGES_SHA256: str = "25fed2c67c72020e123260dd1938cfffc47b9f2721a37a0e107f0e6d908c41c0"
 
 /// Packages that have TypeScript source instead of declarations.
 priv const LIBRARIES: [u64; 6] = [2, 7, 13, 21, 34, 55]
@@ -79,6 +79,8 @@ priv fn repo_files(shape: Shape) -> Vec<redline.project.packages.File> {
         modules.push(move m)
     }
     out.append_move(entry_files(shape, graph))
+
+    out.push(redline.project.packages.File { path: "test/setup/page.ts", text: redline.project.cases.SETUP_CODE.clone() })
 
     // Each test file is about the module with the most operations among a few neighbors.
     let each = shape.sources / shape.tests

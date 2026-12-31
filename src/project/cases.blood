@@ -12,16 +12,21 @@ pub fn text_of(m: redline.project.code.Module, path: str, other: Option<(redline
     while !m.sections.is_empty() && round < 4 {
         for s in m.sections {
             if round > 0 && std.text.count(body, "\n") >= want { break }
-            body.push(case_of(m, s, base, 10 + round * 37 + s.n))
+            body.push(case_of(m, s, other, base, 10 + round * 37 + s.n))
             body.push("\n")
         }
         round += 1
     }
-    let names: Vec<str> = ["costOf$ty", "create$ty"]
+    let names: Vec<str> = ["costOf$ty", "create$ty", "titleOf$ty"]
     for s in m.sections { names.push(subject(m, s)) }
     names.sort()
-    let out = "import { describe, expect, it } from \"test-kit\";\n"
-    if body.contains("render(") { out.push("import { render } from \"view-kit\";\n") }
+    let out = ""
+    // Only a test that shows something needs a page. The others stay as light as they are.
+    if body.contains("show(") || body.contains("document.") { out.push("import \"$SETUP\";\n") }
+    out.push(import_of(body, ["choose", "click", "press", "show", "type"], "screen-kit"))
+    out.push(import_of(body, ["redo", "undo"], "store-kit"))
+    out.push("import { describe, expect, it } from \"test-kit\";\n")
+    out.push(import_of(body, ["view"], "view-kit"))
     if other is .Some(o) { out.push("import { create${o.0.ty} } from \"${o.1}\";\n") }
     out.push("import {\n")
     for n in names { out.push("  $n,\n") }
@@ -29,6 +34,30 @@ pub fn text_of(m: redline.project.code.Module, path: str, other: Option<(redline
     out.push(body[1..body.len()])
     out.push("});\n")
     out
+}
+
+/// The file that makes the page, as a test imports it.
+priv const SETUP: str = "../../setup/page.ts"
+
+/// Prepares the page for each test file that needs one. It must not use the project's own modules:
+/// otherwise every such test would load them, whatever it is about.
+pub const SETUP_CODE: str = """
+    import { openPage } from "page-kit";
+    import { cleanUp } from "screen-kit";
+    import { afterEach } from "test-kit";
+
+    openPage();
+
+    afterEach(() => {
+      cleanUp();
+      document.body.replaceChildren();
+    });
+
+    """
+
+priv fn import_of(body: str, names: [str], package: str) -> str {
+    let used: Vec<str> = [n.clone() for n in names if body.contains(" $n(") || body.contains("($n(")]
+    if used.is_empty() { "" } else { "import { ${std.text.join(used, ", ")} } from \"$package\";\n" }
 }
 
 /// What the tests call for operation `s`.
@@ -41,11 +70,12 @@ priv fn subject(m: redline.project.code.Module, s: redline.project.code.Section)
         .Summarize => "summarize${ty}For${s.purpose}",
         .Spread => "spread${ty}For${s.purpose}",
         .Store => "$ty${s.purpose}Store",
-        .Reduce => "empty$ty${s.purpose}State,\n  reduce${ty}For${s.purpose}",
-        .Load => "load${ty}For${s.purpose}",
-        .Report => "report${ty}For${s.purpose}",
+        .Reduce => "empty$ty${s.purpose}State,\n  reduce${ty}For${s.purpose},\n  undoable${ty}For${s.purpose}",
+        .Load => if m.views { "$ty${s.purpose}Loader,\n  load${ty}For${s.purpose}" } else { "load${ty}For${s.purpose}" },
+        .Report => "print${ty}For${s.purpose},\n  report${ty}For${s.purpose}",
         .Select => "select${ty}For${s.purpose}",
         .Card => "list${ty}For${s.purpose},\n  show${ty}For${s.purpose}",
+        .Form => "$ty${s.purpose}Form",
     }
 }
 
@@ -58,6 +88,11 @@ priv fn first_cases(m: redline.project.code.Module, other: Option<(redline.proje
           it("is created with defaults that can be changed", () => {
             expect(create$ty(41)).toEqual({ id: 41, status: "${m.statuses[1]}", tags: ["${m.name.file}-41"] });
             expect(create$ty(42, { tags: [] }).tags).toHaveLength(0);
+          });
+
+          it("has a title, also without tags", () => {
+            expect(titleOf$ty(create$ty(43, { tags: ["two", "words"] }))).toBe("two words");
+            expect(titleOf$ty(create$ty(44, { tags: [] }))).toBe("#44");
           });
 
           it("costs what it and its links cost", () => {
@@ -85,7 +120,49 @@ priv fn first_cases(m: redline.project.code.Module, other: Option<(redline.proje
 /// How many of `count` numbers from `from` on are even.
 priv fn evens(from: u64, count: u64) -> u64 { (count + 1 - from % 2) / 2 }
 
-priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section, base: u64, from: u64) -> str {
+/// What a card shows for field `f` of the item that is made from `id`.
+priv fn shown_of(f: u64, id: u64) -> str {
+    let even = id % 2 == 0
+    match redline.project.code.FIELDS[f].name {
+        "amount" => "${id * 5}",
+        "archived" => if id % 7 == 0 { "yes" } else { "no" },
+        "attempts" => "${id % 4}",
+        "bounds" => "$id to ${id + 10}",
+        "color" => "#${hex(id % 4096)}",
+        "contact" => "person$id@example.invalid",
+        "currency" => if id % 3 == 0 { "eur" } else { "usd" },
+        "expiresAt" => if even { moment(id / 60) } else { "never" },
+        "history" => "system",
+        "labels" => "generated",
+        "limits" => "${id + 50} of ${id + 100}",
+        "locale" => if even { "en" } else { "de" },
+        "note" => "Note $id",
+        "owner" => "user-${id % 50}",
+        "parentId" => if id > 1 { "#${id - 1}" } else { "none" },
+        "priority" => if even { "1" } else { "3" },
+        "progress" => "${id % 10} of 10",
+        "region" => if even { "north" } else { "south" },
+        "size" => "${id % 90 + 10}",
+        "summary" => "Summary of $id",
+        "unread" => if even { "no" } else { "yes" },
+        "updatedAt" => moment(id),
+        "version" => "${1 + id % 5}",
+        _ => "1",
+    }
+}
+
+priv fn hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let last = digits[n % 16..n % 16 + 1].clone()
+    if n < 16 { last } else { "${hex(n / 16)}$last" }
+}
+
+/// So many minutes after the beginning of 1970, on its first day.
+priv fn moment(minutes: u64) -> str {
+    "1970-01-01 ${redline.fixture.pad(minutes / 60, 2)}:${redline.fixture.pad(minutes % 60, 2)}"
+}
+
+priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section, other: Option<(redline.project.code.Name, str)>, base: u64, from: u64) -> str {
     let ty = m.name.ty.clone()
     let p = s.purpose.clone()
     let title = p.clone()
@@ -96,14 +173,22 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
     let ids: Vec<u64> = [from + i for i in 0..count]
     let list = std.text.join(["$i" for i in ids], ", ")
     let make = "[$list].map((id) => create$ty(id))"
+    // One link, and what it is called.
+    let (link, linked): (str, str) = match other {
+        .Some(o) => ("links: { ${o.0.local}: create${o.0.ty}(8) }", "${o.0.file}-8"),
+        .None => ("", ""),
+    }
+    let with_link = if link.is_empty() { "" } else { ", { $link }" }
     match s.kind {
         .Describe => """
 
               it("is described for $title, from $from", () => {
-                const text = describe${ty}For$p(create$ty($from));
-                expect(text).toBe("#$from · ${redline.project.names.capital(status)} · $tag-$from");
+                const text = describe${ty}For$p(create$ty($from$with_link));
+                expect(text).toBe("#$from · ${redline.project.names.capital(status)} · $tag-$from${if linked.is_empty() { "" } else { " · $linked" }}");
                 const untagged = describe${ty}For$p(create$ty($from, { tags: [] }));
                 expect(untagged).toBe("#$from · ${redline.project.names.capital(status)}");
+                const many = Array.from({ length: ${s.n + 2} }, (_, i) => `t$${i}`);
+                expect(describe${ty}For$p(create$ty($from, { tags: many })).endsWith("t${s.n - 1} and 2 more")).toBe(true);
               });
             """,
         .Compare => {
@@ -126,11 +211,16 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
         .Schema => """
 
               it("is checked for $title, from $from", () => {
-                const saved: unknown = JSON.parse(JSON.stringify(create$ty($from)));
+                const item = create$ty($from);
+                const saved = JSON.parse(JSON.stringify(item));
                 const parsed = parse${ty}For$p(saved);
                 expect(parsed.ok).toBe(true);
-                if (parsed.ok) expect(parsed.value).toEqual({ id: $from, status: "$status" });
-                expect(parse${ty}For$p({ id: "$from" }).ok).toBe(false);
+                if (parsed.ok) expect(parsed.value).toEqual(item);
+                const wrong = parse${ty}For$p({ ...saved, status: "lost" });
+                expect(wrong.ok).toBe(false);
+                if (!wrong.ok) expect(wrong.error.message).toBe("status: expected ${std.text.join(m.statuses, " or ")}");
+                const deep = parse${ty}For$p({ ...saved, tags: ["one", 2] });
+                expect(deep.ok ? "" : deep.error.message).toBe("tags.1: expected a string");
                 expect(parse${ty}For$p(null).ok).toBe(false);
               });
             """,
@@ -169,14 +259,20 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
 
               it("is stored for $title, from $from", () => {
                 const store = new $ty${p}Store();
-                const seen: number[] = [];
-                const stop = store.watch((item, before) => seen.push(before === undefined ? item.id : -item.id));
-                store.put(create$ty($from)).put(create$ty(${from + 1})).put(create$ty($from));
+                const seen: (number | undefined)[] = [];
+                const control = new AbortController();
+                const stop = store.watch((item, before) => seen.push(before === undefined ? item?.id : -before.id));
+                store.watch((item) => seen.push(item?.tags.length), control.signal);
+                store.put(create$ty($from));
+                control.abort();
+                store.put(create$ty(${from + 1})).put(create$ty($from));
+                expect(store.remove(${from + 1})).toBe(true);
+                expect(store.remove(1)).toBe(false);
                 stop();
                 store.put(create$ty(${from + 2}));
-                expect(seen).toEqual([$from, ${from + 1}, -$from]);
-                expect(store.size).toBe(3);
-                expect(store.pluck("id")).toEqual([$from, ${from + 1}, ${from + 2}]);
+                expect(seen).toEqual([$from, 1, ${from + 1}, -$from, -${from + 1}]);
+                expect(store.size).toBe(2);
+                expect(store.pluck("id")).toEqual([$from, ${from + 2}]);
               });
             """,
         .Reduce => """
@@ -193,32 +289,91 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
                 expect(state.selected).toBe(null);
                 expect(Object.keys(state.items)).toHaveLength(0);
               });
+
+              it("can be taken back for $title, from $from", () => {
+                const change = undoable${ty}For$p;
+                const added = change(undefined, { type: "add", item: create$ty($from) });
+                expect(change(added, { type: "remove", id: 1 })).toBe(added);
+                const selected = change(added, { type: "select", id: $from });
+                const back = undo(selected);
+                expect(back.present).toBe(added.present);
+                expect(redo(back).present).toBe(selected.present);
+                expect(undo(undo(back)).present).toBe(empty$ty${p}State);
+                expect(change(back, { type: "select", id: null }).future).toHaveLength(0);
+              });
             """,
         .Load => """
 
               it("is loaded for $title, from $from", async () => {
+                const tries = new Map<number, number>();
+                let [running, most] = [0, 0];
                 const source = async (id: number) => {
-                  if (id === ${from + 1}) throw new Error("offline");
+                  running += 1;
+                  most = Math.max(most, running);
+                  const nth = (tries.get(id) ?? 0) + 1;
+                  tries.set(id, nth);
+                  await Promise.resolve();
+                  running -= 1;
+                  if (id === ${from + 1} || (id === ${from + 2} && nth === 1)) throw new Error("offline");
                   return create$ty(id);
                 };
-                const loaded = await load${ty}For$p([$from, ${from + 1}, ${from + 2}], { source });
+                const loaded = await load${ty}For$p([$from, ${from + 1}, ${from + 2}], { source, limit: 2, wait: 1 });
                 expect(loaded.ok).toBe(true);
                 if (loaded.ok) {
                   expect(loaded.value.missing).toEqual([${from + 1}]);
                   expect(loaded.value.items.map((item) => item.id)).toEqual([$from, ${from + 2}]);
                 }
-                expect((await load${ty}For$p([${from + 1}], { source, batch: 1 })).ok).toBe(false);
+                expect(most).toBe(2);
+                expect([...tries.values()]).toEqual([1, 3, 2]);
+                const control = new AbortController();
+                setTimeout(() => control.abort(), 1);
+                expect((await load${ty}For$p([${from + 1}], { source, wait: 60_000, signal: control.signal })).ok).toBe(false);
+              });
+
+              it("is shown while it is loaded for $title, from $from", async () => {
+                const signals: (AbortSignal | undefined)[] = [];
+                const source = async (id: number, signal?: AbortSignal) => {
+                  signals.push(signal);
+                  if (id === 1) throw new Error("offline");
+                  return create$ty(id);
+                };
+                const page = show(view($ty${p}Loader, { ids: [$from, ${from + 1}], options: { source } }));
+                expect(page.texts("status")).toEqual(["Loading"]);
+                await page.soon("$tag-$from");
+                expect(page.texts("listitem")).toEqual(["$tag-$from", "$tag-${from + 1}"]);
+                expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
+                page.update(view($ty${p}Loader, { ids: [1], options: { source, wait: 1 } }));
+                expect(signals[0]?.aborted).toBe(true);
+                await page.soon("nothing could be loaded");
+                page.remove();
+                expect(signals.every((signal) => signal?.aborted)).toBe(true);
               });
             """,
         .Report => {
             let kept: Vec<u64> = [i for i in ids if i % s.n != 0]
+            let first = kept[0]
+            let links = if linked.is_empty() { "" } else { "\n    expect(printed?.rows[1].cells[4].textContent).toBe(\"$linked\");" }
+            let column = if link.is_empty() { "" } else { ", \"Links\"" }
+            let also = if link.is_empty() { "" } else { ", $link" }
             """
 
               it("is reported for $title, from $from", () => {
                 const rows = report${ty}For$p($make);
                 expect(rows.size).toBe(${kept.len()});
-                expect(rows.get(${kept[0]})?.title).toBe("$tag-${kept[0]}");
+                expect(rows.get($first)?.title).toBe("$tag-$first");
                 expect([...rows.keys()].sort((a, b) => a - b)).toEqual([${std.text.join(["$i" for i in kept], ", ")}]);
+              });
+
+              it("is printed for $title, from $from", () => {
+                const markup = print${ty}For$p([create$ty($first, { tags: ["<b>&amp;"]$also })]);
+                document.body.innerHTML = markup;
+                expect(document.body.innerHTML).toBe(markup);
+                const printed = document.querySelector("table");
+                expect(printed?.rows.length).toBe(2);
+                expect(printed?.rows[1].cells[1].textContent).toBe("<b>&amp;");
+                const names = [...document.querySelectorAll("tr:first-child th")].map((name) => name.textContent);
+                expect(names).toEqual(["ID", "Title", "Status", "Cost"$column]);
+                expect(document.querySelectorAll("td.number")).toHaveLength(2);$links
               });
             """
         },
@@ -230,23 +385,103 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
                 expect(shown.map((row) => row.title)).toEqual(["$tag-$from", "$tag-${from + 1}"]);
                 expect(select${ty}For$p({ ...slice })).toBe(shown);
                 expect(select${ty}For$p({ ...slice, search: "nothing" })).toHaveLength(0);
+                const accents = [create$ty($from, { tags: ["Crème brûlée"] })];
+                expect(select${ty}For$p({ ...slice, items: accents, search: "BRU creme" })).toHaveLength(1);
               });
             """,
-        .Card => """
+        .Card => {
+            let facts = std.text.join(["\"${shown_of(f, from)}\"" for f in redline.project.code.facts_of(m)], ", ")
+            let links = if linked.is_empty() { "" } else { """
+
+                    expect(page.texts("listitem").includes("$linked")).toBe(false);
+                    click(page.text("Links (1)"));
+                    expect(page.texts("listitem").includes("$linked")).toBe(true);
+                    click(page.text("Links (1)"));
+                    expect(page.texts("listitem").includes("$linked")).toBe(false);
+                """ }
+            """
 
               it("is shown for $title, from $from", () => {
                 const opened: number[] = [];
-                const card = render(show${ty}For$p(create$ty($from), (item) => opened.push(item.id)));
-                expect(card.props).toEqual({ title: "$tag-$from", role: "listitem", className: "${if from > s.n { "card card-compact" } else { "card" }}" });
-                expect(card.children.map((child) => child.props.title)).toEqual(["$status", "$p"]);
-                card.click();
-                card.children[1].click();
+                const open = (item: { readonly id: number }) => opened.push(item.id);
+                const page = show(show${ty}For$p(create$ty($from$with_link), open));
+                const card = page.role("listitem", "$tag-$from");
+                expect(card.className).toBe("card");
+                expect(page.text("$status").localName).toBe("span");
+                expect(page.texts("definition")).toEqual([$facts]);$links
+                expect(opened).toHaveLength(0);
+                click(card);
+                click(page.role("button", "$p"));
                 expect(opened).toEqual([$from, $from]);
-                const cards = render(list${ty}For$p($make, (item) => opened.push(item.id))).children;
-                expect(cards).toHaveLength($count);
-                cards[1].click();
-                expect(opened).toEqual([$from, $from, ${from + 1}]);
+                press("Tab");
+                expect(document.activeElement === document.body).toBe(true);
+                press("Tab", { shiftKey: true });
+                press("Enter");
+                card.focus();
+                press("Enter");
+                expect(opened).toHaveLength(4);
+                page.update(show${ty}For$p(create$ty(${from + 1}, { tags: ["changed"] }), open));
+                expect(page.role("listitem", "changed") === card).toBe(true);
+                click(card);
+                expect(opened[4]).toBe(${from + 1});
               });
-            """,
+
+              it("is listed for $title, from $from", () => {
+                const opened: number[] = [];
+                const items = $make;
+                const page = show(list${ty}For$p(items, (item) => opened.push(item.id)));
+                const cards = page.all("listitem");
+                expect(cards).toHaveLength($count);
+                expect(cards.every((card) => card.matches("section > .card.card-compact:not([hidden])"))).toBe(true);
+                expect(cards[0].textContent).toBe("$tag-$from$status$p");
+                click(cards[1]);
+                page.update(list${ty}For$p(items.toReversed().slice(1)));
+                expect(page.texts("heading")).toEqual([${std.text.join(["\"$tag-${from + count - 2 - i}\"" for i in 0..count - 1], ", ")}]);
+                expect(document.activeElement === cards[1]).toBe(true);
+                expect(cards[${count - 1}].isConnected).toBe(false);
+                click(cards[1]);
+                expect(opened).toEqual([${from + 1}]);
+              });
+            """
+        },
+        .Form => {
+            let next = if status == even { odd.clone() } else { even.clone() }
+            let steps = ""
+            let changed = "id: $from, status: \"$next\", tags: [\"new\", \"large size\"]"
+            if redline.project.code.first_of(m, redline.project.code.FLAGS) is .Some(f) {
+                let was = if f == "archived" { from % 7 == 0 } else { from % 2 == 1 }
+                let words = redline.project.code.words_of(f)
+                steps.push("\n    click(page.text(\"$words\"));\n    expect(page.label(\"$words\").matches(\":checked\")).toBe(${!was});")
+                changed.push(", $f: ${!was}")
+            }
+            if redline.project.code.first_of(m, redline.project.code.LONG_TEXTS) is .Some(f) {
+                steps.push("\n    type(page.label(\"${redline.project.code.words_of(f)}\"), \"Short & sweet\");")
+                changed.push(", $f: \"Short & sweet\"")
+            }
+            """
+
+              it("is edited for $title, from $from", () => {
+                const saved: object[] = [];
+                const page = show(view($ty${p}Form, { item: create$ty($from), onSave: (item) => saved.push(item) }));
+                const [tags, choice] = [page.label("Tags"), page.label("Status")];
+                expect(choice.value).toBe("$status");
+                type(tags, "a mistake");
+                click(page.role("button", "Reset"));
+                expect(tags.value).toBe("$tag-$from");
+                type(tags, " , ");
+                click(page.role("button", "Save"));
+                expect(page.texts("alert")).toEqual(["Give it at least one tag"]);
+                expect(saved).toHaveLength(0);
+                type(tags, "new, large size");
+                press("Tab");
+                expect(choice.matches(":focus")).toBe(true);
+                choose(choice, "$next");$steps
+                tags.focus();
+                press("Enter");
+                expect(page.texts("alert")).toHaveLength(0);
+                expect(saved).toEqual([{ $changed }]);
+              });
+            """
+        },
     }
 }

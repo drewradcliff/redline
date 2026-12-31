@@ -1,0 +1,110 @@
+/// Text that people read: short lists, times, searches and HTML tables.
+namespace redline.project.kits.text
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 11] = [
+    ("format/few.js", """
+        /** The first `most` texts on one line, and how many more there are. */
+        export function few(texts, most) {
+          const more = texts.length - most;
+          return more > 0 ? `$${texts.slice(0, most).join(", ")} and $${more} more` : texts.join(", ");
+        }
+
+        """),
+    ("format/moment.js", """
+        /** A time in milliseconds as `2026-01-31 09:05`, the same wherever it is read. */
+        export const moment = (at) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
+
+        """),
+    ("format/words.js", """
+        /** `Tax free, food` as its parts, without the spaces around them and without empty ones. */
+        export const wordsOf = (text) =>
+          text
+            .split(",")
+            .map((word) => word.trim())
+            .filter((word) => word !== "");
+
+        """),
+    ("index.d.ts", """
+        /** Small tools for text that people read. */
+
+        /** The first `most` texts on one line, and how many more there are. */
+        export declare function few(texts: readonly string[], most: number): string;
+        /** A time in milliseconds as `2026-01-31 09:05`. */
+        export declare function moment(at: number): string;
+        /** The parts of a text with commas. */
+        export declare function wordsOf(text: string): string[];
+        /** Whether every word of `search` begins a word of `text`. Upper case and accents make no difference. */
+        export declare function matches(text: string, search: string): boolean;
+        /** An HTML table. Every value is shown as it is, whatever is in it. */
+        export declare function table(names: readonly string[], rows: readonly (readonly (string | number)[])[]): string;
+
+        """),
+    ("index.js", """
+        export { few } from "./format/few.js";
+        export { moment } from "./format/moment.js";
+        export { wordsOf } from "./format/words.js";
+        export { table } from "./markup/table.js";
+        export { matches } from "./search/matches.js";
+
+        """),
+    ("markup/escape.js", """
+        const CHARACTERS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+        /** Any text, so that HTML shows exactly that text. */
+        export const escape = (text) => String(text).replace(/[&<>"']/g, (character) => CHARACTERS[character]);
+
+        """),
+    ("markup/html.js", """
+        import { escape } from "./escape.js";
+        import { Safe } from "./safe.js";
+
+        const markupOf = (value) => (Array.isArray(value) ? value.map(markupOf).join("") : value instanceof Safe ? value.markup : escape(value));
+
+        /** A template for HTML. Whatever is put in is escaped, but for what another such template made. */
+        export const html = (parts, ...values) => new Safe(parts.reduce((all, part, i) => all + markupOf(values[i - 1]) + part));
+
+        """),
+    ("markup/safe.js", """
+        /** HTML that was made by `html`, and so is not escaped again. */
+        export class Safe {
+          constructor(markup) {
+            this.markup = markup;
+          }
+
+          toString() {
+            return this.markup;
+          }
+        }
+
+        """),
+    ("markup/table.js", """
+        import { html } from "./html.js";
+
+        /** Numbers have a class of their own, because they are aligned at the other side. */
+        const cell = (value) => (typeof value === "number" ? html`<td class="number">$${value}</td>` : html`<td>$${value}</td>`);
+
+        /** A table for printing: the names of the columns, and a row for each list of values. */
+        export const table = (names, rows) => {
+          const line = (cells) => html`<tr>$${cells}</tr>`;
+          return String(html`<table>$${line(names.map((name) => html`<th>$${name}</th>`))}$${rows.map((row) => line(row.map(cell)))}</table>`);
+        };
+
+        """),
+    ("search/fold.js", """
+        /** Text without what a person who searches does not care about: upper case and accents. */
+        export const fold = (text) => text.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase();
+
+        """),
+    ("search/matches.js", """
+        import { fold } from "./fold.js";
+
+        /** Whether every word of `search` begins a word of `text`, in any order. */
+        export function matches(text, search) {
+          const words = fold(text).split(/[^\\p{L}\\p{N}]+/u);
+          const wanted = fold(search).split(/[^\\p{L}\\p{N}]+/u);
+          return wanted.every((part) => words.some((word) => word.startsWith(part)));
+        }
+
+        """),
+]

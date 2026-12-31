@@ -42,16 +42,16 @@ commit=$(sed -n 's/^  "commit": "\([0-9a-f]*\)",$/\1/p' "$tmp/one.json")
 $commit" ] && [ -z "$(isolated git status --porcelain)" ] || fail "the worktree does not hold the recorded project"
 isolated "$node" --test --test-reporter=tap 'test/**/*.test.ts' >"$tmp/tests" 2>&1 || { grep -m 5 -A 12 '^ *not ok' "$tmp/tests" >&2; fail "failing tests"; }
 # Success alone would also mean fewer tests, or skipped ones.
-expected='# tests 7792
+expected='# tests 8486
 # suites 401
-# pass 7792
+# pass 8486
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0'
 counts=$(grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo) ' "$tmp/tests" || true)
 [ "$counts" = "$expected" ] || { echo "$counts" >&2; fail "not exactly the expected test result"; }
-echo "ok   all 7792 tests in a worktree"
+echo "ok   all 8486 tests in a worktree"
 
 isolated "$esbuild" src/main.ts --bundle --format=esm --platform=neutral --main-fields=main --log-level=warning --outfile="$tmp/bundle.mjs" >"$tmp/bundled" 2>&1 || { cat "$tmp/bundled" >&2; fail "bundling"; }
 [ ! -s "$tmp/bundled" ] || { cat "$tmp/bundled" >&2; fail "bundling printed a warning"; }

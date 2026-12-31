@@ -831,6 +831,8 @@ class Selections(unittest.TestCase):
         files = {s.EDITED: "", s.EDITED_TEST: "", "src/near.ts": 'import {\n  a,\n} from "./shared/album/imported-album.ts";\n', "src/type.ts": 'import type { A } from "./shared/album/imported-album.ts";\n', "src/index.ts": 'export * from "./near.ts";\n',
                  "test/z/near.test.ts": 'import { near } from "../../src/near.ts";\n', far: 'import { x } from "../../src/index.ts";\n', "test/a.test.ts": 'import { t } from "../src/type.ts";\n', s.ENTRY_TEST: 'import "../src/near.ts";\n'}
         files.update({"test/b%02d.test.ts" % n: "" for n in range(70)})
+        # What prepares the tests is no test, even if it loads the module.
+        files.update({"test/setup/page.ts": 'import { near } from "../../src/near.ts";\n', "test/setup/a.ts": ""})
         want = [s.EDITED_TEST, "test/z/near.test.ts", far, "test/a.test.ts"] + ["test/b%02d.test.ts" % n for n in range(56)]
         with mock.patch.dict(s.v.SELECTIONS, {60: (0, 0, s.h.paths_sha256(want))}):
             self.assertEqual(s.related(files), want)
@@ -1375,6 +1377,16 @@ class RealNode(unittest.TestCase):
         self.run_tests("test/three.test.ts")
         with self.assertRaisesRegex(c.Stop, "1 processes or workers ran no test file, not 0"):
             self.read("test/three.test.ts")
+
+    def test_the_simulated_page_and_the_setup_file_have_classes_of_their_own(self):
+        for name, text in (("page-kit", "export const open = () => 1;\n"), ("view-kit", 'import { open } from "page-kit";\nexport const show = open;\n')):
+            write(os.path.join(self.home, "node_modules", name, "index.js"), text)
+            write(os.path.join(self.home, "node_modules", name, "package.json"), '{"type": "module", "exports": "./index.js"}')
+        self.add("test/setup/page.ts", 'import { open } from "page-kit";\nopen();\n')
+        self.add("test/three.test.ts", 'import "./setup/page.ts";\nimport { it } from "node:test";\nimport { show } from "view-kit";\nit("shows", () => { show(); });\n')
+        self.run_tests("test/three.test.ts")
+        scripts = self.read("test/three.test.ts")[0]["scripts"]
+        self.assertEqual({name: scripts[name] for name in ("own", "package", "environment", "test", "test_support")}, {"own": 0, "package": 1, "environment": 1, "test": 1, "test_support": 1})
 
     MAKES = 'import { it } from "node:test";\nimport "happy-dom";\nit("makes it", () => { %s });\n'
 

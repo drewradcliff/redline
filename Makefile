@@ -85,6 +85,7 @@ test-held-out:
 check-project: build
 	./scripts/project.sh build/generate-project
 	./scripts/project_isolation.sh build/generate-project
+	./scripts/project_checks.sh build/generate-project
 
 # Runs the experimental TypeScript workload with the pinned tools, for a caller with a hostile
 # environment too, and shows that the project's own tests notice the defect it leaves.

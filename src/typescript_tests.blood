@@ -114,7 +114,7 @@ test "selections of related test files are nested, and the same every time" {
     assert redline.typescript.task(files, 401, redline.typescript.Expected {}) is .None
 }
 
-test "a type-only import does not make a test file related" {
+test "neither a type-only import nor what prepares the tests makes a test file related" {
     let files: Vec<redline.project.packages.File> = [
         redline.project.packages.File { path: redline.typescript.PATH, text: "" },
         redline.project.packages.File { path: "src/shared/album/a.ts", text: "import type { X } from \"./imported-album.ts\";\n" },
@@ -123,6 +123,9 @@ test "a type-only import does not make a test file related" {
         redline.project.packages.File { path: "test/a.test.ts", text: "import { a } from \"../src/shared/album/a.ts\";\n" },
         redline.project.packages.File { path: "test/c.test.ts", text: "import { c } from \"../src/features/c/c.ts\";\n" },
         redline.project.packages.File { path: "test/z.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
+        // What prepares the tests is no test, even if it loads the module, as this project's own does not.
+        redline.project.packages.File { path: "test/setup/page.ts", text: "import { b } from \"../../src/shared/album/b.ts\";\n" },
+        redline.project.packages.File { path: "test/setup/light.ts", text: "" },
         redline.project.packages.File { path: "test/main.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
         redline.project.packages.File { path: redline.typescript.TEST, text: "import { x } from \"../../../src/shared/album/imported-album.ts\";\n" },
     ]

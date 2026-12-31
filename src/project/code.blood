@@ -25,6 +25,10 @@ pub struct Module {
     /// Positions in [[FIELDS]].
     pub fields: Vec<u64>
     pub sections: Vec<Section>
+    /// Whether it refers to other modules.
+    pub linked: bool
+    /// Whether it may show something: a package with source has no views.
+    pub views: bool
     /// The text, without its imports.
     pub body: str
 }
@@ -38,47 +42,48 @@ pub struct Section {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Describe, Compare, Schema, Summarize, Spread, Store, Reduce, Load, Report, Select, Card }
+pub enum Kind { Describe, Compare, Schema, Summarize, Spread, Store, Reduce, Load, Report, Select, Card, Form }
 
 /// How often each kind occurs in each part of the project, and in the packages that have source. About
 /// half of element-web's source lines are in files with views.
 priv const IN_FOUNDATION: [Kind; 12] = [.Card, .Card, .Describe, .Compare, .Schema, .Schema, .Summarize, .Summarize, .Spread, .Store, .Report, .Select]
-priv const IN_CORE: [Kind; 12] = [.Card, .Card, .Card, .Card, .Reduce, .Reduce, .Load, .Store, .Report, .Report, .Select, .Schema]
-priv const IN_FEATURES: [Kind; 12] = [.Card, .Card, .Card, .Card, .Card, .Card, .Card, .Select, .Report, .Reduce, .Load, .Summarize]
+priv const IN_CORE: [Kind; 12] = [.Card, .Card, .Card, .Form, .Reduce, .Reduce, .Load, .Store, .Report, .Report, .Select, .Schema]
+priv const IN_FEATURES: [Kind; 12] = [.Card, .Card, .Card, .Card, .Card, .Card, .Form, .Select, .Report, .Reduce, .Load, .Summarize]
 priv const IN_LIBRARIES: [Kind; 12] = [.Describe, .Describe, .Compare, .Schema, .Schema, .Load, .Summarize, .Summarize, .Spread, .Store, .Report, .Select]
 
 /// Lines per file at the middle of each twentieth: most files are short and a few very long, as in
 /// real projects. The mean is about 145.
 priv const LENGTHS: [u64; 20] = [30, 30, 30, 34, 36, 40, 45, 52, 60, 68, 78, 90, 104, 122, 145, 175, 220, 285, 370, 720]
 
-/// A field an item can have: its name, type, an example made from `id`, and how to check it.
-pub struct Field { pub name: str, pub ty: str, pub value: str, pub schema: str }
+/// A field an item can have: its name, type, an example made from `id`, how to check it (empty when JSON
+/// cannot hold it), and how a person sees it. `shown_of` in [[redline.project.cases]] knows the text.
+pub struct Field { pub name: str, pub ty: str, pub value: str, pub schema: str, pub shown: str }
 
 pub const FIELDS: [Field; 24] = [
-    Field { name: "amount", ty: "number", value: "id * 5", schema: "number()" },
-    Field { name: "archived", ty: "boolean", value: "id % 7 === 0", schema: "flag()" },
-    Field { name: "attempts", ty: "number", value: "id % 4", schema: "number()" },
-    Field { name: "bounds", ty: "readonly [number, number]", value: "[id, id + 10]", schema: "" },
-    Field { name: "color", ty: "string", value: "`#$${(id % 4096).toString(16)}`", schema: "text()" },
-    Field { name: "contact", ty: "{ readonly email: string; readonly phone?: string }", value: "{ email: `person$${id}@example.invalid` }", schema: "" },
-    Field { name: "currency", ty: "\"eur\" | \"gbp\" | \"usd\"", value: "id % 3 === 0 ? \"eur\" : \"usd\"", schema: "oneOf(\"eur\", \"gbp\", \"usd\")" },
-    Field { name: "expiresAt", ty: "number | null", value: "id % 2 === 0 ? id * 1000 : null", schema: "" },
-    Field { name: "history", ty: "readonly { readonly at: number; readonly by: string }[]", value: "[{ at: id, by: \"system\" }]", schema: "" },
-    Field { name: "labels", ty: "Readonly<Record<string, string>>", value: "{ origin: \"generated\" }", schema: "" },
-    Field { name: "limits", ty: "Readonly<Record<\"hard\" | \"soft\", number>>", value: "{ hard: id + 100, soft: id + 50 }", schema: "" },
-    Field { name: "locale", ty: "string", value: "id % 2 === 0 ? \"en\" : \"de\"", schema: "text()" },
-    Field { name: "note", ty: "string", value: "`Note $${id}`", schema: "text()" },
-    Field { name: "owner", ty: "string", value: "`user-$${id % 50}`", schema: "text()" },
-    Field { name: "parentId", ty: "number | null", value: "id > 1 ? id - 1 : null", schema: "" },
-    Field { name: "priority", ty: "1 | 2 | 3", value: "id % 2 === 0 ? 1 : 3", schema: "" },
-    Field { name: "progress", ty: "{ readonly done: number; readonly total: number }", value: "{ done: id % 10, total: 10 }", schema: "" },
-    Field { name: "region", ty: "\"east\" | \"north\" | \"south\" | \"west\"", value: "id % 2 === 0 ? \"north\" : \"south\"", schema: "oneOf(\"east\", \"north\", \"south\", \"west\")" },
-    Field { name: "size", ty: "number", value: "(id % 90) + 10", schema: "number()" },
-    Field { name: "summary", ty: "string", value: "`Summary of $${id}`", schema: "text()" },
-    Field { name: "unread", ty: "boolean", value: "id % 2 === 1", schema: "flag()" },
-    Field { name: "updatedAt", ty: "number", value: "id * 60_000", schema: "number()" },
-    Field { name: "version", ty: "number", value: "1 + (id % 5)", schema: "number()" },
-    Field { name: "visits", ty: "ReadonlyMap<string, number>", value: "new Map([[\"home\", id]])", schema: "" },
+    Field { name: "amount", ty: "number", value: "id * 5", schema: "number()", shown: "String(item.amount)" },
+    Field { name: "archived", ty: "boolean", value: "id % 7 === 0", schema: "flag()", shown: "item.archived ? \"yes\" : \"no\"" },
+    Field { name: "attempts", ty: "number", value: "id % 4", schema: "number()", shown: "String(item.attempts)" },
+    Field { name: "bounds", ty: "readonly [number, number]", value: "[id, id + 10]", schema: "tuple(number(), number())", shown: "item.bounds.join(\" to \")" },
+    Field { name: "color", ty: "string", value: "`#$${(id % 4096).toString(16)}`", schema: "text()", shown: "item.color" },
+    Field { name: "contact", ty: "{ readonly email: string; readonly phone?: string }", value: "{ email: `person$${id}@example.invalid` }", schema: "object({ email: text(), phone: text().optional() })", shown: "item.contact.email" },
+    Field { name: "currency", ty: "\"eur\" | \"gbp\" | \"usd\"", value: "id % 3 === 0 ? \"eur\" : \"usd\"", schema: "oneOf(\"eur\", \"gbp\", \"usd\")", shown: "item.currency" },
+    Field { name: "expiresAt", ty: "number | null", value: "id % 2 === 0 ? id * 1000 : null", schema: "number().nullable()", shown: "item.expiresAt === null ? \"never\" : moment(item.expiresAt)" },
+    Field { name: "history", ty: "readonly { readonly at: number; readonly by: string }[]", value: "[{ at: id, by: \"system\" }]", schema: "list(object({ at: number(), by: text() }))", shown: "few(item.history.map((entry) => entry.by), 3)" },
+    Field { name: "labels", ty: "Readonly<Record<string, string>>", value: "{ origin: \"generated\" }", schema: "record(text())", shown: "few(Object.values(item.labels), 3)" },
+    Field { name: "limits", ty: "Readonly<Record<\"hard\" | \"soft\", number>>", value: "{ hard: id + 100, soft: id + 50 }", schema: "object({ hard: number(), soft: number() })", shown: "`$${item.limits.soft} of $${item.limits.hard}`" },
+    Field { name: "locale", ty: "string", value: "id % 2 === 0 ? \"en\" : \"de\"", schema: "text()", shown: "item.locale" },
+    Field { name: "note", ty: "string", value: "`Note $${id}`", schema: "text()", shown: "item.note" },
+    Field { name: "owner", ty: "string", value: "`user-$${id % 50}`", schema: "text()", shown: "item.owner" },
+    Field { name: "parentId", ty: "number | null", value: "id > 1 ? id - 1 : null", schema: "number().nullable()", shown: "item.parentId === null ? \"none\" : `#$${item.parentId}`" },
+    Field { name: "priority", ty: "1 | 2 | 3", value: "id % 2 === 0 ? 1 : 3", schema: "oneOf(1, 2, 3)", shown: "String(item.priority)" },
+    Field { name: "progress", ty: "{ readonly done: number; readonly total: number }", value: "{ done: id % 10, total: 10 }", schema: "object({ done: number(), total: number() })", shown: "`$${item.progress.done} of $${item.progress.total}`" },
+    Field { name: "region", ty: "\"east\" | \"north\" | \"south\" | \"west\"", value: "id % 2 === 0 ? \"north\" : \"south\"", schema: "oneOf(\"east\", \"north\", \"south\", \"west\")", shown: "item.region" },
+    Field { name: "size", ty: "number", value: "(id % 90) + 10", schema: "number()", shown: "String(item.size)" },
+    Field { name: "summary", ty: "string", value: "`Summary of $${id}`", schema: "text()", shown: "item.summary" },
+    Field { name: "unread", ty: "boolean", value: "id % 2 === 1", schema: "flag()", shown: "item.unread ? \"yes\" : \"no\"" },
+    Field { name: "updatedAt", ty: "number", value: "id * 60_000", schema: "number()", shown: "moment(item.updatedAt)" },
+    Field { name: "version", ty: "number", value: "1 + (id % 5)", schema: "number()", shown: "String(item.version)" },
+    Field { name: "visits", ty: "ReadonlyMap<string, number>", value: "new Map([[\"home\", id]])", schema: "", shown: "String(item.visits.size)" },
 ]
 
 priv const STATUSES: [str; 16] = [
@@ -115,8 +120,9 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
     }
     fields.sort()
     fields.dedup()
-    let m = Module { index: i, name, statuses, fields, sections: [], body: "" }
+    let m = Module { index: i, name, statuses, fields, sections: [], linked: !others.is_empty(), views: part != .Library, body: "" }
     m.body = item(m, others, packages, base_of(i, seed))
+    let links = links_of(m, others)
     let lines = std.text.count(m.body, "\n") + others.len() + packages.len()
     let turn = rng.next() % 40
     while lines + 10 < want {
@@ -126,6 +132,10 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
         let round = n / 40
         let purpose = "${redline.project.names.PURPOSES[(turn + n * 7) % 40]}${if round == 0 { "" } else { "${round + 1}" }}"
         let s = Section { kind, purpose, n: 2 + rng.next() % 9 }
+        if m.linked && shows_links(kind) && !shows(m) {
+            m.body.push(links)
+            lines += std.text.count(links, "\n")
+        }
         let text = section(m, s, mut rng)
         lines += std.text.count(text, "\n") + 1
         m.body.push(text)
@@ -163,6 +173,7 @@ priv fn item(m: Module, others: Vec<u64>, packages: Vec<redline.project.packages
     out.push("\nexport function create$ty(id: number, changes: Partial<$ty> = {}): $ty {\n  return {\n    id,\n    status: id % 2 === 0 ? \"${m.statuses[0]}\" : \"${m.statuses[1]}\",\n    tags: [`${m.name.file}-$${id}`],\n")
     for f in m.fields { out.push("    ${FIELDS[f].name}: ${FIELDS[f].value},\n") }
     out.push("    ...changes,\n  };\n}\n")
+    out.push("\n/** What people see of it when there is only room for a name. */\nexport function titleOf$ty(item: $ty): string {\n  return item.tags.length > 0 ? item.tags.join(\" \") : `#$${item.id}`;\n}\n")
     out.push("\n/** The work it stands for. `depth` limits how far links are followed, because they can form a circle. */\nexport function costOf$ty(item: $ty, depth = 1): number {\n")
     if others.is_empty() {
         out.push("  return depth < 0 ? 0 : item.tags.length + $base;\n}\n")
@@ -176,6 +187,36 @@ priv fn item(m: Module, others: Vec<u64>, packages: Vec<redline.project.packages
     out.push("  }\n  return cost;\n}\n")
     out
 }
+
+/// The operations that show an item to a person, and with it what the item is linked to.
+priv fn shows_links(kind: Kind) -> bool { kind == .Card || kind == .Report || kind == .Describe }
+
+/// Whether `m` shows what it is linked to. Then it needs the title of every such item, and so each module
+/// that it refers to at run time. Otherwise their types are enough.
+pub fn shows(m: Module) -> bool { m.linked && m.sections.any { s => shows_links(s.kind) } }
+
+priv fn links_of(m: Module, others: Vec<u64>) -> str {
+    let ty = m.name.ty.clone()
+    let out = "\n/** What it is linked to, as people see it. */\nexport function linksOf$ty(item: $ty): Link[] {\n  return linked(item.links, {\n"
+    for o in others { let n = name_of(o); out.push("    ${n.local}: titleOf${n.ty},\n") }
+    out.push("  });\n}\n")
+    out
+}
+
+/// `expiresAt` as `Expires at`.
+pub fn words_of(field: str) -> str {
+    let out = ""
+    for i in 0..field.len() {
+        let b = field.byte(i)
+        if i == 0 { out.push(std.text.from_scalar((b - 32).to_u32())) }
+        else if b >= 65 && b <= 90 { out.push(" ${std.text.from_scalar((b + 32).to_u32())}") }
+        else { out.push(field[i..i + 1]) }
+    }
+    out
+}
+
+/// How many fields a card shows below its title.
+pub const FACTS: u64 = 4
 
 /// The fields of `m` that a schema can check, as `name: schema` lines.
 priv fn checks(m: Module) -> str {
@@ -194,6 +235,7 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
     match s.kind {
         .Describe => {
             let labels = std.text.join(["$w: \"${redline.project.names.capital(w)}\"" for w in m.statuses], ", ")
+            let links = if m.linked { ", few(linksOf$ty(item).map((link) => link.title), $n)" } else { "" }
             """
 
             /** One line of text about one $words. */
@@ -201,8 +243,7 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
               item: $ty,
               words: Readonly<Record<${ty}Status, string>> = { $labels },
             ): string {
-              const tags = item.tags.length > $n ? `$${item.tags.slice(0, $n).join(", ")} and more` : item.tags.join(", ");
-              const parts = [`#$${item.id}`, words[item.status], tags];
+              const parts = [`#$${item.id}`, words[item.status], few(item.tags, $n)$links];
               return parts.filter((part) => part !== "").join(" · ");
             }
             """
@@ -237,16 +278,14 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
 
             /** How many there are of each status, the most frequent first. */
             export function summarize${ty}For$p(items: readonly $ty[]) {
-              const byStatus = items.reduce<Partial<Record<${ty}Status, $ty[]>>>(
-                (all, item) => ({ ...all, [item.status]: [...(all[item.status] ?? []), item] }),
-                {},
-              );
-              return Object.entries(byStatus)
-                .map(([status, group]) => ({
-                  status,
-                  count: group.length,
-                  first: group[0]?.$field,
-                  tags: group.flatMap((item) => item.tags).slice(0, $n),
+              return from(items)
+                .groupBy("status")
+                .toArray()
+                .map(({ key, rows }) => ({
+                  status: key,
+                  count: rows.length,
+                  first: rows[0]?.$field,
+                  tags: rows.flatMap((item) => item.tags).slice(0, $n),
                 }))
                 .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
             }
@@ -272,7 +311,7 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
             /** The items by ID, and who wants to know when they change. */
             export class $ty${p}Store<T extends $ty = $ty> {
               private readonly items = new Map<number, T>();
-              private readonly listeners = new Set<(item: T, before: T | undefined) => void>();
+              private readonly changes = new Emitter<[item: T | undefined, before: T | undefined]>();
 
               get size(): number {
                 return this.items.size;
@@ -281,17 +320,22 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
               put(item: T): this {
                 const before = this.items.get(item.id);
                 this.items.set(item.id, item);
-                for (const listener of this.listeners) listener(item, before);
+                this.changes.emit(item, before);
                 return this;
+              }
+
+              remove(id: number): boolean {
+                const before = this.items.get(id);
+                if (this.items.delete(id)) this.changes.emit(undefined, before);
+                return before !== undefined;
               }
 
               pluck<K extends keyof T>(key: K): T[K][] {
                 return [...this.items.values()].map((item) => item[key]);
               }
 
-              watch(listener: (item: T, before: T | undefined) => void): () => void {
-                this.listeners.add(listener);
-                return () => void this.listeners.delete(listener);
+              watch(listener: (item: T | undefined, before: T | undefined) => void, signal?: AbortSignal): () => void {
+                return this.changes.on(listener, signal);
               }
             }
             """,
@@ -331,42 +375,78 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
                   return { ...state, revision, selected: action.id };
               }
             }
-            """,
-        .Load => """
 
-            /** Loads items a few at a time, and says which could not be loaded. */
+            /** The same with a memory, so that the last changes can be taken back. */
+            export const undoable${ty}For$p = undoable(reduce${ty}For$p, empty$ty${p}State, $n);
+            """,
+        .Load => {
+            let loader = if m.views { """
+
+
+                export interface $ty${p}LoaderProps {
+                  readonly ids: readonly number[];
+                  readonly options?: Parameters<typeof load${ty}For$p>[1];
+                }
+
+                /** Loads items when it is shown, and stops when it is taken away. */
+                export const $ty${p}Loader: Component<$ty${p}LoaderProps> = ({ ids, options }) => {
+                  const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof load${ty}For$p>> | null>(null);
+                  useEffect(
+                    (signal) => {
+                      void load${ty}For$p(ids, { ...options, signal }).then((result) => {
+                        if (!signal.aborted) setLoaded(result);
+                      });
+                    },
+                    [ids, options],
+                  );
+                  if (loaded === null) return view(message, { text: "Loading" });
+                  if (!loaded.ok) return view(message, { text: loaded.error.message, urgent: true });
+                  return view(plainList, { texts: loaded.value.items.map(titleOf$ty) });
+                };
+                """ } else { "" }
+            """
+
+            /** Loads items, a few at once and each up to three times, and says which could not be loaded. */
             export async function load${ty}For$p(
               ids: readonly number[],
-              options: Options<{ source: (id: number) => Promise<$ty>; batch: number }> = {},
+              options: Options<{ source: (id: number, signal?: AbortSignal) => Promise<$ty>; limit: number; wait: number }> = {},
             ): Promise<Result<{ readonly items: readonly $ty[]; readonly missing: readonly number[] }>> {
-              const { source = async (id: number) => create$ty(id), batch = $n } = options;
+              const { source = async (id: number) => create$ty(id), limit = $n, wait = 100, signal } = options;
+              const settled = await eachLimited(ids, limit, (id) => retry(() => source(id, signal), { times: 2, wait, signal }));
               const items: $ty[] = [];
               const missing: number[] = [];
-              for (let from = 0; from < ids.length; from += batch) {
-                const some = ids.slice(from, from + batch);
-                const settled = await Promise.allSettled(some.map((id) => source(id)));
-                settled.forEach((outcome, i) => {
-                  if (outcome.status === "fulfilled") items.push(outcome.value);
-                  else missing.push(some[i]);
-                });
-              }
+              settled.forEach((outcome, i) => {
+                if (outcome.status === "fulfilled") items.push(outcome.value);
+                else missing.push(ids[i]);
+              });
               if (items.length === 0 && missing.length > 0) return { ok: false, error: new Error("nothing could be loaded") };
               return { ok: true, value: { items, missing } };
-            }
-            """,
-        .Report => """
+            }$loader
+            """
+        },
+        .Report => {
+            let links = if m.linked { ", links: few(linksOf$ty(item).map((link) => link.title), $n)" } else { "" }
+            let (selected, column, value): (str, str, str) = if m.linked { ("\"links\", ", ", \"Links\"", ", row.links") } else { ("", "", "") }
+            """
 
             /** The rows of a report, by ID. */
             export function report${ty}For$p(items: readonly $ty[]) {
               return pipe(
                 from(items).where((item) => item.id % $n !== 0),
-                (query) => query.extend((item) => ({ title: item.tags.join(" "), cost: costOf$ty(item) })),
-                (query) => query.select("id", "status", "title", "cost", "$field"),
+                (query) => query.extend((item) => ({ title: titleOf$ty(item), cost: costOf$ty(item)$links })),
+                (query) => query.select("id", "status", "title", "cost", $selected"$field"),
                 (query) => query.sortBy((row) => row.cost).toArray(),
                 (rows) => new Map(rows.map((row) => [row.id, row] as const)),
               );
             }
-            """,
+
+            /** The same report as a table for printing. */
+            export function print${ty}For$p(items: readonly $ty[]): string {
+              const rows = [...report${ty}For$p(items).values()];
+              return table(["ID", "Title", "Status", "Cost"$column], rows.map((row) => [row.id, row.title, row.status, row.cost$value]));
+            }
+            """
+        },
         .Select => """
 
             export interface $ty${p}Slice {
@@ -382,83 +462,170 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
               (state: $ty${p}Slice) => state.limit,
               (items, search, limit) =>
                 items
-                  .filter((item) => item.tags.some((tag) => tag.includes(search)))
+                  .filter((item) => matches(titleOf$ty(item), search))
                   .slice(0, limit)
-                  .map(({ id, status, tags, $field }) => ({ id, status, $field, title: tags.join(" ") })),
+                  .map((item) => ({ id: item.id, status: item.status, $field: item.$field, title: titleOf$ty(item) })),
             );
             """,
-        .Card => """
+        .Card => {
+            let shown = std.text.join(["\"${words_of(FIELDS[f].name)}\": ${FIELDS[f].shown}" for f in facts_of(m)], ", ")
+            let links = if m.linked { """
+
+                      links.length > 0 && view(disclosure, { title: `Links ($${links.length})` }, view(plainList, { texts: links.map((link) => link.title) })),
+                """ } else { "" }
+            let found = if m.linked { "\n  const links = linksOf$ty(item);" } else { "" }
+            """
 
             export interface $ty${p}CardProps extends ItemViewProps<$ty> {
               readonly compact?: boolean;
               readonly onOpen?: (item: $ty) => void;
             }
 
-            /** Shows one $words. */
-            export const $ty${p}Card: Component<$ty${p}CardProps> = ({ compact = false, onOpen, ...rest }) =>
-              view(
+            /** Shows one $words. A click opens it, and so does Enter. */
+            export const $ty${p}Card: Component<$ty${p}CardProps> = ({ compact = false, onOpen, ...rest }) => {
+              const { item } = rest;$found
+              return view(
                 itemCard<$ty>(),
                 {
                   ...rest,
-                  title: rest.item.tags.join(" "),
+                  title: titleOf$ty(item),
                   className: compact ? "card card-compact" : "card",
+                  tabIndex: 0,
                   onClick: (event) => {
                     rest.onClick?.(event);
                     onOpen?.(event.item);
                   },
+                  onKeyDown: ({ source }) => {
+                    if (source.key === "Enter" && source.target === source.currentTarget) onOpen?.(item);
+                  },
                 },
-                view(label, { title: rest.item.status, hidden: compact }),
-                view(itemButton<$ty>(), { item: rest.item, title: "$p", onClick: (event) => onOpen?.(event.item) }),
+                view(label, { title: item.status }),
+                !compact && view(facts, { of: { $shown } }),$links
+                view(itemButton<$ty>(), {
+                  item,
+                  title: "$p",
+                  onClick: (event) => {
+                    event.stop();
+                    onOpen?.(event.item);
+                  },
+                }),
               );
+            };
 
             export const show${ty}For$p = (item: $ty, onOpen?: (item: $ty) => void) =>
-              view($ty${p}Card, { item, onOpen, compact: item.id > $n, role: "listitem" });
+              view($ty${p}Card, { item, onOpen, role: "listitem" });
 
             export const $ty${p}List = listOf($ty${p}Card);
 
             export const list${ty}For$p = (items: readonly $ty[], onOpen?: (item: $ty) => void) =>
               view($ty${p}List, { items, onOpen, compact: items.length > $n, role: "listitem" });
-            """,
+            """
+        },
+        .Form => {
+            let (flag, long) = (first_of(m, FLAGS), first_of(m, LONG_TEXTS))
+            let types = "tags: string; status: ${ty}Status"
+            let extra = ""
+            let changes = "status: values.status, tags"
+            if flag is .Some(f) {
+                types.push("; $f: boolean")
+                extra.push("\n    view(flagField, { name: \"$f\", title: \"${words_of(f)}\", value: item.$f }),")
+                changes.push(", $f: values.$f")
+            }
+            if long is .Some(f) {
+                types.push("; $f: string")
+                extra.push("\n    view(textField, { name: \"$f\", title: \"${words_of(f)}\", value: item.$f, long: true }),")
+                changes.push(", $f: values.$f")
+            }
+            """
+
+            /** Changes one $words. It is given to `onSave` only when it can still be found by a tag. */
+            export const $ty${p}Form: Component<{ readonly item: $ty; readonly onSave: (item: $ty) => void }> = ({ item, onSave }) => {
+              const [problem, setProblem] = useState("");
+              return view(
+                form<{ $types }>(),
+                {
+                  title: "$p",
+                  onSend: (values) => {
+                    const tags = wordsOf(values.tags);
+                    setProblem(tags.length === 0 ? "Give it at least one tag" : "");
+                    if (tags.length > 0) onSave({ ...item, $changes });
+                  },
+                },
+                view(textField, { name: "tags", title: "Tags", value: item.tags.join(", ") }),
+                view(choiceField, { name: "status", title: "Status", value: item.status, choices: [${quoted(m.statuses, ", ")}] }),$extra
+                problem !== "" && view(message, { text: problem, urgent: true }),
+              );
+            };
+            """
+        },
     }
 }
 
-/// Whether `m` has an operation of one of these kinds.
-priv fn has(m: Module, kinds: [Kind]) -> bool {
-    m.sections.any { s => kinds.any { k => s.kind == k } }
+/// The fields that a card of `m` shows.
+pub fn facts_of(m: Module) -> Vec<u64> { [m.fields[k] for k in 0..std.num.min<u64>(m.fields.len(), FACTS)] }
+
+/// The fields that a form has besides the tags and the status, if `m` has one of these.
+pub const FLAGS: [str; 2] = ["archived", "unread"]
+pub const LONG_TEXTS: [str; 2] = ["note", "summary"]
+
+pub fn first_of(m: Module, names: [str]) -> Option<str> {
+    for f in m.fields { if (names.any { n => n == FIELDS[f].name }) { return .Some(FIELDS[f].name.clone()) } }
+    .None
+}
+
+/// One import of those `names` that the text of `m` uses. A type stands as `type Name`.
+priv fn import_of(m: Module, names: [str], package: str) -> str {
+    let used: Vec<str> = []
+    for n in names {
+        let word = n.replace("type ", "")
+        if uses(m.body, word) || (n.starts_with("type ") && m.body.contains("): $word[] {")) { used.push(n.clone()) }
+    }
+    if used.is_empty() { return "" }
+    if (used.any { n => !n.starts_with("type ") }) { return "import { ${std.text.join(used, ", ")} } from \"$package\";\n" }
+    "import type { ${std.text.join([n.replace("type ", "") for n in used], ", ")} } from \"$package\";\n"
+}
+
+/// Whether `text` calls `word`, shows it, or has it as a type. The project uses none of these words for
+/// anything else in such a place.
+priv fn uses(text: str, word: str) -> bool {
+    ["$word(", "$word<", "view($word,"].any { w => holds_word(text, w) }
+}
+
+/// Whether `text` has `part`, and not only as the end of a longer word.
+priv fn holds_word(text: str, part: str) -> bool {
+    let pieces = text.split(part)
+    for k in 0..pieces.len() - 1 {
+        let before = pieces[k].clone()
+        let b = if before.is_empty() { 32u8 } else { before.byte(before.len() - 1) }
+        let inside = b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !inside { return true }
+    }
+    false
 }
 
 /// The import of what `m` uses from the packages it calls.
 priv fn kit_imports(m: Module) -> str {
-    let body = checks(m)
-    let values: Vec<str> = []
-    let types: Vec<str> = []
-    if has(m, [.Select]) { values.push("createSelector") }
-    if has(m, [.Schema]) && body.contains("flag()") { values.push("flag") }
-    if has(m, [.Report]) { values.push("from") }
-    if has(m, [.Schema]) { for w in ["list", "number", "object", "oneOf"] { values.push(w.clone()) } }
-    if has(m, [.Report]) { values.push("pipe") }
-    if has(m, [.Schema]) { values.push("text") }
-    if has(m, [.Load]) { types.push("Options") }
-    if has(m, [.Load, .Schema]) { types.push("Result") }
-    let out = ""
-    if !values.is_empty() {
-        for t in types { values.push("type $t") }
-        out.push("import { ${std.text.join(values, ", ")} } from \"data-kit\";\n")
-    } else if !types.is_empty() {
-        out.push("import type { ${std.text.join(types, ", ")} } from \"data-kit\";\n")
-    }
-    if has(m, [.Card]) { out.push("import { type Component, type ItemViewProps, itemButton, itemCard, label, listOf, view } from \"view-kit\";\n") }
+    let out = import_of(m, ["createSelector", "flag", "from", "linked", "list", "number", "object", "oneOf", "pipe", "record", "text", "tuple", "type Link", "type Options", "type Result"], "data-kit")
+    out.push(import_of(m, ["eachLimited", "retry"], "flow-kit"))
+    out.push(import_of(m, ["Emitter", "undoable"], "store-kit"))
+    out.push(import_of(m, ["few", "matches", "moment", "table", "wordsOf"], "text-kit"))
+    out.push(import_of(m, ["type Component", "type ItemViewProps", "choiceField", "disclosure", "facts", "flagField", "form", "itemButton", "itemCard", "label", "listOf", "message", "plainList", "textField", "useEffect", "useState", "view"], "view-kit"))
     out
 }
 
 /// The whole file. `paths` says where each module in `others` is, as this file imports it.
 pub fn text_of(m: Module, others: Vec<u64>, paths: Vec<str>, packages: Vec<redline.project.packages.Id>) -> str {
     let out = kit_imports(m)
+    let titles = shows(m)
     for p in packages { out.push("import type { ${p.ty}Event, ${p.ty}Options } from \"${p.name}\";\n") }
     for k in 0..others.len() {
         let n = name_of(others[k])
-        // Only the first three are called; the others are referred to by their types alone.
-        out.push(if k < 3 { "import { costOf${n.ty}, create${n.ty}, type ${n.ty} } from \"${paths[k]}\";\n" } else { "import type { ${n.ty} } from \"${paths[k]}\";\n" })
+        // The first three are called for a cost, and all of them for a title when links are shown. What is
+        // left is referred to by its type alone.
+        let title = if titles { "titleOf${n.ty}, " } else { "" }
+        out.push(if k < 3 { "import { costOf${n.ty}, create${n.ty}, ${title}type ${n.ty} } from \"${paths[k]}\";\n" }
+            else if titles { "import { ${title}type ${n.ty} } from \"${paths[k]}\";\n" }
+            else { "import type { ${n.ty} } from \"${paths[k]}\";\n" })
     }
     out.push(if out.is_empty() { m.body[1..m.body.len()] } else { m.body[0..m.body.len()] })
     out

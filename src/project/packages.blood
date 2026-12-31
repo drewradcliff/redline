@@ -1,5 +1,5 @@
 /// The packages the project depends on, as they would be in `node_modules`: mostly declarations, a
-/// few with TypeScript source, and three small libraries that the project calls.
+/// few with TypeScript source, and eight small libraries with code that the project or its tests call.
 namespace redline.project.packages
 
 /// How code refers to a package.
@@ -241,19 +241,31 @@ priv fn manifest(name: str, entry: str) -> str {
     "{\n  \"name\": \"$name\",\n  \"version\": \"1.0.0\",\n  \"type\": \"module\",\n  $entry\n}\n"
 }
 
-/// The three libraries the project calls. They have code as well as declarations.
+/// The libraries that the project and its tests call. They have code as well as declarations, and each
+/// module of that code is there for something that a test can see: `make check-project` requires it.
+pub const KITS: [str; 8] = ["data-kit", "flow-kit", "page-kit", "screen-kit", "store-kit", "test-kit", "text-kit", "view-kit"]
+
 pub fn kits() -> Vec<File> {
     let out: Vec<File> = []
-    for name in ["data-kit", "test-kit", "view-kit"] {
+    for name in KITS {
         out.push(File { path: "$name/package.json", text: manifest(name, "\"types\": \"./index.d.ts\",\n  \"main\": \"./index.js\"") })
     }
+    out.append_move(files_of("data-kit", redline.project.kits.data.FILES))
     out.push(File { path: "data-kit/index.d.ts", text: data_types() })
-    out.push(File { path: "data-kit/index.js", text: DATA_CODE.clone() })
+    out.append_move(files_of("flow-kit", redline.project.kits.flow.FILES))
+    out.append_move(files_of("page-kit", redline.project.kits.page.FILES))
+    out.append_move(files_of("screen-kit", redline.project.kits.screen.FILES))
+    out.append_move(files_of("store-kit", redline.project.kits.store.FILES))
+    out.append_move(files_of("test-kit", redline.project.kits.r#test.FILES))
     out.push(File { path: "test-kit/index.d.ts", text: TEST_TYPES.clone() })
-    out.push(File { path: "test-kit/index.js", text: TEST_CODE.clone() })
+    out.append_move(files_of("text-kit", redline.project.kits.text.FILES))
+    out.append_move(files_of("view-kit", redline.project.kits.view.FILES))
     out.push(File { path: "view-kit/index.d.ts", text: view_types() })
-    out.push(File { path: "view-kit/index.js", text: VIEW_CODE.clone() })
     out
+}
+
+priv fn files_of(package: str, files: [(str, str)]) -> Vec<File> {
+    [File { path: "$package/${f.0}", text: f.1.clone() } for f in files]
 }
 
 /// Overloads for one to eight steps, because TypeScript cannot say "each takes what the last gave".
@@ -279,20 +291,32 @@ priv const DATA_TYPES: str = """
     export type Result<T, E = Error> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
     export type Options<T extends object> = { readonly [K in keyof T]?: T[K] } & { readonly signal?: AbortSignal };
 
-    /** Checks unknown data and gives it a type. */
+    /** Checks unknown data and gives it a type. An error says where in the data it is. */
     export interface Schema<T> {
       parse(input: unknown): Result<T>;
       optional(): Schema<T | undefined>;
-      refine<U extends T>(test: (value: T) => value is U): Schema<U>;
+      nullable(): Schema<T | null>;
     }
     export type Infer<S> = S extends Schema<infer T> ? T : never;
     export type Shape = Readonly<Record<string, Schema<unknown>>>;
     export declare function text(): Schema<string>;
     export declare function number(): Schema<number>;
     export declare function flag(): Schema<boolean>;
-    export declare function oneOf<const V extends readonly string[]>(...values: V): Schema<V[number]>;
+    export declare function oneOf<const V extends readonly (string | number)[]>(...values: V): Schema<V[number]>;
     export declare function list<T>(item: Schema<T>): Schema<T[]>;
+    /** A list of exactly these, in this order. */
+    export declare function tuple<T extends readonly unknown[]>(...items: { readonly [K in keyof T]: Schema<T[K]> }): Schema<T>;
+    /** Any names, with values that are all alike. */
+    export declare function record<T>(value: Schema<T>): Schema<Readonly<Record<string, T>>>;
     export declare function object<S extends Shape>(fields: S): Schema<{ readonly [K in keyof S]: Infer<S[K]> }>;
+
+    /** What an item refers to: under which name, and what that is called. */
+    export interface Link {
+      readonly name: string;
+      readonly title: string;
+    }
+    /** Every link that is there, in the order of `titles`. */
+    export declare function linked<L extends object>(links: L | undefined, titles: { readonly [K in keyof L]-?: (item: NonNullable<L[K]>) => string }): Link[];
 
     /** Rows that can be filtered, extended and sorted. Every step gives a new query. */
     export interface Query<T extends object> {
@@ -309,77 +333,12 @@ priv const DATA_TYPES: str = """
 
     """
 
-priv const DATA_CODE: str = """
-    const ok = (value) => ({ ok: true, value });
-    const bad = (what) => ({ ok: false, error: new Error(`expected $${what}`) });
-    const schema = (parse) => ({
-      parse,
-      optional: () => schema((input) => (input === undefined ? ok(undefined) : parse(input))),
-      refine: (test) =>
-        schema((input) => {
-          const found = parse(input);
-          return found.ok && !test(found.value) ? bad("another value") : found;
-        }),
-    });
-    const of = (type) => () => schema((input) => (typeof input === type ? ok(input) : bad(type)));
-
-    export const text = of("string");
-    export const number = of("number");
-    export const flag = of("boolean");
-    export const oneOf = (...values) => schema((input) => (values.includes(input) ? ok(input) : bad(values.join(" or "))));
-    export const list = (item) =>
-      schema((input) => {
-        if (!Array.isArray(input)) return bad("a list");
-        const found = input.map((value) => item.parse(value));
-        return found.find((one) => !one.ok) ?? ok(found.map((one) => one.value));
-      });
-    export const object = (fields) =>
-      schema((input) => {
-        if (typeof input !== "object" || input === null) return bad("an object");
-        const out = {};
-        for (const [key, field] of Object.entries(fields)) {
-          const found = field.parse(input[key]);
-          if (!found.ok) return found;
-          out[key] = found.value;
-        }
-        return ok(out);
-      });
-
-    export const from = (rows) => ({
-      where: (test) => from(rows.filter(test)),
-      select: (...keys) => from(rows.map((row) => Object.fromEntries(keys.map((key) => [key, row[key]])))),
-      extend: (add) => from(rows.map((row) => ({ ...row, ...add(row) }))),
-      sortBy: (key) =>
-        from(
-          [...rows].sort((a, b) => {
-            const [x, y] = [key(a), key(b)];
-            return x < y ? -1 : x > y ? 1 : 0;
-          }),
-        ),
-      groupBy: (key) => from([...Map.groupBy(rows, (row) => row[key])].map(([value, group]) => ({ key: value, rows: group }))),
-      toArray: () => [...rows],
-    });
-
-    export const pipe = (value, ...steps) => steps.reduce((at, step) => step(at), value);
-
-    export const createSelector = (...parts) => {
-      const combine = parts.pop();
-      let last;
-      let answer;
-      return (state) => {
-        const inputs = parts.map((part) => part(state));
-        if (last === undefined || inputs.some((input, i) => input !== last[i])) answer = combine(...inputs);
-        last = inputs;
-        return answer;
-      };
-    };
-
-    """
-
 priv const TEST_TYPES: str = """
     /** Tests, on top of the runtime's own test runner. */
     export declare function describe(name: string, define: () => void): void;
     export declare function it(name: string, run: () => void | Promise<void>): void;
+    /** Runs after every test of the file, also after one that failed. */
+    export declare function afterEach(run: () => void): void;
 
     /** Any part of a value, at any depth. */
     export type Expected<T> = T extends (...args: never[]) => unknown
@@ -396,24 +355,6 @@ priv const TEST_TYPES: str = """
       toHaveLength(length: number): void;
     }
     export declare function expect<T>(value: T): Checks<T>;
-
-    """
-
-priv const TEST_CODE: str = """
-    import assert from "node:assert/strict";
-    export { describe, it } from "node:test";
-
-    const check = (value, expected) => {
-      if (typeof expected !== "object" || expected === null) return assert.equal(value, expected);
-      if (Array.isArray(expected)) assert.equal(value.length, expected.length);
-      for (const key of Object.keys(expected)) check(value[key], expected[key]);
-    };
-
-    export const expect = (value) => ({
-      toBe: (expected) => assert.equal(value, expected),
-      toEqual: (expected) => check(value, expected),
-      toHaveLength: (length) => assert.equal(value.length, length),
-    });
 
     """
 
@@ -480,8 +421,28 @@ priv const VIEW_TYPES: str = """
 priv const VIEW_REST: str = """
     }
 
+    export interface FieldProps<V> {
+      readonly name: string;
+      /** What the field is for. */
+      readonly title: string;
+      readonly value: V;
+    }
+    export interface FormProps<V> {
+      readonly title: string;
+      /** Gets what is in each field, by its name, when a person sends the form. */
+      readonly onSend: (values: V) => void;
+    }
+
     export declare function view<P extends object>(component: Component<P>, props: NoInfer<P>, ...children: Content[]): View;
     export declare const label: Component<ViewProps>;
+    export declare const disclosure: Component<ViewProps>;
+    export declare const facts: Component<ViewProps & { readonly of: Readonly<Record<string, string>> }>;
+    export declare const message: Component<{ readonly text: string; readonly urgent?: boolean }>;
+    export declare const plainList: Component<{ readonly texts: readonly string[] }>;
+    export declare const choiceField: Component<FieldProps<string> & { readonly choices: readonly string[] }>;
+    export declare const flagField: Component<FieldProps<boolean>>;
+    export declare const textField: Component<FieldProps<string> & { readonly long?: boolean }>;
+    export declare function form<V extends object>(): Component<FormProps<V>>;
     export declare function itemButton<T>(): Component<ItemViewProps<T>>;
     export declare function itemCard<T>(): Component<ItemViewProps<T>>;
     /** A list that shows each item with `component` and passes everything else on to it. */
@@ -489,37 +450,16 @@ priv const VIEW_REST: str = """
       component: Component<P>,
     ): Component<Omit<P, "item"> & { readonly items: readonly P["item"][] }>;
 
-    export interface Element {
-      readonly tag: string;
-      readonly props: Readonly<Record<string, unknown>>;
-      readonly children: readonly Element[];
-      /** Does what a click by a person would do. */
-      click(): void;
+    /** Something a component remembers, and how to change it. Only a component can ask for it. */
+    export declare function useState<T>(initial: T): readonly [T, (value: T) => void];
+    /** Does something once the component is on the page, and again when one of `needs` has changed. The signal is aborted when it no longer matters. */
+    export declare function useEffect(effect: (signal: AbortSignal) => void, needs: readonly unknown[]): void;
+
+    export interface Root {
+      /** Shows another view instead, and keeps the elements that both have. */
+      update(view: View): void;
+      remove(): void;
     }
-    export declare function render(view: View): Element;
-
-    """
-
-priv const VIEW_CODE: str = """
-    export const view = (component, props, ...children) => ({ component, props, children });
-
-    const shown = (tag) => (props, children) => ({ component: tag, props, children: children.length > 0 ? children : [props.title] });
-    const [card, button] = [shown("article"), shown("button")];
-    export const label = shown("span");
-    export const itemButton = () => button;
-    export const itemCard = () => card;
-    export const listOf = (component) => ({ items, ...rest }) => ({
-      component: "section",
-      props: { role: "list" },
-      children: items.map((item) => view(component, { ...rest, item })),
-    });
-
-    export const render = (from) => {
-      let at = from;
-      while (typeof at.component === "function") at = at.component(at.props, at.children);
-      const { component: tag, props } = at;
-      const children = at.children.filter((child) => typeof child === "object").map(render);
-      return { tag, props, children, click: () => props.onClick?.({ item: props.item, source: undefined, stop: () => {} }) };
-    };
+    export declare function render(view: View, container: Element): Root;
 
     """

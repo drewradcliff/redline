@@ -1,0 +1,623 @@
+/// Views as plain data, and what puts them on a page: elements, components with state and effects, and
+/// ready-made parts. The project's own modules show their items with it.
+namespace redline.project.kits.view
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 31] = [
+    ("content.js", """
+        import { isView } from "./view.js";
+
+        /** What is really shown of a list of children: views and texts. Lists in it are taken apart, nothing is
+         *  shown for `null` or `false`, and texts that follow each other become one. */
+        export function contentsOf(children) {
+          const out = [];
+          for (const child of children.flat(Number.POSITIVE_INFINITY)) {
+            if (child === null || child === undefined || typeof child === "boolean" || child === "") continue;
+            if (isView(child)) out.push(child);
+            else if (typeof out.at(-1) === "string") out.push(out.pop() + child);
+            else out.push(String(child));
+          }
+          return out;
+        }
+
+        /** What tells one child from the others when their order changes. */
+        export const keyOf = (content) => content.props?.key;
+
+        """),
+    ("elements/attributes.js", """
+        import { isHandler } from "./event-names.js";
+
+        /** Properties whose attribute has another name. The others have the same, without upper case. */
+        const NAMES = { className: "class", htmlFor: "for" };
+        /** What is for the view, and not for the page. */
+        const PRIVATE = new Set(["item", "key"]);
+
+        const isAttribute = (name) => !PRIVATE.has(name) && !isHandler(name);
+        const isLeftOut = (value) => value === undefined || value === null || value === false;
+
+        /** Changes the attributes of `element` from what `before` says to what `after` says. */
+        export function updateAttributes(element, before, after) {
+          for (const name of new Set([...Object.keys(before), ...Object.keys(after)]).keys()) {
+            if (!isAttribute(name) || before[name] === after[name]) continue;
+            const attribute = NAMES[name] ?? name.toLowerCase();
+            if (isLeftOut(after[name])) element.removeAttribute(attribute);
+            else element.setAttribute(attribute, after[name] === true ? "" : after[name]);
+          }
+        }
+
+        """),
+    ("elements/event-names.js", """
+        /** Those whose name does not follow from the property, and those that only end like the first direction. */
+        const SPECIAL = { onDoubleClick: "dblclick", onGotPointerCapture: "gotpointercapture", onLostPointerCapture: "lostpointercapture" };
+
+        export const isHandler = (name) => /^on[A-Z]/.test(name);
+
+        /** `onKeyDownCapture` as the event it is about, and whether it is for the way down to the target. */
+        export function eventOf(name) {
+          if (Object.hasOwn(SPECIAL, name)) return { type: SPECIAL[name], capture: false };
+          const capture = name.endsWith("Capture");
+          const short = capture ? name.slice(0, -"Capture".length) : name;
+          return { type: SPECIAL[short] ?? short.slice(2).toLowerCase(), capture };
+        }
+
+        """),
+    ("elements/handlers.js", """
+        import { eventOf, isHandler } from "./event-names.js";
+
+        /** The handlers of one element. Each event has one listener, which calls whatever handler is the
+         *  present one, so that a new function on every update costs nothing. What the handler changed is
+         *  shown before the next one is called. */
+        export class Handlers {
+          #element;
+          #work;
+          #props = {};
+          #listening = new Map();
+
+          constructor(element, work) {
+            this.#element = element;
+            this.#work = work;
+          }
+
+          update(props) {
+            this.#props = props;
+            for (const name of Object.keys(props)) {
+              if (isHandler(name) && !this.#listening.has(name)) this.#listen(name);
+            }
+          }
+
+          #listen(name) {
+            const { type, capture } = eventOf(name);
+            const listener = (source) => {
+              this.#props[name]?.({ item: this.#props.item, source, stop: () => source.stopPropagation() });
+              this.#work.finish();
+            };
+            this.#listening.set(name, listener);
+            this.#element.addEventListener(type, listener, { capture });
+          }
+        }
+
+        """),
+    ("hooks/hooks.js", """
+        let current;
+
+        /** What one component remembers from one time it is asked to the next, in the order it asks for it. */
+        export class Hooks {
+          #slots = [];
+          #at = 0;
+          #again;
+
+          constructor(place, again) {
+            this.place = place;
+            this.#again = again;
+          }
+
+          /** Runs `ask` with this as the component that `useState` and the others belong to. */
+          during(ask) {
+            const before = current;
+            current = this;
+            this.#at = 0;
+            try {
+              return ask();
+            } finally {
+              current = before;
+            }
+          }
+
+          /** The next thing it remembers, made with `make` the first time. */
+          slot(make) {
+            if (this.#at === this.#slots.length) this.#slots.push(make());
+            this.#at += 1;
+            return this.#slots[this.#at - 1];
+          }
+
+          /** Something it remembers has changed, so it has to be asked again. */
+          changed() {
+            this.place.work.update(this.#again);
+          }
+
+          end() {
+            for (const slot of this.#slots) slot.end?.();
+          }
+        }
+
+        export function currentHooks() {
+          if (!current) throw new Error("only a component can remember something, and only while it is asked what to show");
+          return current;
+        }
+
+        """),
+    ("hooks/use-effect.js", """
+        import { currentHooks } from "./hooks.js";
+
+        const same = (a, b) => a !== undefined && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+
+        /** Does something after the component is on the page, and again when one of `needs` has changed. The
+         *  signal is aborted before that, and when the component is taken away. */
+        export function useEffect(effect, needs) {
+          const hooks = currentHooks();
+          const slot = hooks.slot(() => ({ needs: undefined, end: undefined }));
+          if (same(slot.needs, needs)) return;
+          slot.needs = needs;
+          hooks.place.work.after(() => {
+            slot.end?.();
+            const control = new AbortController();
+            slot.end = () => control.abort();
+            effect(control.signal);
+          });
+        }
+
+        """),
+    ("hooks/use-id.js", """
+        import { currentHooks } from "./hooks.js";
+
+        let last = 0;
+
+        /** An ID that no other element of the page has, and that stays the same. */
+        export function useId() {
+          return currentHooks().slot(() => {
+            last += 1;
+            return `view-$${last}`;
+          });
+        }
+
+        """),
+    ("hooks/use-state.js", """
+        import { currentHooks } from "./hooks.js";
+
+        /** A value that a component remembers, and a function that changes it and has the component shown again. */
+        export function useState(initial) {
+          const hooks = currentHooks();
+          const slot = hooks.slot(() => {
+            const made = {
+              value: initial,
+              set(value) {
+                if (Object.is(value, made.value)) return;
+                made.value = value;
+                hooks.changed();
+              },
+            };
+            return made;
+          });
+          return [slot.value, slot.set];
+        }
+
+        """),
+    ("index.js", """
+        export { useEffect } from "./hooks/use-effect.js";
+        export { useState } from "./hooks/use-state.js";
+        export { choiceField } from "./parts/choice-field.js";
+        export { disclosure } from "./parts/disclosure.js";
+        export { facts } from "./parts/facts.js";
+        export { flagField } from "./parts/flag-field.js";
+        export { form } from "./parts/form.js";
+        export { itemButton } from "./parts/item-button.js";
+        export { itemCard } from "./parts/item-card.js";
+        export { label } from "./parts/label.js";
+        export { listOf } from "./parts/list-of.js";
+        export { message } from "./parts/message.js";
+        export { plainList } from "./parts/plain-list.js";
+        export { textField } from "./parts/text-field.js";
+        export { render } from "./render.js";
+        export { view } from "./view.js";
+
+        """),
+    ("instances/children.js", """
+        import { keyOf } from "../content.js";
+        import { create } from "./create.js";
+
+        /** Those that were there, to be taken again: by key, or else by their position among those without one. */
+        function reusable(before) {
+          const keyed = new Map();
+          const others = [];
+          for (const one of before) {
+            if (one.key === undefined) others.push(one);
+            else keyed.set(one.key, one);
+          }
+          return (key) => {
+            if (key === undefined) return others.shift();
+            const found = keyed.get(key);
+            keyed.delete(key);
+            return found;
+          };
+        }
+
+        /** Puts `nodes` into `parent` in this order, and moves only those that are not in their place. What is
+         *  moved loses the focus, so that is given back. */
+        function arrange(parent, nodes) {
+          const focused = parent.ownerDocument.activeElement;
+          let next = null;
+          for (const node of nodes.toReversed()) {
+            if (node.parentNode !== parent || node.nextSibling !== next) parent.insertBefore(node, next);
+            next = node;
+          }
+          if (parent.contains(focused)) focused.focus();
+        }
+
+        /** Makes what is in `parent` agree with `contents`. An item with a key keeps its element, and so its
+         *  focus and what was typed into it, when its place in a list changes. */
+        export function updateChildren(parent, before, contents, place) {
+          const take = reusable(before);
+          const left = new Set(before);
+          const after = contents.map((content) => {
+            const key = keyOf(content);
+            const found = take(key);
+            if (!found?.instance.accepts(content)) return { key, instance: create(content, place) };
+            found.instance.update(content);
+            left.delete(found);
+            return found;
+          });
+          for (const one of left) {
+            one.instance.end();
+            one.instance.node.remove();
+          }
+          arrange(parent, after.map((one) => one.instance.node));
+          return after;
+        }
+
+        """),
+    ("instances/component.js", """
+        import { Hooks } from "../hooks/hooks.js";
+        import { create } from "./create.js";
+
+        /** A component that is on the page. What it shows is always one element, which can become another. */
+        export class ComponentInstance {
+          #place;
+          #view;
+          #shown;
+          #ended = false;
+
+          constructor(view, place) {
+            this.#place = place;
+            this.#view = view;
+            this.hooks = new Hooks(place, () => this.#ended || this.update(this.#view));
+            this.#shown = create(this.#ask(), place);
+          }
+
+          #ask() {
+            return this.hooks.during(() => this.#view.component(this.#view.props, this.#view.children));
+          }
+
+          get node() {
+            return this.#shown.node;
+          }
+
+          accepts(content) {
+            return content.component === this.#view.component && content.props.key === this.#view.props.key;
+          }
+
+          update(view) {
+            this.#view = view;
+            const wanted = this.#ask();
+            if (this.#shown.accepts(wanted)) {
+              this.#shown.update(wanted);
+              return;
+            }
+            const before = this.#shown;
+            this.#shown = create(wanted, this.#place);
+            before.node.parentNode.insertBefore(this.node, before.node);
+            before.end();
+            before.node.remove();
+          }
+
+          end() {
+            this.#ended = true;
+            this.hooks.end();
+            this.#shown.end();
+          }
+        }
+
+        """),
+    ("instances/create.js", """
+        import { ComponentInstance } from "./component.js";
+        import { ElementInstance } from "./element.js";
+        import { TextInstance } from "./text.js";
+
+        /** Makes what a view or a text describes. It is not on the page until its node is put there. */
+        export function create(content, place) {
+          if (typeof content === "string") return new TextInstance(content, place);
+          return typeof content.component === "string" ? new ElementInstance(content, place) : new ComponentInstance(content, place);
+        }
+
+        """),
+    ("instances/element.js", """
+        import { contentsOf } from "../content.js";
+        import { Handlers } from "../elements/handlers.js";
+        import { updateAttributes } from "../elements/attributes.js";
+        import { updateChildren } from "./children.js";
+
+        /** An element that is on the page, and what is in it. */
+        export class ElementInstance {
+          #handlers;
+          #place;
+          #view;
+          #children = [];
+
+          constructor(view, place) {
+            this.node = place.document.createElement(view.component);
+            this.#handlers = new Handlers(this.node, place.work);
+            this.#place = place;
+            this.#view = { ...view, props: {} };
+            this.update(view);
+          }
+
+          accepts(content) {
+            return content.component === this.#view.component && content.props.key === this.#view.props.key;
+          }
+
+          update(view) {
+            updateAttributes(this.node, this.#view.props, view.props);
+            this.#handlers.update(view.props);
+            this.#children = updateChildren(this.node, this.#children, contentsOf(view.children), this.#place);
+            this.#view = view;
+          }
+
+          end() {
+            for (const { instance } of this.#children) instance.end();
+          }
+        }
+
+        """),
+    ("instances/text.js", """
+        /** A text that is on the page. */
+        export class TextInstance {
+          constructor(text, place) {
+            this.node = place.document.createTextNode(text);
+          }
+
+          accepts(content) {
+            return typeof content === "string";
+          }
+
+          update(text) {
+            if (this.node.data !== text) this.node.data = text;
+          }
+
+          /** Nothing has to be told that it is gone. */
+          end() {}
+        }
+
+        """),
+    ("parts/choice-field.js", """
+        import { view } from "../view.js";
+        import { field } from "./field.js";
+
+        /** Takes one of a few texts. */
+        export const choiceField = ({ title, value, choices, ...rest }) =>
+          field(
+            title,
+            view(
+              "select",
+              rest,
+              choices.map((choice) => view("option", { selected: choice === value }, choice)),
+            ),
+          );
+
+        """),
+    ("parts/disclosure.js", """
+        import { view } from "../view.js";
+
+        /** Shows its title only, and the rest when a person asks for it. A click on it is for nothing around it. */
+        export const disclosure = ({ title, ...rest }, children) => view("details", { ...rest, onClick: ({ stop }) => stop() }, view("summary", {}, title), ...children);
+
+        """),
+    ("parts/facts.js", """
+        import { view } from "../view.js";
+
+        /** What is known about something: names, and what each one is. */
+        export const facts = ({ of, ...rest }) =>
+          view(
+            "dl",
+            rest,
+            Object.entries(of).map(([name, value]) => [view("dt", { key: `$${name} name` }, name), view("dd", { key: name }, value)]),
+          );
+
+        """),
+    ("parts/field.js", """
+        import { useId } from "../hooks/use-id.js";
+        import { view } from "../view.js";
+
+        /** Puts what a field is for before it. */
+        export function field(title, control) {
+          const id = useId();
+          return view("p", {}, view("label", { htmlFor: id }, title), view(control.component, { ...control.props, id }, ...control.children));
+        }
+
+        """),
+    ("parts/flag-field.js", """
+        import { view } from "../view.js";
+        import { field } from "./field.js";
+
+        /** Takes a yes or a no. */
+        export const flagField = ({ title, value, ...rest }) => field(title, view("input", { ...rest, type: "checkbox", checked: value }));
+
+        """),
+    ("parts/form-values.js", """
+        /** What a person has put into the fields of `form`, by their names. A box to tick gives a yes or a no. */
+        export function valuesOf(form) {
+          const out = {};
+          for (const control of form.elements) {
+            if (control.name !== "") out[control.name] = control.type === "checkbox" ? control.checked : control.value.trim();
+          }
+          return out;
+        }
+
+        """),
+    ("parts/form.js", """
+        import { view } from "../view.js";
+        import { valuesOf } from "./form-values.js";
+
+        const fields = ({ title, onSend, ...rest }, children) =>
+          view(
+            "form",
+            {
+              ...rest,
+              "aria-label": title,
+              onSubmit({ source }) {
+                source.preventDefault();
+                onSend(valuesOf(source.currentTarget));
+              },
+            },
+            ...children,
+            view("button", {}, "Save"),
+            view("button", { type: "reset" }, "Reset"),
+          );
+
+        /** Some fields, with a button to send them and one to put back what was there. */
+        export const form = () => fields;
+
+        """),
+    ("parts/item-button.js", """
+        import { view } from "../view.js";
+
+        const button = ({ title, ...rest }) => view("button", { type: "button", ...rest }, title);
+
+        /** A button that knows what item it is about. */
+        export const itemButton = () => button;
+
+        """),
+    ("parts/item-card.js", """
+        import { view } from "../view.js";
+
+        const card = ({ title, ...rest }, children) => view("article", { ...rest, "aria-label": title }, view("h3", {}, title), ...children);
+
+        /** Everything about one item, below its title. */
+        export const itemCard = () => card;
+
+        """),
+    ("parts/label.js", """
+        import { view } from "../view.js";
+
+        /** A short text about what is next to it. */
+        export const label = ({ title, ...rest }) => view("span", rest, title);
+
+        """),
+    ("parts/list-of.js", """
+        import { view } from "../view.js";
+
+        /** A list that shows each item with `component`, and passes everything else on to it. An item's ID
+         *  tells it from the others. */
+        export const listOf =
+          (component) =>
+          ({ items, ...rest }) =>
+            view(
+              "section",
+              { role: "list" },
+              items.map((item) => view(component, { ...rest, item, key: item.id })),
+            );
+
+        """),
+    ("parts/message.js", """
+        import { view } from "../view.js";
+
+        /** Tells a person something. An alert is read out at once, and anything else when there is time. */
+        export const message = ({ text, urgent = false, ...rest }) => view("p", { ...rest, role: urgent ? "alert" : "status" }, text);
+
+        """),
+    ("parts/plain-list.js", """
+        import { view } from "../view.js";
+
+        /** Some texts below each other. */
+        export const plainList = ({ texts, ...rest }) =>
+          view(
+            "ul",
+            rest,
+            texts.map((text) => view("li", {}, text)),
+          );
+
+        """),
+    ("parts/text-field.js", """
+        import { view } from "../view.js";
+        import { field } from "./field.js";
+
+        /** Takes a text, of one line or of several. */
+        export const textField = ({ title, value, long = false, ...rest }) => field(title, long ? view("textarea", rest, value) : view("input", { ...rest, value }));
+
+        """),
+    ("render.js", """
+        import { create } from "./instances/create.js";
+        import { Work } from "./work.js";
+
+        /** Shows `view` at the end of `container`, until `remove` is called. */
+        export function render(view, container) {
+          const place = { document: container.ownerDocument, work: new Work() };
+          const shown = create({ component: Whole, props: { view }, children: [] }, place);
+          container.append(shown.node);
+          place.work.finish();
+          return {
+            /** Shows another view instead, and keeps every element that both have. */
+            update(next) {
+              shown.update({ component: Whole, props: { view: next }, children: [] });
+              place.work.finish();
+            },
+            remove() {
+              shown.end();
+              shown.node.remove();
+            },
+          };
+        }
+
+        /** Around the view, so that another one can take its place. */
+        const Whole = ({ view }) => view;
+
+        """),
+    ("view.js", """
+        /** What to show, as plain data: an element by its name, or a component by its function. */
+        export const view = (component, props, ...children) => ({ component, props, children });
+
+        export const isView = (content) => typeof content === "object" && content !== null && "component" in content;
+
+        """),
+    ("work.js", """
+        /** What still has to be done for one page: components to ask again, and effects to start. */
+        export class Work {
+          #updates = new Set();
+          #effects = [];
+          #planned = false;
+
+          /** Many changes in one task ask a component only once. */
+          update(again) {
+            this.#updates.add(again);
+            if (this.#planned) return;
+            this.#planned = true;
+            queueMicrotask(() => {
+              this.#planned = false;
+              this.finish();
+            });
+          }
+
+          after(effect) {
+            this.#effects.push(effect);
+          }
+
+          finish() {
+            while (this.#updates.size > 0 || this.#effects.length > 0) {
+              const updates = [...this.#updates];
+              this.#updates.clear();
+              for (const again of updates) again();
+              for (const effect of this.#effects.splice(0)) effect();
+            }
+          }
+        }
+
+        """),
+]

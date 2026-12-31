@@ -170,6 +170,7 @@ pub fn task(files: [redline.project.packages.File], count: u64, expected: Expect
 }
 
 /// Every test file that is about a module, and how many of them load the edited module when they run.
+/// What prepares the tests is none: it has no case.
 /// Those come first: [[TEST]], then the others by the fewest imports between them and the module, then
 /// by path. The rest follow by path. So a shorter selection is always the start of a longer one.
 pub fn related_tests(files: [redline.project.packages.File]) -> (Vec<str>, u64) {
@@ -189,7 +190,7 @@ pub fn related_tests(files: [redline.project.packages.File]) -> (Vec<str>, u64) 
     let ranked: Vec<(u64, str)> = []
     let loading: u64 = 0
     for f in files {
-        if !f.path.starts_with("test/") || f.path == ENTRY_TEST { continue }
+        if !f.path.starts_with("test/") || !f.path.ends_with(".test.ts") || f.path == ENTRY_TEST { continue }
         if distance.contains(f.path) { loading += 1 }
         ranked.push((if f.path == TEST { 0 } else { distance.get(f.path) ?? round }, f.path.clone()))
     }
