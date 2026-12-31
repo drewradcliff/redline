@@ -31,6 +31,9 @@ with open(os.path.join(v.HERE, "testdata", "linux-power.json"), encoding="utf-8"
     POWER = json.load(f)
 PATHS = ["test/a/t-%03d.test.ts" % n for n in range(400)]
 FAKE = {n: (n * 10, min(n, 85), hashlib.sha256("".join(p + "\n" for p in PATHS[:n]).encode()).hexdigest()) for n in v.SIZES}
+# Two projects that differ in everything, so that no test depends on whether the real two do.
+PROJECT = v.Fixture(FAKE, "1" * 40, "2" * 64, "3" * 64, (50, 9))
+LIGHT = v.LIGHT._replace(selections={n: (cases + 1, min(n, 80), digest) for n, (cases, _, digest) in FAKE.items()})
 BASE = 100_000_000
 MAC = {"load_average": 1.0, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None, "linux_power": None}
 UNIQUE = itertools.count(1)
@@ -49,13 +52,24 @@ def summarize(r):
         r["summary"].append({"step": name, "category": category, "statistics": {"samples": len(s), "median_ns": int(v.median(s)), "min_ns": min(s), "max_ns": max(s), "mad_ns": int(v.mad(s))}})
 
 
+def about(r, fixture):
+    """Makes a result one of `fixture`, with the same times."""
+    files = r["tests"]["related"]["files"]
+    cases, loading, digest = fixture.selections[files]
+    r["fixture"].update(commit=fixture.commit, packages_sha256=fixture.packages)
+    r["tests"].update(one_cases=fixture.one_file[0], one_expected_failures=fixture.one_file[1])
+    r["tests"]["related"].update(loading_edited_module=loading, cases=cases, sha256=digest)
+    r["bundle"]["sha256"] = fixture.bundle
+
+
 def result(files, warmup, iterations, duration):
     """Every step takes `duration(step, i)` in iteration i. Two short edits differ by a few nanoseconds
     that cancel out, so that no two iterations are alike, as in real runs, and every total is exact."""
     r = copy.deepcopy(REAL)
     r["environment"]["load_average_before"] = 1.0
     r["configuration"].update(iterations=iterations, warmup_iterations=warmup)
-    r["tests"]["related"] = {"files": files, "loading_edited_module": FAKE[files][1], "cases": FAKE[files][0], "sha256": FAKE[files][2], "paths": PATHS[:files]}
+    r["tests"]["related"] = {"files": files, "paths": PATHS[:files]}
+    about(r, PROJECT)
     r["iterations"] = []
     for i in range(warmup + iterations):
         steps = [{"step": s, "category": c, "duration_ns": duration(s, i)} for s, c in v.STEPS]
@@ -89,7 +103,8 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for patch in (mock.patch.object(v, "SELECTIONS", FAKE), mock.patch.object(v, "LOCAL", os.path.join(self.tmp.name, "local")), mock.patch.object(v, "PUBLISHED", os.path.join(self.tmp.name, "published"))):
+        names = {"selections": "SELECTIONS", "commit": "COMMIT", "packages": "PACKAGES", "bundle": "BUNDLE", "one_file": "ONE_FILE"}
+        for patch in (mock.patch.multiple(v, LIGHT=LIGHT, **{names[k]: x for k, x in PROJECT._asdict().items()}), mock.patch.object(v, "LOCAL", os.path.join(self.tmp.name, "local")), mock.patch.object(v, "PUBLISHED", os.path.join(self.tmp.name, "published"))):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -178,8 +193,24 @@ class Protocol(unittest.TestCase):
         self.assertEqual(source("project/project.blood", r'PACKAGES_SHA256: str = "(.*)"'), v.PACKAGES)
         self.assertEqual(source("typescript.blood", r'BUNDLE_SHA256: str = "(.*)"'), v.BUNDLE)
         self.assertEqual([int(n) for n in source("typescript.blood", r"SELECTIONS: \[u64; 5\] = \[(.*)\]").split(", ")], list(v.SIZES))
-        self.assertEqual(REAL["tests"]["related"]["sha256"], v.SELECTIONS[1][2])
-        self.assertEqual(v.result_problems(REAL, 1, v.REHEARSAL), [])
+        # The real result is one of the first project, which no longer has to be the one in the source.
+        self.assertEqual(REAL["tests"]["related"]["sha256"], v.LIGHT.selections[1][2])
+        self.assertEqual(v.result_problems(REAL, 1, v.REHEARSAL, v.LIGHT), [])
+
+    def test_the_first_project_is_the_one_of_the_published_sets(self):
+        """Their files are pinned by digest, so this holds the record to what was measured."""
+        seen = {}
+        for name in PUBLISHED:
+            manifest, results, problems = v.read_set(os.path.join(v.PUBLISHED, name))
+            self.assertEqual((manifest["schema"] in v.LIGHT_SCHEMAS, problems), (True, []))
+            for r in results.values():
+                related = r["tests"]["related"]
+                seen[related["files"]] = (related["cases"], related["loading_edited_module"], related["sha256"])
+                self.assertEqual((r["fixture"]["commit"], r["fixture"]["packages_sha256"], r["bundle"]["sha256"], (r["tests"]["one_cases"], r["tests"]["one_expected_failures"])), v.LIGHT[1:])
+        self.assertEqual(seen, v.LIGHT.selections)
+        with open(os.path.join(v.HERE, "costs", "2026-12-26-mac-m4-coverage.json"), encoding="utf-8") as f:
+            rows = json.load(f)["found"]["selections"]
+        self.assertEqual({r["test_files"]: (r["cases"], r["load_edited_module"]) for r in rows}, {n: row[:2] for n, row in v.LIGHT.selections.items()})
 
 
 class Statistics(unittest.TestCase):
@@ -385,7 +416,13 @@ class Conditions(Case):
         if host["os"] == "linux":
             host.update(power_source=None, power_mode=governor)
         for a in m["attempts"]:
-            self.change(home, m, a["number"], lambda r: (r.update(schema=OLD_RESULT), r["environment"].update(host=dict(host))))
+            self.change(home, m, a["number"], lambda r: (r.update(schema=OLD_RESULT), r["environment"].update(host=dict(host)), about(r, LIGHT)))
+
+    def light(self, home, m):
+        """The same set as the present tool made it with the first project."""
+        m["schema"] = v.LIGHT_SCHEMA
+        for a in m["attempts"]:
+            self.change(home, m, a["number"], lambda r: about(r, LIGHT))
 
     def test_every_run_needs_mains_power_and_no_low_power_mode(self):
         for n, (when, edit, pattern) in enumerate([
@@ -712,7 +749,7 @@ class Conditions(Case):
                         self.change(home, m, n, lambda r: r.update(schema=RESULT if schema != v.SCHEMA else OLD_RESULT))
                     self.assertProblem(home, "attempt 4.schema is not an allowed value")
                 # The same set under another name.
-                for other in v.OLD_SCHEMAS + (v.SCHEMA, "redline.validation/4", "redline.validation/", None, [], 3):
+                for other in v.OLD_SCHEMAS + (v.SCHEMA, "redline.validation/5", "redline.validation/", None, [], 3):
                     home, m = make(next(number))
                     if schema != v.SCHEMA:
                         self.older(home, m, schema)
@@ -723,12 +760,46 @@ class Conditions(Case):
 
     def test_an_old_and_a_new_set_are_not_compared(self):
         a, _ = self.build("mix", label="mac-a")
-        b, m = self.build("mix", label="other")
-        self.older(b, m)
-        self.assertEqual(v.read_set(b)[2], [])
-        for pair in ((a, b), (b, a)):
-            with self.assertRaisesRegex(v.Stop, "do not have the same workload$"):
-                v.compare(*pair)
+        for n, age in enumerate((self.older, self.light)):
+            b, m = self.build("mix", label="other-%d" % n)
+            age(b, m)
+            self.assertEqual(v.read_set(b)[2], [])
+            for pair in ((a, b), (b, a)):
+                with self.assertRaisesRegex(v.Stop, "do not have the same workload$"):
+                    v.compare(*pair)
+
+    def test_each_schema_is_about_one_project_and_refuses_every_part_of_the_other(self):
+        ages = [(schema, lambda home, m, schema=schema: self.older(home, m, schema)) for schema in v.OLD_SCHEMAS] + [(v.LIGHT_SCHEMA, self.light), (v.SCHEMA, lambda home, m: None)]
+        number = itertools.count(1)
+        for schema, age in ages:
+            ours, other = (PROJECT, LIGHT) if schema == v.SCHEMA else (LIGHT, PROJECT)
+            home, m = self.build(number=next(number))
+            age(home, m)
+            self.assertEqual((m["schema"], v.read_set(home)[2]), (schema, []))
+            row, = v.analyse(home)["selections"]
+            self.assertEqual((row["cases"], row["load_edited_module"]), ours.selections[15][:2])
+            for part, said in (("commit", "another fixture"), ("packages", "another fixture"), ("selections", "another selection of test files"), ("bundle", "another bundle"), ("one_file", "other tests for the edited module"), (None, "another fixture")):
+                home, m = self.build(number=next(number))
+                age(home, m)
+                self.change(home, m, 2, lambda r: about(r, ours._replace(**{part: getattr(other, part)}) if part else other))
+                self.assertProblem(home, "attempt 2: " + said)
+            # Every run is of the other project, so the set agrees with itself.
+            home, m = self.build(number=next(number))
+            age(home, m)
+            for n in range(1, 6):
+                self.change(home, m, n, lambda r: about(r, other))
+            self.assertProblem(home, "attempt 5: another fixture")
+
+    def test_a_set_does_not_change_its_project_with_its_schema(self):
+        home, m = self.build(number=1)
+        m["schema"] = v.LIGHT_SCHEMA
+        self.manifest(home, m)
+        self.assertProblem(home, "another fixture")
+        home, m = self.build(number=2)
+        self.light(home, m)
+        m["schema"] = v.SCHEMA
+        self.manifest(home, m)
+        self.assertProblem(home, "another fixture")
 
 
 class Privacy(Case):
@@ -1043,6 +1114,8 @@ def idle(count=[0]):
 
 
 os.getloadavg = idle
+# The results that are replayed are published ones, so this program's own project is theirs.
+SELECTIONS, COMMIT, PACKAGES, BUNDLE, ONE_FILE = LIGHT
 private_words = set  # CI's user is called "runner", which is no secret.
 virtual_and_container = lambda: (False, False)
 

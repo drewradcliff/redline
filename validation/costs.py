@@ -265,7 +265,7 @@ def coverage(work, inputs):
     tree, order = generated_worktree(work, inputs), selection()
     out = os.path.join(work, "coverage")
     sample, report = c.run(TEST + inputs.files("generated", order + [ENTRY_TEST]), tree, extra=dict(tool_environment(work), NODE_V8_COVERAGE=out))
-    require(sample["exit_status"] == 0 and totals(report).get("pass") == 7792, "the tests do not all pass under coverage")
+    require(sample["exit_status"] == 0 and totals(report).get("pass") == v.SELECTIONS[400][0] + 1, "the tests do not all pass under coverage")
     found = {}
     for path in glob.glob(os.path.join(out, "*.json")):
         with open(path, encoding="utf-8") as f:

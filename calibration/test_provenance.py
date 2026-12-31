@@ -357,8 +357,9 @@ def build_template(place):
         write(at.at(path), text)
     # The small project has other related test files than the real one.
     small = known_errors.read(at.at("validation/validate.py"))
-    assert small.count(p.v.SELECTIONS[60][2]) == 1
-    write(at.at("validation/validate.py"), small.replace(p.v.SELECTIONS[60][2], hashlib.sha256("".join(path + "\n" for path in RELATED).encode()).hexdigest()))
+    line = '\n    60: (%d, %d, "%%s")' % p.v.SELECTIONS[60][:2]
+    assert small.count(line % p.v.SELECTIONS[60][2]) == 1
+    write(at.at("validation/validate.py"), small.replace(line % p.v.SELECTIONS[60][2], line % hashlib.sha256("".join(path + "\n" for path in RELATED).encode()).hexdigest()))
     pins, held_out = c.load("references.json"), c.load("held-out.json")
     for ref in pins["references"] + [held_out["reference"]]:
         home = os.path.join(place, "origin", ref["name"])

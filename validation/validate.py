@@ -47,12 +47,15 @@ LOCAL = os.path.join(ROOT, "results", "validation")
 BINARY = os.path.join(ROOT, "build", "redline")
 # The files of this repository that decide what a set measures. This program loads no other.
 INPUTS = ("src", "package.blood", "Makefile", "scripts", "validation/validate.py")
-SCHEMA = "redline.validation/3"
+SCHEMA = "redline.validation/4"
 # Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
 FIRST_SCHEMA = "redline.validation/1"
 # Sets whose Redline still named the governor of Linux as its power mode, and no source.
 GOVERNOR_SCHEMA = "redline.validation/2"
 OLD_SCHEMAS = (FIRST_SCHEMA, GOVERNOR_SCHEMA)
+# Sets of the present form, but still of the first generated project, whose tests load little.
+LIGHT_SCHEMA = "redline.validation/3"
+LIGHT_SCHEMAS = OLD_SCHEMAS + (LIGHT_SCHEMA,)
 # What `redline doctor` has to call its report. Before this one, it had another meaning of the power mode.
 DOCTOR = "redline.doctor/2"
 
@@ -78,6 +81,7 @@ WAIT_SLACK_S = 1
 FORMLESS = "run %d gave no result of the form that this set needs"
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
+# These are for SCHEMA. A test compares them with the source, and timing.py reads three of them as literals.
 SELECTIONS = {
     1: (44, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
     5: (159, 5, "927753183bcb15515373abccbd7c985e5db21be7590673c50635708da88d74ab"),
@@ -88,6 +92,23 @@ SELECTIONS = {
 COMMIT = "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e"
 PACKAGES = "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09"
 BUNDLE = "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+# The cases of the edited module's own test file, and how many fail before the logic is fixed.
+ONE_FILE = (44, 8)
+Fixture = collections.namedtuple("Fixture", "selections commit packages bundle one_file")
+# The same for LIGHT_SCHEMAS. This is history: it never changes, whatever becomes of the project.
+LIGHT = Fixture(
+    selections={
+        1: (44, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
+        5: (159, 5, "927753183bcb15515373abccbd7c985e5db21be7590673c50635708da88d74ab"),
+        15: (473, 15, "881da895f26f55fff580c99d2b0b220d6e2077b92d223018db69beeda79033ec"),
+        60: (1434, 60, "219ed8024d1eb7794302612a2da4b65b5e55c9f5afb0f8d38c05171ab4e4dbc6"),
+        400: (7791, 85, "640e6ce36634791f60b83ed0ce1030529b3820e33926a52f3d7534b0231908f8"),
+    },
+    commit="9a2144a5f2c59d815f6ec2c11dbed3d5530e156e",
+    packages="f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09",
+    bundle="b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb",
+    one_file=(44, 8),
+)
 TOOLS = {"typescript": "7.1.2", "node": "24.24.0", "esbuild": "0.28.2"}
 STEPS = [("create-worktree", "worktree_add"), ("find-code", "search"), ("change-type", "edit"), ("typecheck-broken", "typecheck"), ("fix-type", "edit"),
          ("typecheck-fixed", "typecheck"), ("test-one-broken", "test"), ("fix-logic", "edit"), ("test-one-fixed", "test"), ("test-related", "test"),
@@ -168,7 +189,7 @@ MANIFEST = {
     "plan": [PLANNED], "attempts": [ATTEMPT], "state": re.compile("in_progress|complete|void"), "void_reason": Maybe(WORDS),
 }
 # For each schema of a set: its manifest, and the only kind of result that may be in it.
-FORMS = {SCHEMA: (MANIFEST, RESULT)}
+FORMS = {SCHEMA: (MANIFEST, RESULT), LIGHT_SCHEMA: (dict(MANIFEST, schema=re.compile(re.escape(LIGHT_SCHEMA))), RESULT)}
 for old, seen in ((FIRST_SCHEMA, FIRST_CONDITIONS), (GOVERNOR_SCHEMA, GOVERNOR_CONDITIONS)):
     FORMS[old] = dict(MANIFEST, schema=re.compile(re.escape(old)), attempts=[dict(ATTEMPT, before=seen, after=seen)]), OLD_RESULT
 
@@ -237,23 +258,29 @@ def center_and_spread(run_medians):
 
 # --- Checking one result and one set ----------------------------------------------------------------
 
-def result_problems(result, files, protocol):
-    """Why `result` is not a finished run of the expected workload."""
+def fixture_of(schema):
+    """The generated project that a set of this schema is about. Its manifest decides, never its results:
+    a set about another project is refused, and not read as one of that project."""
+    return LIGHT if schema in LIGHT_SCHEMAS else Fixture(SELECTIONS, COMMIT, PACKAGES, BUNDLE, ONE_FILE)
+
+
+def result_problems(result, files, protocol, fixture):
+    """Why `result` is not a finished run of the expected workload with `fixture`."""
     out = []
 
     def need(ok, what):
         if not ok:
             out.append(what)
-    cases, loading, digest = SELECTIONS[files]
+    cases, loading, digest = fixture.selections[files]
     related, config = result["tests"]["related"], result["configuration"]
     need(result["status"] == "completed", "it did not complete")
     need(result["workload"] == {"name": "typescript-edit-and-verify", "experimental": True, "version": None, "activity": "continuous"}, "another workload")
     need((config["warmup_iterations"], config["iterations"], config["concurrency"]) == (protocol["warmup"], protocol["iterations"], 1), "another configuration")
-    need((result["fixture"]["commit"], result["fixture"]["packages_sha256"]) == (COMMIT, PACKAGES), "another fixture")
+    need((result["fixture"]["commit"], result["fixture"]["packages_sha256"]) == (fixture.commit, fixture.packages), "another fixture")
     need((related["files"], related["cases"], related["loading_edited_module"], related["sha256"]) == (files, cases, loading, digest), "another selection of test files")
     need(len(related["paths"]) == files and hashlib.sha256("".join(p + "\n" for p in related["paths"]).encode()).hexdigest() == digest, "the test paths do not have the recorded digest")
-    need((result["tests"]["one_cases"], result["tests"]["one_expected_failures"]) == (44, 8), "other tests for the edited module")
-    need(result["bundle"]["sha256"] == BUNDLE, "another bundle")
+    need((result["tests"]["one_cases"], result["tests"]["one_expected_failures"]) == fixture.one_file, "other tests for the edited module")
+    need(result["bundle"]["sha256"] == fixture.bundle, "another bundle")
     need({t["name"]: t["version"] for t in result["tools"]} == TOOLS and all(t["state"] == "ready" for t in result["tools"]) and len(result["tools"]) == len(TOOLS), "other tools")
     need(result["parallelism"]["profile"] == "default" and all(t["requested"] is None for t in result["parallelism"]["tools"]), "a tool's parallelism was set")
     rows = result["iterations"]
@@ -466,7 +493,8 @@ def read_set(directory):
         return None, {}, ["manifest.json cannot be read: %s" % type(e).__name__]
     # A schema that is not known is refused as a wrong one of the present form.
     schema = manifest.get("schema") if isinstance(manifest, dict) else None
-    form, expected = FORMS[schema if schema in OLD_SCHEMAS else SCHEMA]
+    form, expected = FORMS[schema if schema in LIGHT_SCHEMAS else SCHEMA]
+    fixture = fixture_of(schema)
     wrong = mismatch(manifest, form, "manifest")
     if wrong:
         return None, {}, [wrong]
@@ -520,10 +548,10 @@ def read_set(directory):
         if wrong:
             problems.append(wrong)
             continue
-        if a["test_files"] not in SELECTIONS:
+        if a["test_files"] not in fixture.selections:
             problems.append("%s: an unknown number of test files" % what)
             continue
-        wrong = result_problems(result, a["test_files"], protocol)
+        wrong = result_problems(result, a["test_files"], protocol, fixture)
         if a["state"] == "completed":
             problems += ["%s: %s" % (what, w) for w in wrong]
             if a["exit_status"] != 0:
@@ -614,13 +642,14 @@ def describe(results):
 
 def analyse(directory):
     manifest, results = trusted(directory)
+    selections = fixture_of(manifest["schema"]).selections
     out = {"set": manifest["set"], "kind": manifest["kind"], "purpose": manifest["purpose"], "state": manifest["state"], "void_reason": manifest["void_reason"],
            "machine": manifest["machine"], "source": manifest["source"], "attempts": len(manifest["attempts"]), "planned": len(manifest["plan"]),
            "conditions": [{"number": a["number"], "test_files": a["test_files"], "load_before": a["before"]["load_average"], "waited_s": a["waited_s"], "cpu_s": number(a["cpu_ns"] / 1e9),
                            "wall_s": number(a["wall_ns"] / 1e9), "other_cpu_percent": a["other_cpu_percent"]} for a in manifest["attempts"]]}
     done = [a for a in manifest["attempts"] if a["state"] == "completed"]
     by_size = collections.OrderedDict((n, [results[a["number"]] for a in done if a["test_files"] == n]) for n in SIZES)
-    out["selections"] = [{"test_files": n, "cases": SELECTIONS[n][0], "load_edited_module": SELECTIONS[n][1], "runs": len(rs), "measures": describe(rs)} for n, rs in by_size.items() if rs]
+    out["selections"] = [{"test_files": n, "cases": selections[n][0], "load_edited_module": selections[n][1], "runs": len(rs), "measures": describe(rs)} for n, rs in by_size.items() if rs]
     if manifest["kind"] == "repeat":
         passes = None
         if manifest["state"] == "complete" and manifest["purpose"] == "acceptance":

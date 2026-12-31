@@ -103,8 +103,8 @@ def build_template(place):
         recorded = {(s["project"], s["chosen"]): s for s in json.load(f)["selections"]}["generated", "workload"]
     of = lambda n: m.h.paths_sha256([f["path"] for f in recorded["files"][:n]])
     validate = at.at("validation/validate.py")
-    replace(validate, (START, SIMULATED % (CONDITIONS,) + START), (v.COMMIT, recorded["commit"]), (v.PACKAGES, PACKAGES),
-            *[("%d: (%d, %d, \"%s\")" % (n, v.SELECTIONS[n][0], v.SELECTIONS[n][1], of(n) if n == 60 else v.SELECTIONS[n][2]), "%d: (%d, %d, \"%s\")" % (n, n, n, of(n))) for n in m.SIZES])
+    replace(validate, (START, SIMULATED % (CONDITIONS,) + START), ('\nCOMMIT = "%s"' % v.COMMIT, '\nCOMMIT = "%s"' % recorded["commit"]), ('\nPACKAGES = "%s"' % v.PACKAGES, '\nPACKAGES = "%s"' % PACKAGES),
+            *[("\n    %d: (%d, %d, \"%s\")" % (n, v.SELECTIONS[n][0], v.SELECTIONS[n][1], of(n) if n == 60 else v.SELECTIONS[n][2]), "\n    %d: (%d, %d, \"%s\")" % (n, n, n, of(n))) for n in m.SIZES])
     shutil.copy(os.path.join(HERE, "timing.py"), at.at("validation/timing.py"))
     edited = "export function costOfImportedAlbum(item: ImportedAlbum, depth = 1, tagWeight = 1): number {\n  let cost = item.tags.length * tagWeight + depth;\n  return cost;\n}\n"
     replace(at.at("validation/timing.py"), ("MACHINES = {\n", "MACHINES = {\n    \"stand-in\": %r,\n" % MACHINE), (m.EDITED_BLOB, git_blob(edited)))

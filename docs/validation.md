@@ -76,17 +76,18 @@ The power source comes from the mains adapter's own entry, and from USB only whe
 - The same doctor with the reading before the first run. **So a change between two good modes while the tool waits for run 1 makes the set void.**
 - Every run's result with the reading after that run.
 
-#### What changed with the third schema
+#### What changed with each schema
 
-New sets are `redline.validation/3`, and hold only results of `redline.experimental.typescript/1`. In those, `power_mode` means the same on both systems. Before, Redline called Linux's governor the mode and named no source there.
+New sets are `redline.validation/4`, and hold only results of `redline.experimental.typescript/1`. In those, `power_mode` means the same on both systems. Before, Redline called Linux's governor the mode and named no source there.
 
-| Set | Results in it | Redline's own reading on Linux |
-|---|---|---|
-| `redline.validation/1` | `redline.experimental.typescript/0` only | No place for Linux's settings, so none from Linux can be valid |
-| `redline.validation/2` | `redline.experimental.typescript/0` only | The governor as the mode, and no source |
-| `redline.validation/3` | `redline.experimental.typescript/1` only | As above: normalized, and it has to agree |
+| Set | Results in it | Redline's own reading on Linux | Generated project |
+|---|---|---|---|
+| `redline.validation/1` | `redline.experimental.typescript/0` only | No place for Linux's settings, so none from Linux can be valid | The first, whose tests load little |
+| `redline.validation/2` | `redline.experimental.typescript/0` only | The governor as the mode, and no source | The first |
+| `redline.validation/3` | `redline.experimental.typescript/1` only | As above: normalized, and it has to agree | The first |
+| `redline.validation/4` | `redline.experimental.typescript/1` only | The same | The one that this source generates |
 
-The older two are read exactly as before, and nothing makes them anew. No set passes under another schema than its own. An old and a new set are never compared, because their sources and results differ. The checks of sets from a Mac are the same in all three.
+The older three are read exactly as before, and nothing makes them anew. **The schema alone says which project a set is about**, and `validate.py` keeps the pins of the first one as history, apart from the present ones. A set with results of the other project is refused, whole or in part. No set passes under another schema than its own. An old and a new set are never compared, because their sources and workloads differ. The checks of sets from a Mac are the same in all four.
 
 The three sets of 2026-12-26 were checked again this way, unchanged, and pass.
 
