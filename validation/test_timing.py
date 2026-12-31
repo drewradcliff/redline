@@ -67,7 +67,7 @@ def conditions():
 
 
 """
-LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "battery": True}
+LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "platform_profile_unreadable": False, "battery": True}
 CONDITIONS = {"load_average": 0.1, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None, "linux_power": LINUX if t.HOST["os"] == "linux" else None}
 MACHINE = {"role": "decides", "os": t.HOST["os"], "architecture": t.HOST["architecture"], "cpu_model": t.HOST["cpu_model"], "logical_cpus": 4, "memory_bytes": 1}
 PINS = """    Pin {
@@ -775,6 +775,32 @@ class Void(Real):
         self.each([None], check)
 
 
+class LinuxPower(unittest.TestCase):
+    """What Redline's doctor says about power counts here as in a validation set, without an operator's word."""
+    HOST = dict(t.HOST, os="linux", architecture="x86_64", cpu_model="Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz", power_source="ac", power_mode="normal")
+    STATE = dict(CONDITIONS, linux_power=LINUX)
+
+    def machine(self, **power):
+        return {"label": "thinkpad", "host": dict(self.HOST, **power), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
+
+    def test_the_machine(self):
+        self.assertEqual(m.machine_problems("thinkpad", self.machine()), [])
+        for power, why in (({"power_source": None}, "its power source is unknown"), ({"power_source": "battery"}, "it is on battery"), ({"power_mode": None}, "whether it is in a low power mode is unknown"),
+                           ({"power_mode": "low_power"}, "it is in low power mode"), ({"power_mode": "powersave"}, "its power mode is not a known one")):
+            self.assertEqual(m.machine_problems("thinkpad", self.machine(**power)), [why])
+
+    def test_the_first_command(self):
+        a = {"number": 1, "waited_s": 0.0, "started_at": "2026-01-01T00:00:00.0Z", "ended_at": "2026-01-01T00:00:01.0Z", "checked_at": "2026-01-01T00:00:01.0Z", "wall_ns": 10**9, "user_cpu_ns": 1, "system_cpu_ns": 1, "before": self.STATE, "after": self.STATE}
+
+        def found(attempt, **power):
+            return m.condition_problems({"machine": self.machine(**power), "protocol": m.protocol(4), "created_at": "2026-01-01T00:00:00.0Z", "attempts": [attempt]}, attempt)
+        self.assertEqual(found(a), [])
+        self.assertEqual(found(a, power_mode="high_power"), ["before it ran: `redline doctor` saw another power mode"])
+        self.assertEqual(found(a, power_source=None), ["before it ran: `redline doctor` saw another power source"])
+        unreadable = dict(self.STATE, linux_power=dict(LINUX, platform_profile_unreadable=True))
+        self.assertEqual(found(dict(a, after=unreadable)), ["after it ran: the power mode does not follow from Linux's settings"])
+
+
 class Refused(Real):
     def test_nothing_starts_where_no_session_can_come_from(self):
         cases = [
@@ -783,6 +809,8 @@ class Refused(Real):
             ("echo '# x' >> validation/timing.py", {}, "not the commit's"), ("rm build/built-from.json", {}, "use `make part-c-session`"), ("make -s build BLOOD=.toolchain/blood-0.0.22/blood", {}, "use `make part-c-session`"),
             ("true", {"CI": "1"}, "it is a CI machine"), ("true", {"machine": "mac-m4"}, "it is not mac-m4: other "), ("true", {"machine": "thinkpad"}, "it is not thinkpad: other "),
             ("touch ../virtual", {}, "it is a virtual machine"), ("touch ../battery", {}, "it is on battery"),
+            # There each has its own reader of the power.
+            *[("touch ../battery", {}, "`redline doctor` saw another power source")] * (t.HOST["os"] == "linux"),
             ("echo x >> .toolchain/calibration/element-web/node_modules/.pnpm/dep@1/node_modules/dep/unread.js", {}, "not the pinned ones"), ("rm -r .toolchain/calibration/element-web*", {}, "element-web is not installed"),
         ]
 

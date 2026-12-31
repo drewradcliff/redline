@@ -16,7 +16,7 @@ Tested on macOS 27.2.1, Apple M4. "Works" means Redline or a probe exercised it 
 | JSON | Works | `@derive(std.Json)`, including reading a result back |
 | Arguments | Works | `@derive(cli.Command)` provides subcommands, help, version and errors |
 | Tests | Works | Property tests, replaceable services and cached results |
-| CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset` and `/proc` |
+| CPU count, memory, power | Partial | No single API. Redline reads `sysctl`, `pmset`, `/proc` and `/sys` |
 | Child CPU time and memory | Read | `std.perf.wait4_rusage` exists, but `run_status` does not report either. Requested in [#5068](https://github.com/anomalyco/blood/issues/5068) |
 | Concurrency | Read | `scope`, `fork`, `race` and `PoolTasks`, for milestone 3 |
 | Building on Linux | Works | All checks pass on Ubuntu 24.04, x86-64 and ARM64. A user also reported x86-64 working with Clang 19 |

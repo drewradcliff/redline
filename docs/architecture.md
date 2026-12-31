@@ -45,7 +45,7 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 
 **A command that should fail must fail exactly as expected.** `exec.Tool.run_expecting` accepts one exit status and nothing else, so a type checker that wrongly passes, or crashes, is a failure. The status alone is not proof, so a workload must check the output too.
 
-**System facts come from standard tools and `/proc`,** not foreign function calls. This keeps the package free of unsafe code, and the parsers are tested on both systems' output from either one.
+**System facts come from standard tools, `/proc` and `/sys`,** not foreign function calls. This keeps the package free of unsafe code, and the parsers are tested on both systems' output from either one. The reader of Linux's power settings takes the directory to read as an argument, for tests with made-up files. The program always passes `/sys`, and nothing at run time can change that.
 
 **Failure stops the run.** The workload is deterministic, so a failure means something is broken; continuing would only produce more suspect samples. If cleaning up then fails too, the result says so in a warning, and the first failure stays the reason.
 

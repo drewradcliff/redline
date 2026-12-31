@@ -50,6 +50,8 @@ Both references are covered in full: Playwright's one `node_modules` and element
 
 **That digest has to be the pinned one, before anything is timed and again after the last run.** `installed_sha256` in `calibration/references.json` has it for each reference and each of macOS ARM64, Linux x86-64 and Linux ARM64 with glibc. Packages that were wrong all along are refused too, and so is a pin that is missing, malformed or for another platform. `accept` checks the same. The stamp that an installation leaves only says whether to download again. A result then says `"basis": "pinned"` and for which platform.
 
+**`host` is what `redline doctor` said, so on Linux the meaning of its power mode follows from the Redline that was built, and not from the date or the schema of the result.** The recorded commit shows which that was: if its `src/doctor.blood` names `redline.doctor/2`, the mode is `normal`, `low_power`, `high_power` or null, and there is a power source where one is known. If it names `redline.doctor/1`, the mode is the governor and the source is always null, so a missing warning about low power says nothing. A result that does not record where it comes from does not show which it is. No schema here changed for that, because every published result is from the Mac, where both mean what they did.
+
 Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. `redline.calibration/4` has pinned packages, but not [what the tests load](#what-the-tests-load). `redline.calibration/5` has how many scripts they load, but not their size or what runs of them. It is still shown, with "missing evidence" for the size. `redline.calibration/6` has the sizes, but not [the runs without a case](#before-the-first-case), what test files share and the transformations. Part C is the same in it, because no limit is about those. None of these has been published.
 
 #### How the pins are made
@@ -398,7 +400,7 @@ No session replaces another, nothing is written through a link, and a complete s
 
 `evaluate` also requires that the session is complete, is the Mac's, is the only complete one of its kind, and is about the projects, packages, tools and outcomes that are pinned now. Its commit must be in the history of this checkout. Every earlier session has to be here, and no other file of the same name may differ. **Otherwise the three lines stay "missing evidence".** It prints the ten lines and enforces none: `make calibrate` does not read sessions, and enforcement still comes [with the heavier tests](design-test-cost.md#evaluation-mode-first).
 
-The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a session uses [the validation tool's own reading of power](validation.md#on-linux), not the one that [has yet to be corrected in Redline](design-test-cost.md#order-of-work), and it is refused when a fact about power cannot be read. It lists no processes there, so it does not depend on that either.
+The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a session uses [the validation tool's own reading of power](validation.md#how-the-conditions-are-checked). Redline's has to agree with it before the session and before the first command, and the session is refused when a fact about power cannot be read. It lists no processes there, so it does not depend on that either.
 
 ### What a session cannot show
 

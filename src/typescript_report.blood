@@ -2,8 +2,9 @@
 /// takes it for a result of a finished workload, and the Git workload's document stays as it is.
 namespace redline.typescript_report
 
-/// The number after the slash stays 0 while the format may still change without notice.
-pub const SCHEMA: str = "redline.experimental.typescript/0"
+/// The format may still change without notice. The number says which one this is, not that the workload
+/// is finished: its version stays null.
+pub const SCHEMA: str = "redline.experimental.typescript/1"
 
 @derive(Eq, Show, std.Json)
 pub struct Result {

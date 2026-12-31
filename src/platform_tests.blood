@@ -38,6 +38,68 @@ test "power state" {
     assert redline.platform.parse_pmset_source("Now drawing from 'Battery Power'\n") == .Some("battery")
 }
 
+/// `validation/testdata/linux-power.json`, which says how to read it. `validation/test_validate.py`
+/// tests its own reader with the same cases.
+@derive(std.Json)
+struct Fixture { about: str, links: Map<str, str>, files: Map<str, str>, evidence: std.json.Value, cases: Vec<Case> }
+
+@derive(std.Json)
+struct Case {
+    name: str
+    source: Option<str>
+    mode: Option<str>
+    without: Vec<str> = []
+    links: Map<str, str> = Map.new<str, str>()
+    files: Map<str, str> = Map.new<str, str>()
+    empty: Vec<str> = []
+    unreadable: Vec<str> = []
+    /// What `validate.py` has to record besides. Redline publishes none of it.
+    evidence: Option<std.json.Value> = .None
+}
+
+/// Lays out below `root` what `c` describes, as Linux does below `/sys`.
+priv fn lay_out(root: str, f: Fixture, c: Case) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let links: Map<str, str> = Map.new<str, str>()
+    let files: Map<str, str> = Map.new<str, str>()
+    for path in f.links.keys_view() { if !left_out(c, path) { links.insert(path.clone(), f.links.lookup(path) ?? "") } }
+    for path in f.files.keys_view() { if !left_out(c, path) { files.insert(path.clone(), f.files.lookup(path) ?? "") } }
+    for path in c.links.keys_view() { links.insert(path.clone(), c.links.lookup(path) ?? "") }
+    for path in c.files.keys_view() { files.insert(path.clone(), c.files.lookup(path) ?? "") }
+    for path in c.unreadable {
+        files.remove(path)
+        std.sys.Fs.make_dir_all(std.path.join(root, path))?
+    }
+    for path in c.empty { std.sys.Fs.make_dir_all(std.path.join(root, path))? }
+    for path in files.keys_view() { redline.fixture.write_plain(placed(root, path)?, "${files.lookup(path) ?? ""}\n")? }
+    for path in links.keys_view() { std.sys.Fs.symlink(links.lookup(path) ?? "", placed(root, path)?)? }
+}
+
+priv fn left_out(c: Case, path: str) -> bool {
+    for gone in c.without { if path == gone || path.starts_with("$gone/") { return true } }
+    false
+}
+
+/// Where `path` is below `root`, after making the directory for it.
+priv fn placed(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = std.path.join(root, path)
+    std.sys.Fs.make_dir_all(std.path.parent(at) ?? root)?
+    at
+}
+
+test "Linux's power, from made-up files" {
+    provide { std.sys.Host } {
+        let fixture = std.json.decode<Fixture>(std.sys.Fs.read_text("validation/testdata/linux-power.json")?)?
+        assert fixture.cases.len() >= 100
+        for c in fixture.cases {
+            let dir = std.r#test.TempDir.with_prefix("redline-power-")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            lay_out(dir.path(), fixture, c)?
+            let got = redline.platform.linux_power(dir.path())
+            std.r#test.assert_eq(c.name, got, redline.platform.Power { source: c.source.clone(), mode: c.mode.clone() })
+        }
+    }
+}
+
 test "file system type on macOS" {
     let df = "Filesystem   1024-blocks      Used Available Capacity  Mounted on\n/dev/disk3s5   239362496 179577728  35244968    84%    /System/Volumes/Data\n"
     let .Some(v) = redline.platform.parse_df(df) else { assert false; return }
@@ -68,10 +130,18 @@ test "Git versions" {
     assert !redline.platform.git_supported("2.31.9") && !redline.platform.git_supported("nonsense")
 }
 
+priv fn one_of(word: str, words: [str]) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
 test "this machine answers the basics" {
     provide { std.sys.Host } {
         let h = redline.platform.host()
         assert h.logical_cpus is .Some(_) && h.memory_bytes is .Some(_) && h.architecture is .Some(_)
+        // Whatever this system calls them, only Redline's own words come out.
+        assert h.power_mode is .None || one_of(h.power_mode ?? "", ["normal", "low_power", "high_power"])
+        assert h.power_source is .None || one_of(h.power_source ?? "", ["ac", "battery"])
         assert redline.platform.storage(std.sys.temp_dir()).filesystem is .Some(_)
         assert redline.platform.load_average() is .Some(_)
         assert redline.platform.git(.None) is .Some(_)

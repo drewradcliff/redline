@@ -47,9 +47,14 @@ LOCAL = os.path.join(ROOT, "results", "validation")
 BINARY = os.path.join(ROOT, "build", "redline")
 # The files of this repository that decide what a set measures. This program loads no other.
 INPUTS = ("src", "package.blood", "Makefile", "scripts", "validation/validate.py")
-SCHEMA = "redline.validation/2"
+SCHEMA = "redline.validation/3"
 # Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
 FIRST_SCHEMA = "redline.validation/1"
+# Sets whose Redline still named the governor of Linux as its power mode, and no source.
+GOVERNOR_SCHEMA = "redline.validation/2"
+OLD_SCHEMAS = (FIRST_SCHEMA, GOVERNOR_SCHEMA)
+# What `redline doctor` has to call its report. Before this one, it had another meaning of the power mode.
+DOCTOR = "redline.doctor/2"
 
 # The protocol. docs/validation.md declares every number here, and a test compares the two.
 SIZES = (1, 5, 15, 60, 400)
@@ -69,6 +74,8 @@ CLOCK_SLACK_S = 5
 # The only power modes that are known not to be low-power. `linux_mode` gives the same names.
 POWER_MODES = ("normal", "high_power")
 WAIT_SLACK_S = 1
+# Why a set ends after a run that succeeded, but whose result is malformed or of another schema.
+FORMLESS = "run %d gave no result of the form that this set needs"
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
 SELECTIONS = {
@@ -115,7 +122,7 @@ HOST = {"os": re.compile("macos|linux"), "os_version": Maybe(WORDS), "kernel_ver
         "logical_cpus": Maybe(WHOLE), "performance_cpus": Maybe(WHOLE), "efficiency_cpus": Maybe(WHOLE), "memory_bytes": Maybe(WHOLE),
         "power_mode": Maybe(WORDS), "power_source": Maybe(re.compile("ac|battery"))}
 RESULT = {
-    "schema": re.compile(r"redline\.experimental\.typescript/0"), "redline_version": WORDS, "status": re.compile("completed|failed|interrupted"), "started_at": TIME,
+    "schema": re.compile(r"redline\.experimental\.typescript/1"), "redline_version": WORDS, "status": re.compile("completed|failed|interrupted"), "started_at": TIME,
     "workload": {"name": WORDS, "experimental": BOOLEAN, "version": Maybe(WHOLE), "activity": WORDS},
     "configuration": {"iterations": WHOLE, "warmup_iterations": WHOLE, "concurrency": WHOLE, "cache_state": WORDS, "command_timeout_ms": WHOLE},
     "fixture": {"commit": GIT_ID, "packages_sha256": SHA256, "shape": {k: WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
@@ -138,9 +145,16 @@ RESULT = {
     "resources": [{"step": WORDS, "cpu_time_ns": Maybe(WHOLE), "cpus_kept_busy": Maybe(NUMBER), "peak_rss_bytes": Maybe(WHOLE)}],
     "warnings": [SENTENCE],
 }
-# What Linux says about its power mode, each the same on every CPU or null. See `linux_mode`.
-LINUX_POWER = {"driver": Maybe(WORDS), "governor": Maybe(WORDS), "energy_preference": Maybe(WORDS), "platform_profile": Maybe(WORDS), "battery": Maybe(BOOLEAN)}
+OLD_RESULT = dict(RESULT, schema=re.compile(r"redline\.experimental\.typescript/0"))
+# What Linux says about its power, each the same on every CPU or null. See `linux_mode`. A machine may
+# have no platform profile. One that is there and could not be read is null too, and says so.
+GOVERNOR_POWER = {"driver": Maybe(WORDS), "governor": Maybe(WORDS), "energy_preference": Maybe(WORDS), "platform_profile": Maybe(WORDS), "battery": Maybe(BOOLEAN)}
+# A CPU frequency driver's name as the kernel's own are: one word. Every such name but two has the ordinary
+# rule, so no other text may pass for one. Sets of GOVERNOR_SCHEMA are still read without this.
+DRIVER = re.compile(r"[A-Za-z]([A-Za-z0-9_-]{0,30}[A-Za-z0-9])?")
+LINUX_POWER = dict(GOVERNOR_POWER, driver=Maybe(DRIVER), platform_profile_unreadable=BOOLEAN)
 FIRST_CONDITIONS = {"load_average": NUMBER, "power_source": Maybe(re.compile("ac|battery")), "power_mode": Maybe(WORDS), "speed_limit_percent": Maybe(WHOLE), "throttle_events": Maybe(WHOLE)}
+GOVERNOR_CONDITIONS = dict(FIRST_CONDITIONS, linux_power=Maybe(GOVERNOR_POWER))
 CONDITIONS = dict(FIRST_CONDITIONS, linux_power=Maybe(LINUX_POWER))
 PLANNED = {"number": WHOLE, "round": WHOLE, "test_files": WHOLE}
 ATTEMPT = dict(PLANNED, state=re.compile("completed|failed|interrupted"), file=re.compile(r"attempt-\d\d\.json"), sha256=SHA256, exit_status=WHOLE,
@@ -153,7 +167,10 @@ MANIFEST = {
     "machine": {"label": LABEL, "host": HOST, "model": Maybe(WORDS), "virtual": Maybe(BOOLEAN), "container": BOOLEAN, "shared_ci": BOOLEAN, "mains_stated_by_operator": BOOLEAN, "note": Maybe(WORDS)},
     "plan": [PLANNED], "attempts": [ATTEMPT], "state": re.compile("in_progress|complete|void"), "void_reason": Maybe(WORDS),
 }
-FIRST_MANIFEST = dict(MANIFEST, schema=re.compile(re.escape(FIRST_SCHEMA)), attempts=[dict(ATTEMPT, before=FIRST_CONDITIONS, after=FIRST_CONDITIONS)])
+# For each schema of a set: its manifest, and the only kind of result that may be in it.
+FORMS = {SCHEMA: (MANIFEST, RESULT)}
+for old, seen in ((FIRST_SCHEMA, FIRST_CONDITIONS), (GOVERNOR_SCHEMA, GOVERNOR_CONDITIONS)):
+    FORMS[old] = dict(MANIFEST, schema=re.compile(re.escape(old)), attempts=[dict(ATTEMPT, before=seen, after=seen)]), OLD_RESULT
 
 
 def mismatch(value, spec, at="document"):
@@ -298,7 +315,7 @@ def linux_mode(power):
     The governor alone does not tell. With a driver that lets the processor choose its speed,
     `powersave` is the ordinary governor and the energy preference decides. With any other driver,
     `powersave` holds the lowest speed."""
-    if power is None:
+    if power is None or power.get("platform_profile_unreadable"):
         return None
     if power["platform_profile"] in ("low-power", "quiet", "cool"):
         return "low_power"
@@ -331,9 +348,18 @@ def power_problems(state, stated):
     return out
 
 
+def doctor_problems(machine, state):
+    """Whether `redline doctor`, asked before the set, saw the power that this tool then saw. Only for
+    Linux, where each has its own reader."""
+    if machine["host"]["os"] != "linux":
+        return []
+    return ["`redline doctor` saw another power %s" % what for what in ("source", "mode") if machine["host"]["power_" + what] != state["power_" + what]]
+
+
 def condition_problems(manifest, a, result):
     """What the recorded evidence of one attempt shows against the protocol's conditions. The runner
     asks the same after every run, and ends the set as void, so an honest set never fails here."""
+    old = manifest.get("schema") in OLD_SCHEMAS
     out, host, protocol = [], manifest["machine"]["host"], manifest["protocol"]
 
     def need(ok, what):
@@ -344,8 +370,11 @@ def condition_problems(manifest, a, result):
         if host["os"] == "linux":
             linux = state.get("linux_power")
             need(linux is not None and linux_mode(linux) == state["power_mode"], "%s it ran: the power mode does not follow from Linux's settings" % when)
+            need(not (linux or {}).get("platform_profile_unreadable") or linux["platform_profile"] is None, "%s it ran: Linux's settings name a platform profile that could not be read" % when)
         else:
             need(state.get("linux_power") is None, "%s it ran: Linux's settings on another system" % when)
+    if a["number"] == 1 and not old:
+        out.extend("before it ran: %s" % p for p in doctor_problems(manifest["machine"], a["before"]))
     # Load. `quiet_below_load` itself is checked with the plan.
     need(a["before"]["load_average"] < protocol["quiet_below_load"], "it started on a busy machine")
     # Time.
@@ -371,21 +400,26 @@ def condition_problems(manifest, a, result):
     # Both read the load within a second. The kernel may update it once in between, which with every
     # CPU busy adds 8% of the number of CPUs.
     need(load is not None and cpus is not None and load < protocol["quiet_below_load"] + 0.08 * cpus, "Redline saw a busy machine, or did not see the load")
-    # Redline reads these at the end. On Linux it reports no power source, and the governor as mode.
-    need(seen["power_source"] == a["after"]["power_source"] or host["os"] == "linux" and seen["power_source"] is None, "Redline saw another power source")
-    mode = a["after"]["power_mode"] if host["os"] != "linux" else (a["after"].get("linux_power") or {}).get("governor")
+    # Redline reads these at the end. In the old sets it reported no power source on Linux, and the
+    # governor as mode.
+    named = old and host["os"] == "linux"
+    need(seen["power_source"] == a["after"]["power_source"] or named and seen["power_source"] is None, "Redline saw another power source")
+    mode = (a["after"].get("linux_power") or {}).get("governor") if named else a["after"]["power_mode"]
     need(mode is not None and seen["power_mode"] == mode, "Redline saw another power mode")
     return out
 
 
-def void_problem(manifest, broken):
+def void_problem(manifest, broken, formless=False):
     """Whether the reason that a void set gives follows from its attempts. `broken` says whether the
-    last one broke a condition. Without this, a finished set could be called void for its result."""
+    last one broke a condition, and `formless` whether its result does not have the set's form, which
+    `read_set` refuses anyway. Without this, a finished set could be called void for its result."""
     n, last = len(manifest["attempts"]), manifest["attempts"][-1] if manifest["attempts"] else None
     if last and last["state"] != "completed":
         allowed = ["run %d was interrupted" % n if last["state"] == "interrupted" else "run %d failed" % n]
     elif broken:
         allowed = ["power conditions changed during run %d" % n, "run %d did not keep to the conditions" % n]
+    elif formless:
+        allowed = [FORMLESS % n]
     elif n < len(manifest["plan"]):
         allowed = ["interrupted while waiting for run %d" % (n + 1), "the machine did not become quiet before run %d" % (n + 1), "power conditions changed before run %d" % (n + 1)]
     else:
@@ -430,8 +464,10 @@ def read_set(directory):
             manifest = parse(f.read())
     except (OSError, ValueError) as e:
         return None, {}, ["manifest.json cannot be read: %s" % type(e).__name__]
-    first = isinstance(manifest, dict) and manifest.get("schema") == FIRST_SCHEMA
-    wrong = mismatch(manifest, FIRST_MANIFEST if first else MANIFEST, "manifest")
+    # A schema that is not known is refused as a wrong one of the present form.
+    schema = manifest.get("schema") if isinstance(manifest, dict) else None
+    form, expected = FORMS[schema if schema in OLD_SCHEMAS else SCHEMA]
+    wrong = mismatch(manifest, form, "manifest")
     if wrong:
         return None, {}, [wrong]
     plan, attempts, protocol = manifest["plan"], manifest["attempts"], manifest["protocol"]
@@ -480,7 +516,7 @@ def read_set(directory):
         except ValueError:
             problems.append("%s: not a JSON document" % what)
             continue
-        wrong = mismatch(result, RESULT, what)
+        wrong = mismatch(result, expected, what)
         if wrong:
             problems.append(wrong)
             continue
@@ -505,7 +541,7 @@ def read_set(directory):
         else:
             problems += ["attempt %d: %s" % (a["number"], w) for w in wrong]
     if manifest["state"] == "void" and manifest["void_reason"] is not None:
-        problems += filter(None, [void_problem(manifest, broken)])
+        problems += filter(None, [void_problem(manifest, broken, bool(attempts) and attempts[-1]["number"] not in results)])
     if len(set(started)) != len(started):
         problems.append("two results started at the same moment")
     times = [t for r in results.values() for t in times_of(r)]
@@ -517,7 +553,7 @@ def read_set(directory):
     if any(h != machine for h in hosts):
         problems.append("the results are from different machines or systems")
     if manifest["purpose"] == "acceptance":
-        problems += ["not an acceptable machine: " + w for w in ineligible(manifest["machine"])]
+        problems += ["not an acceptable machine: " + w for w in ineligible(manifest["machine"], schema in OLD_SCHEMAS)]
         if manifest["source"]["changed_files"]:
             problems.append("the source had changes that are not in the recorded commit")
     return manifest, results, problems
@@ -660,8 +696,9 @@ def set_markdown(a):
         for s in a["selections"]:
             out += ["%d test files." % s["test_files"], "", "| Step | Run medians, ms, in order | Center | Spread | Limit | Spread within runs (MAD), ms |", "|---|---|---|---|---|---|"]
             for m in s["measures"]:
-                verdict = ("**pass**" if m["within_limit"] else "**FAIL**") if m["judged"] else ("short step" if m["within_limit"] else "short step: unsuitable for comparing machines")
-                out.append("| `%s` | %s | %s | %s | %s | %s |" % (m["measure"], " / ".join(ms(v) for v in m["run_medians_ns"]), ms(m["center_ns"]), percent(m["spread"]), verdict,
+                # One run shows no spread, so there is nothing to judge.
+                verdict = "not decided" if m["spread"] is None else ("**pass**" if m["within_limit"] else "**FAIL**") if m["judged"] else ("short step" if m["within_limit"] else "short step: unsuitable for comparing machines")
+                out.append("| `%s` | %s | %s | %s | %s | %s |" % (m["measure"], " / ".join(ms(v) for v in m["run_medians_ns"]), ms(m["center_ns"]), "one run" if m["spread"] is None else percent(m["spread"]), verdict,
                                                                  " / ".join(ms(v) for v in m["within_run_mad_ns"])))
             out.append("")
         out += ["**Repeatable: %s**" % {True: "PASS", False: "FAIL", None: "not decided, because the set is not complete acceptance data"}[a["repeatable"]], ""]
@@ -719,6 +756,8 @@ def machine_facts(label, note, mains):
         host = json.loads(subprocess.run([BINARY, "doctor", "--json"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
     except (OSError, ValueError):
         raise Stop("cannot run build/redline doctor: use `make validate-mix` or `make validate-repeat`")
+    if not isinstance(host, dict) or host.get("schema") != DOCTOR:
+        raise Stop("build/redline is not the program of this source: its report is not %s" % DOCTOR)
     bad = [t["name"] for t in host["tools"] if t["state"] != "ready"]
     if bad:
         raise Stop("not ready: %s. Run `make tools`, or see `redline doctor`" % ", ".join(bad))
@@ -729,8 +768,8 @@ def machine_facts(label, note, mains):
             "shared_ci": bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")), "mains_stated_by_operator": mains, "note": note}
 
 
-def ineligible(machine):
-    """Why this machine cannot give acceptance data."""
+def ineligible(machine, old=False):
+    """Why this machine cannot give acceptance data. OLD is for the sets of OLD_SCHEMAS."""
     out = []
     if machine["virtual"] is not False:
         out.append("it is a virtual machine" if machine["virtual"] else "it is not known whether it is a virtual machine")
@@ -738,32 +777,94 @@ def ineligible(machine):
         out.append("it is a container")
     if machine["shared_ci"]:
         out.append("it is a CI machine")
-    # On Linux Redline reports the governor here, and no source. There the readings of every run count.
-    if machine["host"]["os"] == "macos":
-        out += power_problems(machine["host"], False)
+    host = machine["host"]
+    if host["os"] == "macos":
+        out += power_problems(host, False)
+    elif not old:
+        # In the old sets, Redline named the governor of Linux here and no source, which says nothing.
+        # What Linux says about a battery is not here. Every run's own readings have to show that the
+        # operator's word may count, and `doctor_problems` that this source was unknown there too.
+        out += power_problems(dict(host, linux_power={"battery": False}) if machine["mains_stated_by_operator"] else host, machine["mains_stated_by_operator"])
     return out
 
 
-def linux_power(root="/sys"):
-    """Linux's power source, and the settings that make its power mode."""
-    supplies, cpus = os.path.join(root, "class/power_supply"), os.path.join(root, "devices/system/cpu")
-    found = []
-    for name in sorted(os.listdir(supplies)) if os.path.isdir(supplies) else []:
-        read = lambda f: text_of(os.path.join(supplies, name, f))
+def setting(path):
+    """One of Linux's settings. None only when there is no such file, and "" when there is one that
+    cannot be read or does not hold a few plain words, so that the two are never confused."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read().strip(" \t\n\f\r")
+    except FileNotFoundError:
+        # A link that leads nowhere is there all the same.
+        return "" if os.path.lexists(path) else None
+    except (OSError, ValueError):
+        return ""
+    return text if WORDS.fullmatch(text) else ""
+
+
+def names_in(directory):
+    """The names in a directory, or None when it cannot be listed."""
+    try:
+        return sorted(os.listdir(directory))
+    except OSError:
+        return None
+
+
+def supplies_facts(supplies):
+    """Linux's power source, and whether the machine has a battery. Each is None unless it is certain.
+
+    A mains adapter decides, and USB only where there is none. `ac` needs one that says it is online.
+    `battery` needs a battery, all of them offline, and no entry that could be another adapter."""
+    entries = names_in(supplies)
+    if entries is None:
+        return None, None
+    battery, slot, unclear, adapters = False, False, False, {"Mains": [], "USB": []}
+    for name in entries:
+        read = lambda f: setting(os.path.join(supplies, name, f))
+        scope = read("scope")
         # A mouse or a headset has a battery too, of which the scope is the device.
-        if read("scope") != "Device":
-            found.append((read("type"), read("online")))
-    battery = any(kind == "Battery" for kind, _ in found) if os.path.isdir(supplies) else None
-    online = [on for kind, on in found if kind == "Mains"] or [on for kind, on in found if kind == "USB"]
-    source = "ac" if "1" in online else "battery" if online and set(online) == {"0"} and battery else None
+        if scope == "Device":
+            continue
+        kind = read("type") if scope in (None, "System", "Unknown") else ""
+        if kind == "Battery":
+            # A slot without a battery has an entry too, on some laptops. It is no evidence of one, and
+            # does not make the machine one that never has any.
+            present = read("present") in (None, "1")
+            battery, slot = battery or present, slot or not present
+        elif kind in adapters:
+            adapters[kind].append(read("online"))
+        else:
+            unclear = True
+    mains = adapters["Mains"]
+    deciding = mains or adapters["USB"]
+    offline = bool(deciding) and set(deciding) == {"0"}
+    source = "ac" if "1" in mains or "1" in deciding and not unclear else "battery" if offline and battery and not unclear else None
+    # That there is no battery is what lets the operator's word count. So nothing may speak against it:
+    # an adapter that does not work, on a machine that runs, contradicts it.
+    doubt = slot or unclear or mains and "1" not in mains or set(adapters["USB"]) - {"0", "1"}
+    return source, True if battery else None if doubt else False
+
+
+def linux_power(root="/sys"):
+    """Linux's power source, and the settings that make its power mode. `redline.platform.linux_power`
+    reads the same files by the same rules, and both are tested with testdata/linux-power.json."""
+    source, battery = supplies_facts(os.path.join(root, "class/power_supply"))
+    cpus, policies = os.path.join(root, "devices/system/cpu"), []
+    for name in names_in(cpus) or []:
+        if re.fullmatch(r"cpu[0-9]+", name):
+            policy = os.path.join(cpus, name, "cpufreq")
+            if os.path.exists(policy):
+                policies.append(policy)
+            elif setting(os.path.join(cpus, name, "online")) != "0":
+                # A CPU that runs without saying how. Only one that is switched off may be left out.
+                policies.append(None)
 
     def everywhere(name):
-        values = {text_of(os.path.join(cpus, d, "cpufreq", name)) for d in (os.listdir(cpus) if os.path.isdir(cpus) else []) if re.fullmatch(r"cpu\d+", d) and os.path.isdir(os.path.join(cpus, d, "cpufreq"))}
-        value = values.pop() if len(values) == 1 else None
-        return value if value and WORDS.fullmatch(value) else None
-    profile = text_of(os.path.join(root, "firmware/acpi/platform_profile"))
-    settings = {"driver": everywhere("scaling_driver"), "governor": everywhere("scaling_governor"), "energy_preference": everywhere("energy_performance_preference"),
-                "platform_profile": profile if profile and WORDS.fullmatch(profile) else None, "battery": battery}
+        values = {policy and setting(os.path.join(policy, name)) for policy in policies}
+        return values.pop() or None if len(values) == 1 else None
+    driver, profile = everywhere("scaling_driver"), setting(os.path.join(root, "firmware/acpi/platform_profile"))
+    settings = {"driver": driver if driver and DRIVER.fullmatch(driver) else None, "governor": everywhere("scaling_governor"), "energy_preference": everywhere("energy_performance_preference"),
+                "platform_profile": profile or None, "platform_profile_unreadable": profile == "", "battery": battery}
     return source, settings
 
 
@@ -981,7 +1082,8 @@ def run_set(kind, files, label, note, mains, rehearsal):
     source = source_facts(strict=not rehearsal)
     machine = machine_facts(label, note, mains)
     if not rehearsal:
-        wrong = ineligible(machine) + power_problems(conditions(), mains) + (["the source has changes that are not committed"] + unlike_commit(source["commit"]) if source["changed_files"] else [])
+        state = conditions()
+        wrong = ineligible(machine) + power_problems(state, mains) + doctor_problems(machine, state) + (["the source has changes that are not committed"] + unlike_commit(source["commit"]) if source["changed_files"] else [])
         if wrong:
             raise Stop("no acceptance data can come from this: %s" % "; ".join(wrong))
     settings = REHEARSAL if rehearsal else MIX if kind == "mix" else REPEAT
@@ -1068,8 +1170,12 @@ def run_set(kind, files, label, note, mains, rehearsal):
                 result = parse(data)
             except ValueError:
                 result = None
-            if condition_problems(manifest, manifest["attempts"][-1], result if mismatch(result, RESULT) is None else None):
+            formless = mismatch(result, RESULT) is not None
+            if condition_problems(manifest, manifest["attempts"][-1], None if formless else result):
                 return void("run %d did not keep to the conditions" % p["number"])
+            # What Redline saw cannot be compared then, so `read_set` never accepts this set.
+            if formless:
+                return void(FORMLESS % p["number"])
     manifest["state"] = "complete"
     save(directory, manifest)
     return directory, manifest

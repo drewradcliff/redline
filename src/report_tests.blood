@@ -57,7 +57,7 @@ test "JSON reads back as the same result" {
     let r = result(.Completed, [iteration(0, true, 5), iteration(1, false, 7)], 0.5, "ext4")
     let text = redline.report.to_json(r)?
     assert std.json.decode<redline.report.Result>(text)? == r
-    assert text.contains("\"schema\": \"redline.result/2\"") && text.contains("\"status\": \"completed\"")
+    assert text.contains("\"schema\": \"redline.result/3\"") && text.contains("\"status\": \"completed\"")
     assert text.contains("\"load_average_after\": null")
 }
 
@@ -101,6 +101,29 @@ test "weak conditions are noted" {
     let busy = result(.Completed, [iteration(0, false, 5)], 7.5, "tmpfs")
     assert busy.warnings.len() == 2
     assert busy.warnings[0].contains("busy") && busy.warnings[1].contains("in memory")
+}
+
+test "power is noted by its own words, in every document" {
+    let config = redline.report.Configuration { iterations: 20, warmup_iterations: 1, concurrency: 1, cache_state: "warm_uncontrolled", command_timeout_ms: 1000 }
+    let git = redline.platform.Git { program: "/usr/bin/git", version: "2.50.0", apple_launcher: false }
+    for (mode, source, noted, line) in [
+        (Option<str>.Some("normal"), Option<str>.Some("ac"), 0u64, "normal, ac"),
+        (Option<str>.Some("high_power"), Option<str>.Some("ac"), 0u64, "high_power, ac"),
+        (Option<str>.Some("low_power"), Option<str>.Some("battery"), 2u64, "low_power, battery"),
+        // Not known is not a reason to warn, and is said where the machine is described.
+        (Option<str>.None, Option<str>.None, 0u64, "mode unknown, source unknown"),
+    ] {
+        let host = redline.platform.Host { os: "linux", power_mode: mode.clone(), power_source: source.clone() }
+        // Both workloads' results take their warnings from here.
+        let warnings = redline.report.cautions(host, redline.platform.Storage {}, git, .None, config, [])
+        assert warnings.len() == noted
+        if noted == 2 { assert warnings[0].contains("battery") && warnings[1].contains("reduced-power") }
+        let doctor = redline.doctor.Report { schema: redline.doctor.SCHEMA, redline_version: "0", ready: true, host: host.clone(), storage: redline.platform.Storage {}, git: .None, tools: [], problems: [] }
+        assert redline.doctor.to_text(doctor).contains(redline.report.row("Power", line)) && redline.report.host_text(host).contains(line)
+        let json = std.json.encode(doctor)
+        assert json.contains("\"schema\":\"redline.doctor/2\"")
+        assert json.contains("\"power_mode\":${std.json.encode(mode)}") && json.contains("\"power_source\":${std.json.encode(source)}")
+    }
 }
 
 test "milliseconds round to two decimals" {
