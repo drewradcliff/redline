@@ -1,12 +1,12 @@
 # Design: tests that load what real tests load
 
-**Status: approved in review. Steps 1 to 3 of the [order of work](#order-of-work) are built, but for the times. Of step 4 there is [a candidate](#the-candidate), which does not meet part C.** No time has been measured, and nothing is enforced. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review. Steps 1 to 3 of the [order of work](#order-of-work) are built, but for the times. Of step 4 there is [a candidate](#the-candidate), which does not meet part C.** No time has been measured, and part C is not enforced. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
 ## The finding
 
-*About the first generated project, before step 4.*
+*About the first generated project, before step 4. [Its detailed counts](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/docs/calibration.md#what-the-tests-load), and [every test file's](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/calibration/expected/scripts.json), are in the history.*
 
 Sixty generated test files use 15.0 s of CPU time. Sixty of element-web's use 78.1 s, [5.2 times as much](validation.md#2-is-the-mix-realistic-not-shown-and-partly-contradicted), and only 11% of that is running the cases. The rest is getting ready to run them. A first count with Node.js's V8 coverage, of the same 60 files of each, shows why:
 
@@ -65,13 +65,20 @@ Built as described here, and **not enough for part C.** Counted without timing, 
 
 **What was built:**
 
-- **Eight packages with code that runs,** in 126 modules: `page-kit` simulates the page, `view-kit` renders, updates and cleans up, and the others hold data, stores, scheduling, validation, text and the tests' own helpers. The other 292 packages are only read by the compiler, as before.
+- **Eight packages with code that runs,** in 126 modules: `page-kit` simulates the page, `view-kit` renders, updates and cleans up, and the others hold data, stores, scheduling, validation, text and the tests' own helpers. The other 300 packages, of 308, are only read by the compiler.
 - **`test/setup/page.ts`** opens the page and cleans it after each case. It imports no module of the project. Tests without a view do not load it.
-- **A link is loaded where it is used.** A module that describes, reports or shows an item also shows the titles of what it is linked to, so it imports a function of each of those modules. Other modules keep `import type` for their later links. The rule goes by what a module does, and was not chosen by its counts: with every link used everywhere, an early trial gave more than a typical test of element-web loads.
+- **A link is loaded where it is used.** A module that describes, reports or shows an item also shows the titles of what it is linked to, so it imports a function of each of those modules. Other modules keep `import type` for their later links. The rule goes by what a module does.
 
 **Why it falls short:**
 
-- **Packages, by a factor of 20.** Eight libraries written for this project are not the hundreds that an application installs. Coming within the limit takes 1,709 scripts, over thirteen times as much code that something has to use. That was not filled up.
+- **Packages.** Eight libraries written for this project are not the hundreds that an application installs. Nothing was added to fill the gap. The number of scripts and the amount of code are two different shortfalls:
+
+  | Median of a test file | Candidate | At least, for the limit | |
+  |---|---|---|---|
+  | Package scripts | 126 | 1,709 | 13.6 times as many |
+  | Their loaded size | 72,848 | 8,109,538 | 111 times as much |
+
+  The 90th percentile needs 1,724 scripts.
 - **Own modules: there are two kinds of test, and the median is between them.** A test either reaches the large import cycle and loads about 700 modules, or it does not and loads under 100. In element-web 50 of 60 load at least 100, here 27.
 
 Review has to decide what follows. The [fallback](#not-chosen) is to keep the tests light and say so.
@@ -245,7 +252,7 @@ More imports at run time change which tests load the edited module, so nothing k
 | | First project | Candidate | Where it is recorded |
 |---|---|---|---|
 | Test files that load the edited module | 85, and the entry-point test | 245, and the entry-point test | `scripts/typescript.sh`, `validate.py`, documents |
-| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | The same positions | Documents. `make validation-coverage` has to confirm it |
+| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | The same positions | `validation/costs.py`, documents. `make validation-coverage` requires exactly these files and positions |
 | Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | All new, but for the first file | Worked out in `src/typescript.blood`; digests in `validate.py` |
 | Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | 34 / 202 / 485 / 1,347 / 8,485, of 8,486 | The same |
 | Errors after the type change, search matches, failing cases | 18, 33 and 8 | 17, 32 and 4 | `src/typescript.blood` |
