@@ -216,8 +216,11 @@ class Protocol(unittest.TestCase):
         home = os.path.join(v.PUBLISHED, "2026-12-26-mac-m4-mix-1")
         with open(os.path.join(home, "manifest.json")) as f:
             self.assertEqual(m.machine_problems("mac-m4", json.load(f)["machine"]), [])
+        # What Redline's own test requires of the edits. The published sets edited a module of the light project.
+        with open(os.path.join(m.ROOT, "src", "typescript_tests.blood"), encoding="utf-8") as f:
+            self.assertEqual(re.findall(r'blob_id\(task\.corrected\) == "([0-9a-f]{40})"', f.read()), [m.EDITED_BLOB])
         with open(os.path.join(home, "attempt-01.json")) as f:
-            self.assertEqual(json.load(f)["fixture"]["corrected_blob"], m.EDITED_BLOB)
+            self.assertNotEqual(json.load(f)["fixture"]["corrected_blob"], m.EDITED_BLOB)
         with open(os.path.join(m.ROOT, "src", "typescript.blood"), encoding="utf-8") as f:
             source = f.read()
         texts = {name: re.search(r'%s: \(str, str\) = \("(.*?)", "(.*?)"\)' % name, source).groups() for name in ("SIGNATURE", "COST", "REPAIR", "CORRECTION")}
@@ -226,15 +229,15 @@ class Protocol(unittest.TestCase):
 
     def test_the_recorded_outcomes_are_those_of_every_prefix(self):
         theirs, ours = m.expectations()
-        self.assertEqual([[sum(f["passed"] for f in s["files"][:n]) for n in m.SIZES] for s in (theirs, ours)], [[41, 151, 727], [159, 473, 1434]])
-        for n, wrong in ((5, (158,) + v.SELECTIONS[5][1:]), (15, v.SELECTIONS[15][:2] + ("0" * 64,))):
+        self.assertEqual([[sum(f["passed"] for f in s["files"][:n]) for n in m.SIZES] for s in (theirs, ours)], [[41, 151, 727], [202, 485, 1347]])
+        for n, wrong in ((5, (201,) + v.SELECTIONS[5][1:]), (15, v.SELECTIONS[15][:2] + ("0" * 64,))):
             with mock.patch.dict(v.SELECTIONS, {n: wrong}), self.assertRaisesRegex(c.Stop, "not those of the workload's own %d" % n):
                 m.expectations()
 
     def test_only_evidence_changes_the_three_lines_about_cpu_time(self):
         rows = lambda values: {"results": {"commands": [{"project": p, "test_files": n, "cpu_ns": {"median": x}} for (p, n), x in zip(m.COMMANDS, values)]}}
         without = m.judge(None)
-        self.assertEqual([row["verdict"] for row in without], ["would fail"] * 7 + ["missing evidence"] * 3)
+        self.assertEqual([row["verdict"] for row in without], ["would fail", "would pass"] + ["would fail"] * 5 + ["missing evidence"] * 3)
         # At the factor it is within, on both sides, and one nanosecond further it is not.
         for values, want in (((3, 2, 10**9, 2, 3, 10**9), ["would pass"] * 3), ((3 * 10**10, 2 * 10**10, 1, 2 * 10**10 - 1, 3 * 10**10 + 1, 1), ["would fail", "would fail", "would pass"]), ((3.0, 2.0, 1.5, 1.5, 3.5, 1.0), ["would fail", "would fail", "would pass"])):
             limits = m.judge(rows(values))

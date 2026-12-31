@@ -57,7 +57,7 @@ if grep -q -e "$tmp" -e "$HOME" -e "$root" "$tmp/result"; then fail "a private p
 value() { sed -n "s/^ *\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$tmp/result"; }
 [ "$(value packages_sha256)" = "$(sed -n 's/.*PACKAGES_SHA256: str = "\(.*\)"/\1/p' src/project/project.blood)" ] &&
   [ "$(value commit)" = "$(sed -n 's/.* COMMIT: str = "\(.*\)"/\1/p' src/project/project.blood)" ] || fail "not the recorded project"
-[ "$(value expected_diagnostics)" = 18 ] && [ "$(value one_cases)" = 44 ] && [ "$(value one_expected_failures)" = 8 ] &&
+[ "$(value expected_diagnostics)" = 17 ] && [ "$(value one_cases)" = 34 ] && [ "$(value one_expected_failures)" = 4 ] &&
   [ "$(value loading_edited_module)" = 60 ] && grep -q "\"sha256\": \"$(sed -n 's/.*BUNDLE_SHA256: str = "\(.*\)"/\1/p' src/typescript.blood)\"" "$tmp/result" &&
    [ "$(value available_parallelism)" -gt 0 ] || fail "the result lacks what it should record"
 # Both iterations and the summary have each step once.
@@ -68,7 +68,7 @@ done
 echo "ok   the pinned tools give exactly the expected results, whatever the caller's environment"
 
 # Every number of related test files. The cases were counted in the generated project's source.
-for want in 1:44 5:159 15:473 400:7791; do
+for want in 1:34 5:202 15:485 400:8485; do
   files=${want%:*}
   REDLINE_DEV_TEST_FILES=$files "$redline" run --workload typescript -n 1 --warmup 0 --json --workdir "$tmp/work" >"$tmp/result.$files" 2>"$tmp/err" || { cat "$tmp/err" >&2; fail "the workload failed with $files test files"; }
   grep -q "\"files\": $files,\$" "$tmp/result.$files" && grep -q "\"cases\": ${want#*:},\$" "$tmp/result.$files" || fail "not the expected selection of $files test files"
@@ -112,13 +112,13 @@ bundle() {
   isolated "$esbuild" src/main.ts --bundle --format=esm --platform=neutral --main-fields=main --log-level=warning --outfile="$tmp/app.mjs"
   isolated "$node" -p 'crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")' "$tmp/app.mjs"
 }
-[ "$(grep -E '^# (tests|pass|fail|cancelled|skipped) ' "$tmp/tests" | tr '\n' ' ')" = '# tests 44 # pass 36 # fail 8 # cancelled 0 # skipped 0 ' ] || { cat "$tmp/tests" >&2; fail "not the expected failing tests"; }
+[ "$(grep -E '^# (tests|pass|fail|cancelled|skipped) ' "$tmp/tests" | tr '\n' ' ')" = '# tests 34 # pass 30 # fail 4 # cancelled 0 # skipped 0 ' ] || { cat "$tmp/tests" >&2; fail "not the expected failing tests"; }
 grep -q '^    not ok 2 - costs what it and its links cost$' "$tmp/tests" || fail "another test noticed the defect"
 broken_bundle=$(bundle)
 edit 's/tagWeight = 0)/tagWeight = 1)/'
 [ "$(blob)" = "$(value corrected_blob)" ] || fail "not the workload's corrected file"
 tests || fail "the tests fail without the defect too"
-[ "$(sed -n 's/^# pass //p' "$tmp/tests")" = 44 ] || fail "not every test ran"
+[ "$(sed -n 's/^# pass //p' "$tmp/tests")" = 34 ] || fail "not every test ran"
 good_bundle=$(bundle)
 grep -q "\"sha256\": \"$good_bundle\"" "$tmp/result" && [ "$broken_bundle" != "$good_bundle" ] || fail "the bundle does not show whether the defect is there"
 echo "ok   the project's own tests and the bundle notice the defect, and only that"
@@ -129,5 +129,5 @@ isolated "$node" --test --test-reporter=tap $(find test -name '*.test.ts') >"$tm
 sed "s|^$PWD/||" "$tmp/loaded" | sort >"$tmp/loaded.sorted"
 sed -n 's/^ *"\(test\/.*\.test\.ts\)",\{0,1\}$/\1/p' "$tmp/result.400" >"$tmp/paths"
 { echo test/main.test.ts; head -n "$(sed -n 's/^ *"loading_edited_module": \([0-9]*\),$/\1/p' "$tmp/result.400")" "$tmp/paths"; } | sort >"$tmp/expected"
-[ "$(wc -l <"$tmp/expected" | tr -d ' ')" = 86 ] && cmp -s "$tmp/expected" "$tmp/loaded.sorted" || { diff "$tmp/expected" "$tmp/loaded.sorted" >&2; fail "the related test files are not the ones that load the edited module"; }
+[ "$(wc -l <"$tmp/expected" | tr -d ' ')" = 246 ] && cmp -s "$tmp/expected" "$tmp/loaded.sorted" || { diff "$tmp/expected" "$tmp/loaded.sorted" >&2; fail "the related test files are not the ones that load the edited module"; }
 echo "ok   the related test files are exactly those that load the edited module"

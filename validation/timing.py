@@ -375,7 +375,7 @@ class Command:
 
 EDITS = (("(item: ImportedAlbum, depth = 1): number {", "(item: ImportedAlbum, depth = 1, tagWeight = 1): number {"), ("let cost = item.tags.length + ", "let cost = item.tags.length * tagWeight + "))
 # The edited module as the workload leaves it, as Git names it. Every published result has it too.
-EDITED_BLOB = "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c"
+EDITED_BLOB = "de54c9670fb16b70169c49ca102ffe312a2198e3"
 GENERATED_GIT, WORKTREE = os.path.join("repo", ".git"), os.path.join("worktrees", "w")
 
 

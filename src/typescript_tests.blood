@@ -56,10 +56,10 @@ test "the steps have the designed IDs and categories, in order" {
 test "the task for the standard project is the approved one" {
     let files = redline.project.files(redline.project.STANDARD)
     let .Some(task) = redline.typescript.task(files.repo, 60, redline.typescript.Expected {}) else { assert false; return }
-    assert redline.fixture.blob_id(task.broken) == "062973f9014cd3530cf1fd3aed01361a7da07e88"
-    assert redline.fixture.blob_id(task.fixed) == "5a0db14965ae27a394adb1f74cb6569c4c55adad"
-    assert redline.fixture.blob_id(task.corrected) == "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c"
-    assert task.search_output.lines().len() == 33 && task.expected.diagnostics.lines().len() == 18
+    assert redline.fixture.blob_id(task.broken) == "7f582ff57c4a1a6fe87d74146303acca43bc00bd"
+    assert redline.fixture.blob_id(task.fixed) == "9c62c4c7638f2bbc68a37ed903c57f32b10696d1"
+    assert redline.fixture.blob_id(task.corrected) == "de54c9670fb16b70169c49ca102ffe312a2198e3"
+    assert task.search_output.lines().len() == 32 && task.expected.diagnostics.lines().len() == 17
     let files_with_errors: Vec<str> = []
     // Every expected error is at a call that the search found.
     for line in task.expected.diagnostics.lines() {
@@ -73,10 +73,10 @@ test "the task for the standard project is the approved one" {
     // The whole approved patch. The rest of these tests never spell it out.
     assert task.diff_output == """
         diff --git a/src/shared/album/imported-album.ts b/src/shared/album/imported-album.ts
-        index 391047c8ca94830deee46ad2c916362ff073c535..fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c 100644
+        index d5d3450b6163dbf06b29e1a891f9d67de921c3f7..de54c9670fb16b70169c49ca102ffe312a2198e3 100644
         --- a/src/shared/album/imported-album.ts
         +++ b/src/shared/album/imported-album.ts
-        @@ -45,8 +45,8 @@ export function createImportedAlbum(id: number, changes: Partial<ImportedAlbum>
+        @@ -52,8 +52,8 @@ export function titleOfImportedAlbum(item: ImportedAlbum): string {
          }
          
          /** The work it stands for. `depth` limits how far links are followed, because they can form a circle. */
@@ -89,26 +89,26 @@ test "the task for the standard project is the approved one" {
              cost += costOfDefaultAgenda(item.links?.defaultAgenda ?? createDefaultAgenda(item.id + 2), depth - 1);
 
         """
-    assert std.text.count(task.one_fixed, "\npass ") == 44 && !task.one_fixed.contains("\nfail ")
-    assert std.text.count(task.one_broken, "\npass ") == 36 && std.text.count(task.one_broken, "\nfail ") == 8
+    assert std.text.count(task.one_fixed, "\npass ") == 34 && !task.one_fixed.contains("\nfail ")
+    assert std.text.count(task.one_broken, "\npass ") == 30 && std.text.count(task.one_broken, "\nfail ") == 4
 }
 
 test "selections of related test files are nested, and the same every time" {
     let files = redline.project.files(redline.project.STANDARD).repo
     let (order, loading) = redline.typescript.related_tests(files)
-    // `make check-typescript` checks with the pinned Node.js that these 85 are the ones.
-    assert order.len() == 400 && loading == 85
+    // `make check-typescript` checks with the pinned Node.js that these 245 are the ones.
+    assert order.len() == 400 && loading == 245
     assert order[0] == redline.typescript.TEST && !order.contains("test/main.test.ts")
     let seen = order.clone()
     seen.sort()
     for i in 1..seen.len() { assert seen[i] != seen[i - 1] }
-    let want: Vec<(u64, u64)> = [(1, 44), (5, 159), (15, 473), (60, 1434), (400, 7791)]
+    let want: Vec<(u64, u64)> = [(1, 34), (5, 202), (15, 485), (60, 1347), (400, 8485)]
     for (count, cases) in want {
         let .Some(task) = redline.typescript.task(files, count, redline.typescript.Expected {}) else { assert false; return }
         for i in 0..count { assert task.related[i] == order[i] }
         let shown = redline.typescript_report.tests(task).related
-        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 85)
-        if count == 60 { assert shown.sha256 == "219ed8024d1eb7794302612a2da4b65b5e55c9f5afb0f8d38c05171ab4e4dbc6" }
+        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 245)
+        if count == 60 { assert shown.sha256 == "71ac0f139ea515a510f99e5a5c2069c7d803fcb14bc2dcce5102c95d34cf389c" }
     }
     assert redline.typescript.task(files, 0, redline.typescript.Expected {}) is .None
     assert redline.typescript.task(files, 401, redline.typescript.Expected {}) is .None

@@ -24,7 +24,7 @@ pub const STEPS: [redline.worktree.Step; 13] = [
     redline.worktree.Step { id: "remove-worktree", category: .WorktreeRemove },
 ]
 
-/// The module the agent edits. 16 files import it, and 86 of the project's test files load it.
+/// The module the agent edits. 22 files import it, 16 of them as a value, and 246 of the project's test files load it.
 pub const PATH: str = "src/shared/album/imported-album.ts"
 /// The module's own test file.
 pub const TEST: str = "test/shared/album/imported-album.test.ts"
@@ -46,24 +46,23 @@ priv const CORRECTION: (str, str) = ("tagWeight = 0)", "tagWeight = 1)")
 
 /// Exactly what the type check must print after the first edit.
 pub const DIAGNOSTICS: str = """
-    src/features/profile/daily-profile.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
-    src/features/record/filtered-record.ts(88,13): error TS2554: Expected 3 arguments, but got 2.
-    src/services/document/external-document.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
-    src/services/notice/featured-notice.ts(67,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/album/imported-album.ts(200,36): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/album/imported-album.ts(256,36): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/alert/cached-alert.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/alert/invited-alert.ts(49,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/badge/grouped-badge.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/badge/linked-badge.ts(70,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/budget/archived-budget.ts(54,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/budget/assigned-budget.ts(78,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/calendar/local-calendar.ts(55,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/campaign/grouped-campaign.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/card/global-card.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(31,12): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(32,12): error TS2554: Expected 3 arguments, but got 1.
-    test/shared/album/imported-album.test.ts(39,12): error TS2554: Expected 3 arguments, but got 1.
+    src/features/profile/daily-profile.ts(64,13): error TS2554: Expected 3 arguments, but got 2.
+    src/features/record/filtered-record.ts(93,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/document/external-document.ts(65,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/notice/featured-notice.ts(75,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/album/imported-album.ts(234,36): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/cached-alert.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/invited-alert.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/grouped-badge.ts(61,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/linked-badge.ts(77,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/archived-budget.ts(59,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/assigned-budget.ts(83,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/calendar/local-calendar.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/campaign/grouped-campaign.ts(59,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/card/global-card.ts(62,13): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(36,12): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(37,12): error TS2554: Expected 3 arguments, but got 1.
+    test/shared/album/imported-album.test.ts(44,12): error TS2554: Expected 3 arguments, but got 1.
 
     """
 
@@ -73,17 +72,13 @@ pub const FAILURES: str = """
     costs what it and its links cost: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6
     keeps what it is linked to: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 22, got 21
     is spread for Import, from 12: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 609, got 522
-    is spread for Ranking, from 20: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2597, got 2226
     is spread for Import, from 49: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2163, got 1854
-    is spread for Ranking, from 57: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 6223, got 5334
-    is spread for Import, from 86: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 3717, got 3186
-    is spread for Ranking, from 94: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 9849, got 8442
 
     """
 
 /// The bundle of the corrected application, on every platform. With the mistake still there it is
 /// another one.
-pub const BUNDLE_SHA256: str = "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+pub const BUNDLE_SHA256: str = "a138462724e4c1c228729d1fc0d79032385eae432cdb627fc4b3f77f3a85d273"
 
 /// The numbers of test files that `test-related` can run. Which one a finished workload will use is
 /// not decided.
