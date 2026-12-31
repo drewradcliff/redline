@@ -864,7 +864,7 @@ def pair(selections, without=lambda f: f):
 def filled(selections):
     """What is recorded, with some number for all that is not."""
     for x in selections:
-        for run in [x] + [x["no_case"]] * ("no_case" in x):
+        for run in [x, x["no_case"]] if "no_case" in x else [x]:
             for f in run["files"]:
                 f["scripts"]["built_in"] = 1
                 for k in run["observed_only"]:
@@ -990,6 +990,46 @@ class Recorded(unittest.TestCase):
             for i, (n, change, why) in enumerate(cases):
                 with self.subTest(run=run, case=i):
                     self.assertRegex(self.problem(n, run, change) or "nothing", why)
+
+    def test_any_number_of_scripts_is_checked_without_listing_them(self):
+        many = 10 ** 12
+
+        def bounded(*args):
+            self.assertLessEqual(len(range(*args)), 10 ** 4)
+            return range(*args)
+
+        def add(x):
+            x["loaded_by"]["package"][-1][1] += many  # Those that every file loads.
+            for f in x["files"]:
+                f["scripts"]["package"] += many
+                f["evaluations"]["package"] += many
+
+        def add_and(**about):
+            return lambda x: add(x) or x["transformations"].update(about)
+        with mock.patch.object(s, "range", bounded, create=True):
+            for run in (False, True):
+                for n in range(3):
+                    with self.subTest(run=run, n=n):
+                        self.assertIsNone(self.problem(n, run, add))
+                with self.subTest(run=run):
+                    self.assertIsNone(self.problem(0, run, add_and(scripts=many, count=many, loads=60 * many)))
+                    self.assertRegex(self.problem(0, run, add_and(scripts=many, count=many, loads=60 * many + 1)) or "nothing", "loaded so often")
+                    self.assertRegex(self.problem(0, run, add_and(scripts=2 * many, count=2 * many, loads=60 * many)) or "nothing", "than was loaded")
+
+    def test_the_bounds_are_those_of_the_scripts_one_by_one(self):
+        for times in itertools.product(range(4), repeat=3):
+            pairs = [(n, scripts) for n, scripts in zip((1, 2, 5), times)]
+            each = [n for n, scripts in pairs for _ in range(scripts)]
+            for k in range(len(each) + 1):
+                self.assertEqual((s.loads_of(k, pairs), s.loads_of(k, pairs[::-1])), (sum(each[:k]), sum(each[len(each) - k:])))
+
+    def test_an_older_record_has_no_run_without_a_case(self):
+        old = c.load("expected", "scripts.json")["selections"]
+        for x in old:
+            for k in ("no_case", "loaded_by", "transformations"):
+                del x[k]
+        part = s.part_c(filled(old))
+        self.assertIsNone(s.problem(part, {x["project"]: x["commit"] for x in old}, "0" * 64, with_pairs=False))
 
     def test_types_can_be_removed_more_often_than_scripts_are_loaded(self):
         for run in (False, True):

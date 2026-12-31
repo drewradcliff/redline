@@ -996,6 +996,16 @@ def contradiction(f):
     return "loaded_units" in f and any(f["executed_units"][name] > f["loaded_units"][name] or not f["scripts"][name] and f["loaded_units"][name] or not f["executed_units"][name] and f["functions_run"][name] for name in COMPARED)
 
 
+def loads_of(scripts, times):
+    """How often files loaded the first SCRIPTS of TIMES, [(number of files, how many scripts so many loaded)].
+    A result can name any number of them, so they are never listed one by one."""
+    loads = 0
+    for n, there in times:
+        taken = min(scripts, there)
+        loads, scripts = loads + n * taken, scripts - taken
+    return loads
+
+
 def together_problem(run, transformed_by):
     """Why what one run says about all its files does not agree with their rows, or None."""
     for name, times in run["loaded_by"].items():
@@ -1017,11 +1027,11 @@ def together_problem(run, transformed_by):
         return "the transformations of the test files do not add up"
     # Node.js removes no types below node_modules. Vitest can be told to transform any package.
     names = [name for name in COMPARED if transformed_by == "vitest" or name != "package"]
-    times = sorted(n for name in names for n, scripts in run["loaded_by"][name] for _ in range(scripts))
-    if about["scripts"] > len(times) or about["loads"] > sum(times):
+    times = sorted((n, scripts) for name in names for n, scripts in run["loaded_by"][name])
+    if about["scripts"] > sum(scripts for _, scripts in times) or about["loads"] > sum(n * scripts for n, scripts in times):
         return "more was transformed and loaded than was loaded"
     # The scripts that the fewest files load, and those that the most do.
-    if not sum(times[:about["scripts"]]) <= about["loads"] <= sum(times[len(times) - about["scripts"]:]):
+    if not loads_of(about["scripts"], times) <= about["loads"] <= loads_of(about["scripts"], times[::-1]):
         return "so many transformed scripts cannot have been loaded so often"
     # In one file each counts once, and Node.js made it there. It may have removed types more often than that.
     most = [min(about["scripts"], sum(f["scripts"][name] for name in names)) for f in run["files"]]
