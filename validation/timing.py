@@ -83,6 +83,8 @@ ROUNDS = 6
 # every position and follows every other one once within a round.
 FIRST_ROUND = (0, 1, 5, 2, 4, 3)
 TIMEOUT_S = 600
+# How long whatever is left from before a command may take to end, and what was killed after one.
+SETTLE_S, KILLED_S = 30, 5
 # What is started, before the test files. REPORTER and REPORT stand for two files whose place varies.
 ARGUMENTS = {
     "element-web": ["node", "node_modules/vitest/vitest.mjs", "run", "--no-cache", "--project", "*unit*", "--reporter=REPORTER"],
@@ -111,8 +113,8 @@ TOO_LONG, OUTLIVED, UNREAD, TESTS, OUTCOMES, INPUTS, TOOL = FAILURES = (
     "it did not finish within the time limit", "a process outlived it, so its CPU time is not known", "the conditions after it could not be read", "its tests did not all run and pass", "its tests did not do what is recorded",
     "something that the commands use had changed after it", "the tool failed")
 # Why a session is void, but for what a command itself shows. The first %s says where.
-INTERRUPTED, BUSY, POWER, CHANGED, BROKE = ("interrupted %s", "the machine did not become quiet %s", "power conditions changed %s", "something that the commands use had changed %s", "the tool failed %s")
-BEFORE, AFTER = (INTERRUPTED, BUSY, POWER, CHANGED, BROKE), (INTERRUPTED, CHANGED, BROKE)
+INTERRUPTED, BUSY, POWER, CHANGED, LEFT, BROKE = ("interrupted %s", "the machine did not become quiet %s", "power conditions changed %s", "something that the commands use had changed %s", "a program from before was still running %s", "the tool failed %s")
+BEFORE, AFTER = (INTERRUPTED, BUSY, POWER, CHANGED, LEFT, BROKE), (INTERRUPTED, CHANGED, BROKE)
 
 
 class Failed(c.Stop):
@@ -121,6 +123,13 @@ class Failed(c.Stop):
     def __init__(self, reason, said=""):
         super().__init__("%s: %s" % (reason, said) if said else reason)
         self.reason = reason
+
+
+class StillRunning(c.Stop):
+    """Something that was started before a command, and not by it, has not ended."""
+
+    def __init__(self):
+        super().__init__("a program that prepared or compared the projects is still running")
 
 
 def require(ok, what):
@@ -204,9 +213,14 @@ class Interrupts:
             self.held = held
 
 
+def adopts():
+    return platform.system() == "Linux"
+
+
 def adopt_orphans():
-    """On Linux, whatever a command leaves behind then becomes a child of this process, which can see it."""
-    if platform.system() == "Linux":
+    """On Linux, whatever a command leaves behind then becomes a child of this process, which can see it. So does
+    what anything else leaves that this process starts, like Git's maintenance: see `settle`."""
+    if adopts():
         libc = ctypes.CDLL(None, use_errno=True)
         require(libc.prctl(36, 1, 0, 0, 0) == 0, "cannot follow the processes that a command leaves behind")
 
@@ -226,6 +240,40 @@ def or_none(read):
         return None
 
 
+def children_left(wait_s):
+    """Whether this process still has a child after WAIT_S, on Linux. Those that have ended are waited for, and so
+    forgotten. Only for when nothing that this process started itself is running, or it would lose that."""
+    end = time.monotonic() + wait_s
+    while adopts():
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if not pid:
+            if time.monotonic() >= end:
+                return True
+            time.sleep(0.02)
+    return False
+
+
+def running_from(places):
+    """Whether a program below one of PLACES runs, or nobody knows."""
+    listed = v.output("ps", "-axww", "-o", "comm=")
+    return listed is None or any(line.startswith(tuple(place + os.sep for place in places)) for line in listed.splitlines())
+
+
+def settle(places, wait_s=SETTLE_S):
+    """Before a command: nothing that ran earlier is left. It would take CPU time from the command, and
+    afterwards nobody could tell it from what the command left."""
+    end = time.monotonic() + wait_s
+    if children_left(wait_s):
+        raise StillRunning
+    while not adopts() and running_from(places):
+        if time.monotonic() >= end:
+            raise StillRunning
+        time.sleep(0.1)
+
+
 def outlived(pid, places):
     """Whether a command that has ended left a process that nobody waited for: the system never added its CPU
     time to the command's. PLACES are the directories of the programs that a command may start."""
@@ -236,15 +284,14 @@ def outlived(pid, places):
         pass
     except PermissionError:
         return True
-    if platform.system() == "Linux":
+    if adopts():
         try:
             os.waitpid(-1, os.WNOHANG)
-            return True  # One that runs or one that ended, in whatever group.
+            return True  # One that runs or one that ended, in whatever group. There was none before the command.
         except ChildProcessError:
             return False
     # One that left the group shows here for as long as it runs.
-    listed = v.output("ps", "-axww", "-o", "comm=")
-    return listed is None or any(line.startswith(tuple(place + os.sep for place in places)) for line in listed.splitlines())
+    return running_from(places)
 
 
 class Command:
@@ -265,6 +312,8 @@ class Command:
             end_group(child.pid)
         # An interrupt can end the wait and nothing else, so whatever happened is written down.
         with self.interrupts, tempfile.TemporaryFile() as out:
+            if children_left(0):
+                raise StillRunning
             ticks = or_none(v.busy_and_all_ticks)
             attempt["started_at"], begin = v.now(), time.monotonic_ns()
             try:
@@ -300,6 +349,8 @@ class Command:
             if status is not None and not too_long:
                 attempt["exit_status"] = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
             attempt["after"] = or_none(v.conditions)
+            if child and (lost or too_long or broke):
+                children_left(KILLED_S)
             out.seek(0)
             self.text = out.read().decode("utf-8", "replace")
             if broke and not (too_long and isinstance(broke, Exception)):
@@ -403,10 +454,14 @@ class Inputs:
         self.jobs = {ref["name"]: lambda files, new, start: scripts.run_vitest(ref, self.held.home, files, new, {}, start=start)[0], "generated": lambda files, new, start: scripts.run_node(self.tree, files, new, {}, start=start)[0]}
         # Making the copy ran programs, and it took a while.
         self.require_all()
+        self.settle()
 
     def look(self):
         own = provenance.own_files(self.record.measuring + provenance.REDLINE)
         return {"source": provenance.source(self.record.measuring, own), "files": own, "programs": {path: provenance.executable(path) for path in provenance.BINARIES}, "node": provenance.tree(c.NODE, "Node.js")}
+
+    def settle(self):
+        settle(self.places)
 
     def require_redline(self):
         require(self.look() == self.redline, "Redline's files, its commit, its programs or Node.js changed")
@@ -672,6 +727,7 @@ def measure(session, path, inputs, interrupts):
                     before = None
                     break
                 inputs.require_redline()
+                inputs.settle()
                 before = v.conditions()
                 if before["load_average"] < quiet:
                     break
@@ -720,7 +776,7 @@ def measure(session, path, inputs, interrupts):
         if ran:
             record("interrupted" if interrupted else "failed", None if interrupted else e.reason if isinstance(e, Failed) else TOOL)
         elif session["state"] == "in_progress":
-            close(session, path, "void", (INTERRUPTED if interrupted else CHANGED if stopped else BROKE) % where(session))
+            close(session, path, "void", (INTERRUPTED if interrupted else LEFT if isinstance(e, StillRunning) else CHANGED if stopped else BROKE) % where(session))
 
     with interrupts:
         try:

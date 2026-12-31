@@ -386,7 +386,7 @@ Of the references it needs only element-web, which an earlier `make calibrate` o
 
 ### What ends a session
 
-A wrong outcome, a command that takes over 10 minutes, a changed file, a condition that no longer holds, a process that outlives its command, Ctrl-C, `SIGTERM` or `SIGHUP`. So does waiting and looking at the files for more than 10 minutes before a command, and a reading that fails. **The session is then void.** It keeps every command that ran, says why it ended, and has no median. A CPU time or condition that is not known is null. If the tool itself is killed, the file stays as "in progress", which is no evidence either. If that happens when all 42 commands had run, nobody can tell whether the session was complete: it is not sound, and no other one starts until a person has looked at it.
+A wrong outcome, a command that takes over 10 minutes, a changed file, a condition that no longer holds, a process that outlives its command, Ctrl-C, `SIGTERM` or `SIGHUP`. So does a program from the preparation that has not ended before a command, waiting and looking at the files for more than 10 minutes before one, and a reading that fails. **The session is then void.** It keeps every command that ran, says why it ended, and has no median. A CPU time or condition that is not known is null. If the tool itself is killed, the file stays as "in progress", which is no evidence either. If that happens when all 42 commands had run, nobody can tell whether the session was complete: it is not sound, and no other one starts until a person has looked at it.
 
 No session replaces another, nothing is written through a link, and a complete session of the same machine, commit of each project, packages, tools and test files is never repeated. The next session names all earlier ones, and `make check-part-c` fails if one of them is not published. What a failed command printed stays in `results/part-c-logs`, and is never published.
 
@@ -402,7 +402,7 @@ The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a
 
 ### What a session cannot show
 
-- **A process that nobody waited for.** Its CPU time is in no figure. On Linux every such process is found. On macOS one is found while it is in the command's group, or while it still runs from Node.js or the copies. One that left the group and ended before the command did is missed.
+- **A process that nobody waited for.** Its CPU time is in no figure. On Linux every such process is found: it becomes a child of the tool, which makes sure that it has none before each command. On macOS one is found while it is in the command's group, or while it still runs from Node.js or the copies. One that left the group and ended before the command did is missed.
 - **A file that was changed and put back** during a command.
 - **Forgery.** Each attempt has a digest over everything before it, and so has the end of the session. This finds accidents and careless edits. It is not a signature: whoever makes new digests can also shorten a session or call it void.
 - **What the compiler and the built programs were.** The compiler's version is compared with the commit. Its digest, those of the built programs and that of what element-web's build made are only recorded, because no commit holds them.

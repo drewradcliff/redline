@@ -264,6 +264,10 @@ class Starting(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def tearDown(self):
+        # Another test would find it as its own. Nothing here runs for longer than this.
+        self.assertFalse(m.children_left(5))
+
     def start(self, *args, places=()):
         self.command = m.Command({"project": "generated", "test_files": 5, "exit_status": None, "user_cpu_ns": None, "system_cpu_ns": None}, m.Interrupts(), list(places) or [os.path.realpath(c.NODE)])
         return self.command.start(list(args), self.work, self.work)
@@ -288,12 +292,40 @@ class Starting(unittest.TestCase):
             with self.subTest(name), self.assertRaises(m.Failed) as caught:
                 self.start(*args)
             self.assertEqual((caught.exception.reason, self.command.attempt["user_cpu_ns"], self.command.attempt["exit_status"]), (m.OUTLIVED, None, 0))
-            time.sleep(3.5 if "own" in name else 0)
-            while platform.system() == "Linux":
-                try:
-                    os.waitpid(-1, 0)
-                except ChildProcessError:
-                    break
+            m.settle([os.path.realpath(c.NODE)], 10)
+
+    def test_what_was_left_before_a_command_is_not_its_own(self):
+        """As on Linux, where Git's maintenance after a commit had become a child of the tool, and had ended. A
+        child of this process stands for an adopted one, so that this runs on every system."""
+        with mock.patch.object(m, "adopts", lambda: True):
+            ended = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+            time.sleep(0.3)
+            self.assertEqual(self.start("/bin/sh", "-c", "exit 0")[0], 0)
+            self.assertIsNotNone(self.command.attempt["user_cpu_ns"])
+            # One that still runs would share the machine with the command, which is not started.
+            running = subprocess.Popen(["/bin/sleep", "1"])
+            with self.assertRaises(m.StillRunning):
+                self.start("/bin/sh", "-c", "exit 0")
+            self.assertNotIn("started_at", self.command.attempt)
+            with self.assertRaises(m.StillRunning):
+                m.settle([], 0.1)
+            m.settle([], 10)
+            self.assertEqual([p.wait() for p in (ended, running)], [0, 0])  # Nothing is left to wait for.
+
+    def test_what_a_command_leaves_shows_whether_it_runs_or_has_ended(self):
+        really, left = subprocess.Popen, []
+
+        def leaving(what):
+            def popen(*args, **more):
+                left.append(really(["/bin/sh", "-c", what]))
+                return really(*args, **more)
+            return popen
+        for what in ("exit 0", "sleep 1"):
+            with self.subTest(what), mock.patch.object(m, "adopts", lambda: True), mock.patch.object(m.subprocess, "Popen", leaving(what)), self.assertRaises(m.Failed) as caught:
+                self.start("/bin/sleep", "0.3")
+            self.assertEqual((caught.exception.reason, self.command.attempt["user_cpu_ns"]), (m.OUTLIVED, None))
+        for p in left:
+            p.wait()
 
     def test_a_command_that_hangs_is_ended_with_all_that_it_started(self):
         with mock.patch.object(m, "TIMEOUT_S", 0.5), self.assertRaises(m.Failed) as caught:
@@ -334,6 +366,10 @@ class Starting(unittest.TestCase):
         with mock.patch.object(m, "outlived", broken), self.assertRaises(m.Failed) as caught:
             self.start("/usr/bin/true")
         self.assertEqual((caught.exception.reason, self.command.attempt["user_cpu_ns"]), (m.OUTLIVED, None))
+
+    def test_a_program_that_a_signal_ends(self):
+        self.assertEqual(self.start("/bin/sh", "-c", "kill -9 $$")[0], 128 + 9)
+        self.assertIsNotNone(self.command.attempt["user_cpu_ns"])
 
     def test_a_program_that_cannot_be_started_is_written_down(self):
         with self.assertRaises(OSError), mock.patch.object(m.subprocess, "Popen", side_effect=OSError):
@@ -393,6 +429,9 @@ class Pretend:
 
     def require_redline(self):
         self.do("before")
+
+    def settle(self):
+        self.do("settle")
 
     def require_all(self):
         self.do("after")
@@ -458,13 +497,16 @@ class Measuring(unittest.TestCase):
         os.remove(self.path)
         self.assertEqual(self.measure(after=self.at(2, self.fail(OSError("x")))), ("void", "command 2 failed", 2))
 
+    def test_what_does_not_end_between_two_commands_ends_the_session(self):
+        self.assertEqual(self.measure(settle=self.at(2, self.fail(m.StillRunning()))), ("void", m.LEFT % "before command 2", 1))
+
     def test_looking_at_the_files_counts_as_waiting(self):
         with mock.patch.object(v, "QUIET_WAIT_S", 0.2):
             self.assertEqual(self.measure(before=self.at(2, lambda: time.sleep(0.3))), ("void", m.BUSY % "before command 2", 1))
         self.assertEqual(self.inputs.ran, 1)
 
     def test_what_fails_before_a_command_leaves_no_attempt(self):
-        for kind, reason in ((c.Stop("x"), m.CHANGED), (OSError("x"), m.BROKE), (RuntimeError("x"), m.BROKE)):
+        for kind, reason in ((c.Stop("x"), m.CHANGED), (OSError("x"), m.BROKE), (RuntimeError("x"), m.BROKE), (m.StillRunning(), m.LEFT)):
             with self.subTest(kind):
                 self.assertEqual(self.measure(start=self.at(3, self.fail(kind))), ("void", reason % "before command 3", 2))
                 os.remove(self.path)
@@ -653,7 +695,7 @@ class Void(Real):
         cases = [
             # (when, what happens, the reason, attempts, the last one's failure, whether its CPU time is known)
             ("command", self.WRONG % "a failed test", failed, 2, m.TESTS, True), ("command", self.WRONG % "another test of the same number", failed, 2, m.OUTCOMES, True),
-            ("command", "kill -9 $PPID", failed, 2, m.TESTS, True), ("command", "sleep 30 >/dev/null 2>&1 &", failed, 2, m.OUTLIVED, False),
+            ("command", "kill -9 $PPID; sleep 5", failed, 2, m.OUTLIVED, False), ("command", "sleep 30 >/dev/null 2>&1 &", failed, 2, m.OUTLIVED, False),
             ("command", copy_ + "echo x >> node_modules/.pnpm/dep@1/node_modules/dep/unread.js", failed, 2, m.INPUTS, True),
             ("command", copy_ + "echo x >> generated/worktrees/w/src/b.ts", failed, 2, m.INPUTS, True),
             ("command", "echo x >> src/main.blood", failed, 2, m.INPUTS, True), ("command", "echo '# x' >> validation/timing.py", failed, 2, m.INPUTS, True),
@@ -692,6 +734,17 @@ class Void(Real):
             self.assertEqual((refused.returncode, "not evidence: the session is void: " + reason in refused.stderr), (1, True))
             self.assertEqual(at.timing("import", path).returncode, 0)
         self.each(cases, check)
+
+    def test_what_is_left_before_a_command_is_waited_for_and_not_blamed_on_it(self):
+        """On Linux it becomes a child of the tool, by the preparation or between two commands."""
+        def check(at, _):
+            leave = "(sleep 0.4 >/dev/null 2>&1 &)"
+            at.when("wait-2", leave)
+            at.hook(generate=(1, leave), build=(3, leave), tests=(3, self.WRONG % "a failed test"))
+            self.assertEqual(at.run().returncode, 1)
+            _, session = at.session()
+            self.assertEqual([(a["state"], a["failure"]) for a in session["attempts"]], [("completed", None)] * 2 + [("failed", m.TESTS)])
+        self.each([None], check)
 
     def test_the_next_session_names_the_ones_before_and_none_can_be_left_out(self):
         def check(at, _):
