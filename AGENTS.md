@@ -19,7 +19,7 @@ make count-scripts  # after changing what the tests load, calibration/loaded_scr
 make installed-baselines  # only to make or repeat the pins of the references' installed packages (downloads them twice)
 make held-out test-held-out  # after changing calibration/held_out.py or its pins: the held-out reference (downloads it once)
 make test-validation check-validation  # after changing validation/ or a published set
-make test-part-c check-part-c  # after changing validation/timing.py or anything it loads from calibration/ and validation/: stand-ins only
+make test-part-c check-part-c  # after changing validation/timing.py or anything it loads from calibration/ and validation/: stand-ins only. The check needs the whole Git history
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
 ```
 

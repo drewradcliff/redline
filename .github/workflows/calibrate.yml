@@ -100,6 +100,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A published session is compared with the commit that it names.
+          fetch-depth: 0
       - run: make setup tools
       - run: make test-part-c check-part-c
 

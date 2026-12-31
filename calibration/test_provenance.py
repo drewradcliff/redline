@@ -78,7 +78,8 @@ def git(*args):
 git("init", "-q")
 git("add", ".")
 git("commit", "-qm", "all")
-print(json.dumps({"commit": git("rev-parse", "HEAD"), "packages_sha256": "1" * 64, "expected": True, "files": 4, "bytes": 100,
+packages = hashlib.sha256((hashlib.sha256(b"export {};\n").hexdigest() + "  dep/index.d.ts\n").encode()).hexdigest()
+print(json.dumps({"commit": git("rev-parse", "HEAD"), "packages_sha256": packages, "expected": True, "files": 4, "bytes": 100,
                   "shape": {"sources": 2, "tests": 0, "packages": 1, "declaration_lines": 1, "library_modules": 0, "seed": 1}}))
 """
 BLOOD = STAND_IN + r"""

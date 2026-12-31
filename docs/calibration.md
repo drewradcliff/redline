@@ -375,25 +375,28 @@ Of the references it needs only element-web, which an earlier `make calibrate` o
 
 - **Six commands, 42 times:** 5, 15 and 60 test files of each project, in one warmup round and six measured ones. For element-web they are the first ones by the SHA-256 of their paths, and for the generated project the workload's own. Within the measured rounds every command is once in every position and follows every other one once. The warmup has the order of the last round.
 - **The generated project is as the workload leaves it:** a new worktree after the last edit, whose module must be the one in every published result.
+- **Nothing starts with other inputs than the pinned ones.** The tools are compared with their pins first. Of the generated project every file is read, its packages included, because the generator's own report is not enough. Both projects are compared again when everything is prepared, and nothing that the tests would look for may lie beside or above them.
 - **The figure** is user plus system time from `wait4`, of the command and of every process that was waited for. A command's figure is the mean of the middle two of its six samples. Part C judges the ratio of two such figures, and exactly 1.5 is within the limit.
-- **Every command starts cold.** It gets a new, empty home and temporary directory. Vitest keeps transformed modules in `node_modules/.vitest-cache` even with `--no-cache`, so this is deleted after every command. The operating system's file cache stays warm.
+- **Every command starts cold.** It gets a new, empty home and temporary directory. Vitest keeps transformed modules in `node_modules/.vitest-cache` even with `--no-cache`, so this is deleted after every command. Nothing is done about the operating system's own file cache.
 - **After every command** all of it is compared again: Redline's files, commit and programs, Node.js, the copy of element-web and the generated project. The outcome of every test file has to be the [recorded one](#how-they-are-counted).
 - **The conditions are those of a [validation set](validation.md#conditions),** checked by the same code: a declared physical machine, mains power, and a load below a quarter of the CPUs before each command, for which it waits up to 10 minutes. There is no option to skip any of this.
 - **Times are shown only at the end,** so that nobody can stop a session because of them.
 
-**The cold cache is a choice that the design does not make.** An agent's second run would find Vitest's cache warm, and element-web's figure would then be lower. It has to be approved before the first session.
+**The cold cache is a choice that the design does not make.** An agent's second run would find Vitest's cache warm. What that changes has not been measured. The choice has to be approved before the first session.
 
 ### What ends a session
 
-A wrong outcome, a command that takes over 10 minutes, a changed file, a condition that no longer holds, a process that outlives its command, Ctrl-C, `SIGTERM` or `SIGHUP`. **The session is then void.** It keeps every command that ran, says why it ended, and has no median. A CPU time that is not known is null. If the tool itself is killed, the file stays as "in progress", which is no evidence either.
+A wrong outcome, a command that takes over 10 minutes, a changed file, a condition that no longer holds, a process that outlives its command, Ctrl-C, `SIGTERM` or `SIGHUP`. So does waiting and looking at the files for more than 10 minutes before a command, and a reading that fails. **The session is then void.** It keeps every command that ran, says why it ended, and has no median. A CPU time or condition that is not known is null. If the tool itself is killed, the file stays as "in progress", which is no evidence either. If that happens when all 42 commands had run, nobody can tell whether the session was complete: it is not sound, and no other one starts until a person has looked at it.
 
-A file is never overwritten, and a complete session of the same machine, commit of each project, packages, tools and test files is never repeated. The next session names all earlier ones, and `make check-part-c` fails if one of them is not published. What a failed command printed stays in `results/part-c-logs`, and is never published.
+No session replaces another, nothing is written through a link, and a complete session of the same machine, commit of each project, packages, tools and test files is never repeated. The next session names all earlier ones, and `make check-part-c` fails if one of them is not published. What a failed command printed stays in `results/part-c-logs`, and is never published.
 
 ### From a session to part C
 
-`check` trusts no summary. It works out the plan, the outcomes, the order of events, the conditions, the medians and the verdicts again from the samples. This does not depend on what this checkout pins, so an old session stays checkable.
+`check` trusts no summary. It works out the plan, the outcomes, the order of events, the conditions, the medians and the verdicts again from the samples. Then it compares the session with **the commit that it names:** the programs that measured, what Redline was built from, and the packages, tools, compiler, test files and outcomes that were pinned there. What this checkout pins now does not matter, so an old session stays sound, and `check` only says that it is not about the present projects. One that its own commit contradicts is refused everywhere.
 
-`evaluate` also requires that the session is complete, is the Mac's, is the only complete one of its kind, and is about the projects, packages, tools and outcomes that are pinned now. Its commit must be in the history, with exactly the programs that measured. **Otherwise the three lines stay "missing evidence".** It prints and enforces nothing: `make calibrate` does not read sessions, and enforcement still comes [with the heavier tests](design-test-cost.md#evaluation-mode-first).
+**This needs the commit.** In a checkout without the whole history `check` fails and says so, and CI therefore fetches all of it. `import` and `evaluate` refuse such a session as well.
+
+`evaluate` also requires that the session is complete, is the Mac's, is the only complete one of its kind, and is about the projects, packages, tools and outcomes that are pinned now. Its commit must be in the history of this checkout. Every earlier session has to be here, and no other file of the same name may differ. **Otherwise the three lines stay "missing evidence".** It prints the ten lines and enforces none: `make calibrate` does not read sessions, and enforcement still comes [with the heavier tests](design-test-cost.md#evaluation-mode-first).
 
 The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a session uses [the validation tool's own reading of power](validation.md#on-linux), not the one that [has yet to be corrected in Redline](design-test-cost.md#order-of-work), and it is refused when a fact about power cannot be read. It lists no processes there, so it does not depend on that either.
 
@@ -401,7 +404,8 @@ The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a
 
 - **A process that nobody waited for.** Its CPU time is in no figure. On Linux every such process is found. On macOS one is found while it is in the command's group, or while it still runs from Node.js or the copies. One that left the group and ended before the command did is missed.
 - **A file that was changed and put back** during a command.
-- **Forgery.** Each attempt has a digest over everything before it. This finds accidents and careless edits. It is not a signature.
+- **Forgery.** Each attempt has a digest over everything before it, and so has the end of the session. This finds accidents and careless edits. It is not a signature: whoever makes new digests can also shorten a session or call it void.
+- **What the compiler and the built programs were.** The compiler's version is compared with the commit. Its digest, those of the built programs and that of what element-web's build made are only recorded, because no commit holds them.
 - **Why a command cost what it did.** Both runners write their outcomes through a small reporter, which is part of the cost.
 - **That it was this ThinkPad:** only its processor, number of CPUs and system are declared. Its model and memory are recorded, not required.
 
@@ -409,7 +413,7 @@ The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a
 
 The tool has only ever run stand-ins: small programs in place of the package manager, Vitest and Node.js's runner. It has not run on the ThinkPad at all. So it is not known how long a session takes, or whether every one of the 42 real commands passes. The outcomes recorded for the generated project are from before the workload's edits. The edited module has the same tests, but if one behaved otherwise, the first command would end the session as void.
 
-**Memory and the time of initialization need tools of their own,** with instruments, and never give a time for part C.
+**Two diagnostics need tools of their own.** The time of initialization needs separate runs without instruments, like these: the counts [before the first case](#before-the-first-case) say nothing about time. Memory needs runs in which processes are listed, and no time from such a run is ever used.
 
 ## What the known errors cost
 
