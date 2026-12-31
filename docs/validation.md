@@ -403,6 +403,7 @@ The published file of 2026-12-26 was made before this and stays as it is. The pr
 | A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers. [Tailwind CSS](calibration.md#the-held-out-reference) is installed and held out. Its costs stay unknown until the generator is finished | Later |
+| The CPU time of the tests, for part C | [The tool is built](calibration.md#the-cpu-time-of-the-tests), and no session has been run | An approved session on the Mac |
 
 ### Follow-ups for the tooling
 

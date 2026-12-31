@@ -9,6 +9,7 @@ on:
       - calibration/**
       - validation/**
       - docs/validation.md
+      - docs/design-test-cost.md
       - src/project/**
       - src/typescript*.blood
       - src/tap.blood
@@ -78,6 +79,31 @@ jobs:
           persist-credentials: false
       - run: make setup tools
       - run: make test-calibrate
+
+  # The tool that will time the tests for part C. Only stand-ins run: no session is ever made here, and the
+  # tool refuses a machine like this.
+  test-part-c:
+    name: Part C timing tool on ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            runner: macos-15
+          - name: Linux x86-64
+            runner: ubuntu-24.04
+          - name: Linux ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A published session is compared with the commit that it names.
+          fetch-depth: 0
+      - run: make setup tools
+      - run: make test-part-c check-part-c
 
   # Only that the held-out reference installs, and that its tests do what is recorded. The tool
   # measures nothing, and how long this job takes must not be used to judge the generator.

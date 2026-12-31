@@ -22,7 +22,7 @@ p = c.program("calibration/provenance.py")
 # `problem` loads it when it needs it. Of several threads, one could find it before it is whole.
 c.program("calibration/loaded_scripts.py")
 
-# Every stand-in counts its starts, and at one of them runs the command in ../hook.json, if there is one.
+# Every stand-in counts its starts, and at one of them, or at each, runs the command in ../hook.json, if there is one.
 STAND_IN = """#!%s -IS
 import hashlib, json, os, re, subprocess, sys
 ROOT = os.path.realpath(__file__)
@@ -39,7 +39,7 @@ def started(tool):
     if os.path.exists(hook):
         with open(hook) as f:
             at, command = json.load(f).get(tool, (0, ""))
-        if at == count:
+        if at in (count, "each"):
             subprocess.run(["/bin/sh", "-ec", command], cwd=ROOT, env=dict(os.environ, AT=os.getcwd()), check=True)
 
 def write(path, text):
@@ -66,7 +66,7 @@ repo = os.path.join(home, "repo")
 write(repo + "/tsconfig.json", "{}")
 write(repo + "/src/a.ts", "import { b } from './b';\n" + "// LIGHT\n" * light)
 write(repo + "/src/b.ts", "export const b = 1;\n" * 3)
-write(repo + "/src/shared/album/imported-album.ts", "export const c = 1;\n")
+write(repo + "/src/shared/album/imported-album.ts", "export function costOfImportedAlbum(item: ImportedAlbum, depth = 1): number {\n  let cost = item.tags.length + depth;\n  return cost;\n}\n")
 write(repo + "/test/shared/album/imported-album.test.ts", "// The edited module's own test.\n")
 write(repo + "/test/main.test.ts", "// The entry point's.\n")
 for n in range(60):
@@ -78,7 +78,8 @@ def git(*args):
 git("init", "-q")
 git("add", ".")
 git("commit", "-qm", "all")
-print(json.dumps({"commit": git("rev-parse", "HEAD"), "packages_sha256": "1" * 64, "expected": True, "files": 4, "bytes": 100,
+packages = hashlib.sha256((hashlib.sha256(b"export {};\n").hexdigest() + "  dep/index.d.ts\n").encode()).hexdigest()
+print(json.dumps({"commit": git("rev-parse", "HEAD"), "packages_sha256": packages, "expected": True, "files": 4, "bytes": 100,
                   "shape": {"sources": 2, "tests": 0, "packages": 1, "declaration_lines": 1, "library_modules": 0, "seed": 1}}))
 """
 BLOOD = STAND_IN + r"""
@@ -185,6 +186,8 @@ def functions(size, *more):
     return [{"functionName": name, "ranges": [{"startOffset": a, "endOffset": b, "count": n}]} for name, a, b, n in each]
 def cover(n, paths, more=()):
     # MORE has (URL, text, functions) of other scripts. Without a case one function less runs.
+    if "NODE_V8_COVERAGE" not in os.environ:  # As in a session of validation/timing.py.
+        return
     preload = re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)
     scripts = [("node:fs", None, functions(9))] + list(more)
     for path in [preload] + paths:

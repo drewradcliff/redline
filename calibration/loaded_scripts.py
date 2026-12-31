@@ -729,11 +729,12 @@ def require_none_ran(name, status, said, files, expected):
     require(ok and not wrong, "%s: without a case the tests exited with %d, and did not only load the selected files: %s" % (name, status, ", ".join(sorted(wrong)[:5]) or "other files or an error"))
 
 
-def run_vitest(ref, home, files, work, extra, cases=None):
-    """What `read_outcomes` gives, and the names of all cases. With CASES, those names from a run before, no
+def run_vitest(ref, home, files, work, extra, cases=None, start=None):
+    """What `read_outcomes` gives, and the names of all cases. START is what starts the program: `held_out.start`, or
+    what validation/timing.py uses in its place, for the same command. With CASES, those names from a run before, no
     case runs, and {test file: how many cases it has}. Vitest collects every case and then skips it."""
     report = os.path.join(work, "outcomes.json")
-    status, text = h.start([h.NODE, "node_modules/vitest/vitest.mjs", "run", "--no-cache", "--project", "*unit*", "--reporter=" + h.REPORTER] + ["--testNamePattern=" + NO_CASE] * (cases is not None) + files, os.path.join(home, ref["directory"]), work, extra=dict(extra, REDLINE_OUTCOMES=report))
+    status, text = (start or h.start)([h.NODE, "node_modules/vitest/vitest.mjs", "run", "--no-cache", "--project", "*unit*", "--reporter=" + h.REPORTER] + ["--testNamePattern=" + NO_CASE] * (cases is not None) + files, os.path.join(home, ref["directory"]), work, extra=dict(extra, REDLINE_OUTCOMES=report))
     said = read_report(ref["name"], status, text, report)
     if cases is None:
         return read_outcomes(ref["name"], status, said, files), names_of(said)
@@ -743,12 +744,12 @@ def run_vitest(ref, home, files, work, extra, cases=None):
     return {path: len(cases[path]) for path in files}
 
 
-def run_node(repo, files, work, extra, cases=None):
+def run_node(repo, files, work, extra, cases=None, start=None):
     """The same for Node.js's runner. It says nothing about a case whose name does not match, so nobody knows
     how many there were. And it reports each file as one test that passed, with the file's path as its name,
     just as it would report a case of that name. Only the summary of the file's own process tells them apart."""
     report = os.path.join(work, "outcomes.json")
-    status, text = h.start([h.NODE, "--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + ["--test-name-pattern=/%s/" % NO_CASE] * (cases is not None) + files, repo, work, extra=extra)
+    status, text = (start or h.start)([h.NODE, "--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + ["--test-name-pattern=/%s/" % NO_CASE] * (cases is not None) + files, repo, work, extra=extra)
     said = read_report("generated", status, text, report)
     # Vitest's reporter has none, because it says what became of every case.
     summaries = said.pop("summaries")
