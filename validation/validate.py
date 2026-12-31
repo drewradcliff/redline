@@ -696,8 +696,9 @@ def set_markdown(a):
         for s in a["selections"]:
             out += ["%d test files." % s["test_files"], "", "| Step | Run medians, ms, in order | Center | Spread | Limit | Spread within runs (MAD), ms |", "|---|---|---|---|---|---|"]
             for m in s["measures"]:
-                verdict = ("**pass**" if m["within_limit"] else "**FAIL**") if m["judged"] else ("short step" if m["within_limit"] else "short step: unsuitable for comparing machines")
-                out.append("| `%s` | %s | %s | %s | %s | %s |" % (m["measure"], " / ".join(ms(v) for v in m["run_medians_ns"]), ms(m["center_ns"]), percent(m["spread"]), verdict,
+                # One run shows no spread, so there is nothing to judge.
+                verdict = "not decided" if m["spread"] is None else ("**pass**" if m["within_limit"] else "**FAIL**") if m["judged"] else ("short step" if m["within_limit"] else "short step: unsuitable for comparing machines")
+                out.append("| `%s` | %s | %s | %s | %s | %s |" % (m["measure"], " / ".join(ms(v) for v in m["run_medians_ns"]), ms(m["center_ns"]), "one run" if m["spread"] is None else percent(m["spread"]), verdict,
                                                                  " / ".join(ms(v) for v in m["within_run_mad_ns"])))
             out.append("")
         out += ["**Repeatable: %s**" % {True: "PASS", False: "FAIL", None: "not decided, because the set is not complete acceptance data"}[a["repeatable"]], ""]

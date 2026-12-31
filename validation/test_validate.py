@@ -1249,6 +1249,43 @@ class Source(unittest.TestCase):
                 self.assertEqual((m["schema"], m["state"], m["machine"]["host"]["power_source"], m["attempts"][0]["before"]["linux_power"]), (v.SCHEMA, "complete", state["power_source"], state["linux_power"]))
                 self.assertEqual(self.validate("import", home)[0], 0)
 
+    def test_a_set_that_ends_after_its_first_run_can_be_shown_and_published(self):
+        """With one run there is no spread, and so nothing that passes or fails."""
+        cases = [(1, {"power_source": "battery"}, None), (1, {"power_mode": "powersave"}, None), (2, {"power_mode": "powersave"}, None), (2, {}, "exit 1")]
+        for n, (number, power, script) in enumerate(cases):
+            with self.subTest(number=number, power=power, script=script):
+                self.fresh("one-%d" % n, dict(MAC, linux_power=LINUX), os="linux", power_source="ac", power_mode="normal")
+                self.prepare(v.repeat_plan(1, 5), v.REPEAT)
+                path = os.path.join(self.place, "result-%d" % number)
+                with open(path) as f:
+                    r = json.load(f)
+                r["environment"]["host"] = dict(r["environment"]["host"], **power)
+                self.write(path, json.dumps(r))
+                if script:
+                    self.when("run-%d" % number, script)
+                status, ran = self.validate("run", "repeat", "--files", "1", "--machine", "mac-a")
+                self.assertEqual((status, self.runs()), (1, number), ran)
+                home, m = self.set()
+                reason = "run %d failed" % number if script else "run %d did not keep to the conditions" % number
+                self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", reason, number))
+                self.assertEqual(self.validate("check", home), (0, "%s: ok, void: %s\n" % (m["set"], reason)))
+                status, shown = self.validate("report", home)
+                self.assertEqual(status, 0, shown)
+                status, data = self.validate("report", "--json", home)
+                found, = json.loads(data)
+                self.assertEqual((status, found["state"], found["repeatable"]), (0, "void", None))
+                one = number == 1 or bool(script)
+                self.assertEqual({(x["spread"] is None, x["within_limit"] is None) for x in found["selections"][0]["measures"]}, {(one, one)})
+                for said in (ran, shown):
+                    self.assertNotIn("Traceback", said)
+                    self.assertIn("VOID: %s." % reason, said)
+                    self.assertIn("**Repeatable: not decided", said)
+                    self.assertEqual(said.count("| one run | not decided |"), len(v.MEASURES) if one else 0)
+                    if one:
+                        self.assertNotRegex(said, r"\*\*pass\*\*|\*\*FAIL\*\*|short step")
+                self.assertEqual(self.validate("import", home), (0, "imported %s\n" % m["set"]))
+                self.assertEqual(self.validate("check")[0], 0)
+
     def test_a_result_of_another_form_ends_the_set_for_good(self):
         laptop = dict(MAC, linux_power=LINUX)
 
@@ -1416,6 +1453,7 @@ class Source(unittest.TestCase):
             status, said = self.repeat()
             home, m = self.set(number + 1)
             self.assertEqual((status, m["state"], m["void_reason"], len(m["attempts"]), m["source"]["changed_files"]), (1, "void", reason, attempts, False), said)
+            self.assertNotIn("Traceback", said)
             self.assertEqual(self.validate("import", home)[0], 0)
             for name in (moment, "battery"):
                 if os.path.exists(os.path.join(self.place, name)):
