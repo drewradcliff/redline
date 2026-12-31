@@ -19,7 +19,7 @@ main ─ cli ─┬─ doctor ─ toolchain ────┐
 | `doctor` | Describes the machine and names anything that would stop a run |
 | `runner` | Owns the workspace, signals and the order of a run |
 | `fixture` | Generates the repository and the answers the workload must produce |
-| `project/` | Generates the TypeScript project: its import graph, modules, tests and packages. The TypeScript workload uses it |
+| `project/` | Generates the TypeScript project: its import graph, modules, tests and packages. `kits/` holds the code of the packages that run. The TypeScript workload uses it |
 | `generate` | A second program, `build/generate-project`, that writes that project to a new directory for `make calibrate` |
 | `worktree` | The Git workload: five steps, each timed and then checked. Also the loop over steps that both workloads use |
 | `typescript` | The experimental TypeScript workload: thirteen steps, the edits they make, which tests are related, and what every tool must give |

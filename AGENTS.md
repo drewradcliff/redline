@@ -13,8 +13,8 @@ make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
 make check-typescript  # after changing src/typescript.blood or src/tap.blood: the workload with the pinned tools
-make check-project  # after changing src/project: types, tests and bundling of the generated project
-make calibrate      # after changing src/project: compares it with two real projects (downloads them once)
+make check-project  # after changing src/project: types, tests, bundling, and that all of its packages' code is used
+make calibrate      # after changing src/project: compares it with two real projects (downloads them once). First record its counts: python3 calibration/calibrate.py accept-generated
 make count-scripts  # after changing what the tests load, calibration/loaded_scripts.py or its two .cjs programs: the counts, sizes and transformations alone, untimed
 make installed-baselines  # only to make or repeat the pins of the references' installed packages (downloads them twice)
 make held-out test-held-out  # after changing calibration/held_out.py or its pins: the held-out reference (downloads it once)

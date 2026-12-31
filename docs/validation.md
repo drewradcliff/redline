@@ -2,7 +2,7 @@
 
 **Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. A physical Linux laptop is ready but has not been measured, and nor has any other second machine. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
-The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set, and Redline's own reading of power [became part of the evidence](#what-changed-with-the-third-schema) on 2026-12-31, also before one. [How to run it](#how-to-run-it) and the results were added later too.
+The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set, and Redline's own reading of power [became part of the evidence](#what-changed-with-each-schema) on 2026-12-31, also before one. [How to run it](#how-to-run-it) and the results were added later too.
 
 It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
 
@@ -292,7 +292,7 @@ These are all the measuring sets that were started. None failed, was interrupted
 
 With 400 files `test-related` is over 60%, so that size is out. No step is over it at the other sizes.
 
-**Which tests notice the edit, confirmed** with Node.js's V8 coverage (`make validation-coverage`):
+**Which tests notice the edit, confirmed** with Node.js's V8 coverage (`make validation-coverage`), in the first generated project. [The present one's](design-typescript-workload.md#which-tests-are-related) selections are others:
 
 | Files | Cases | Load the edited module | Call its functions |
 |---|---|---|---|
@@ -434,9 +434,9 @@ The published file of 2026-12-26 was made before this and stays as it is. The pr
 
 | Needed | Why | Who can do it |
 |---|---|---|
-| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [The direction is approved](design-test-cost.md): heavier ones. The details are in review | Review |
+| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [The direction is approved](design-test-cost.md): heavier ones. [A candidate](design-test-cost.md#the-candidate) loads more and still falls well short, so review has to decide again | Review |
 | Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
-| A mix set from each of the two machines, of one source | [Redline's reading of power](#what-changed-with-the-third-schema) changed `src` since the sets here, so none of them can be compared with a new one. Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
+| A mix set from each of the two machines, of one source | [Redline's reading of power](#what-changed-with-each-schema) changed `src` since the sets here, so none of them can be compared with a new one. Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers. [Tailwind CSS](calibration.md#the-held-out-reference) is installed and held out. Its costs stay unknown until the generator is finished | Later |
 | The CPU time of the tests, for part C | [The tool is built](calibration.md#the-cpu-time-of-the-tests), and no session has been run | An approved session on the Mac |
@@ -459,7 +459,7 @@ Until number 3 is done, the only sets published are from the project's own machi
 
 | [Condition](design-typescript-workload.md#done-when) | State |
 |---|---|
-| 1. The generator passes calibration | **Met:** all twelve limits. They cover type-checking, not the cost of tests |
+| 1. The generator passes calibration | **Met by the first project:** all twelve limits. The present one [meets ten](calibration.md#the-present-project), and the two about cost are not measured. They cover type-checking, not the cost of tests |
 | 2. Repeatable on macOS and on Linux | **Half met:** macOS passes, Linux is pending |
 | 3. The mix is validated and its distribution published | **Not met:** published for one machine. The comparison of two is pending, and the cost of tests is under review |
 | 4. The same errors, test results and bundle on all three platforms | **Met:** CI requires it for every change |
