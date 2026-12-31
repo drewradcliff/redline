@@ -4,6 +4,7 @@ import base64
 import collections
 import copy
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -364,7 +365,7 @@ class Together(Small):
 
     def setUp(self):
         super().setUp()
-        self.kept = os.path.join(self.tmp, "kept")
+        self.kept = os.path.join(self.home, s.TRANSFORMED)
         write(os.path.join(self.home, self.VITE))
         for path in (self.OTHER, self.PACKAGE):
             write(os.path.join(self.home, path))
@@ -437,7 +438,11 @@ class Together(Small):
         with open(path) as f:
             text = f.read()
         elsewhere, unread = noted("/somewhere/a.ts")[0], "cannot be read"
-        for wrong, why in ((None, "Vitest kept 3"), ("a;", unread), ("a;" + NOTE + "W3", unread), ("a;" + NOTE + "%%%%", unread), (elsewhere, unread), (noted(self.home + "x/a.ts")[0], unread), ("a;" + NOTE + base64.b64encode(b'{"id": "1"}').decode(), unread), ("a;" + NOTE + base64.b64encode(b'[{"id": "7"}]').decode(), unread),
+        kept = lambda said, before="a;" + NOTE: before + base64.b64encode(said.encode()).decode()
+        own = json.dumps(self.at(self.OWN))
+        os.symlink("src", self.at("apps/web/linked"))
+        for wrong, why in ((None, "Vitest kept 3"), ("a;", unread), (noted(self.home + "/../elsewhere/a.ts")[0], unread), (noted(self.at("apps/web/src/../src/a.ts"))[0], unread), (noted(self.at("apps/web/linked/a.ts"))[0], unread), (noted("apps/web/src/a.ts")[0], unread), (noted(self.home + "/\0")[0], unread),
+                           (kept('[{"id": "1"}, %s]' % own, before=""), unread), (kept('[{"id": "-1"}, %s]' % own), unread), (kept('[{"id": 1}, %s]' % own), unread), (kept('[{"id": "0"}, %s]' % own), unread), (kept('[{"id": "1"}, 5]'), unread), (kept('[{"id": "1"}, null]'), unread), (kept('[{}]'), unread), (kept("[]"), unread), (kept("null"), unread), (kept("[" * 100000), unread), (kept('{"0": {"id": "1"}, "1": %s}' % own), unread), ("a;" + NOTE + "/w==", unread), ("a;" + NOTE + "\u00e9", unread), ("a;" + NOTE + "W3", unread), ("a;" + NOTE + "%%%%", unread), (elsewhere, unread), (noted(self.home + "x/a.ts")[0], unread), ("a;" + NOTE + base64.b64encode(b'{"id": "1"}').decode(), unread), ("a;" + NOTE + base64.b64encode(b'[{"id": "7"}]').decode(), unread),
                            (noted(self.at("apps/web/src/other.ts"))[0], "not transformed in this run"), (noted(s.h.REPORTER)[0], "reporter once")):
             os.remove(path)
             if wrong is not None:
@@ -449,7 +454,47 @@ class Together(Small):
         with self.assertRaisesRegex(c.Stop, unread):
             good()
         with self.assertRaisesRegex(c.Stop, "reporter once"):
-            together.transformations([TEST, self.OTHER], os.path.join(self.tmp, "nowhere"))
+            together.transformations([TEST, self.OTHER], self.at("nowhere"))
+
+    def test_only_real_files_in_the_copy_are_opened(self):
+        """What is there is not yet compared with what was verified: a link leads anywhere, and a pipe has no end."""
+        _, together = self.run_both()
+        good, outside = lambda: together.transformations([TEST, self.OTHER], self.kept), os.path.join(self.tmp, "outside")
+        path = os.path.join(self.kept, sorted(os.listdir(self.kept))[0])
+        opened, real = [], open
+
+        def watching(file, *more, **others):
+            opened.append(file)
+            return real(file, *more, **others)
+
+        def refused(what):
+            opened.clear()
+            with self.subTest(what=what), mock.patch("builtins.open", watching), self.assertRaisesRegex(c.Stop, "what Vitest kept of a module cannot be read"):
+                good()
+            self.assertEqual([x for x in opened if str(x).startswith((self.kept, outside))], [])
+        self.assertEqual(good()["count"], 3)
+        os.rename(path, outside)  # What it leads to is just what belongs there.
+        for name in (path, os.path.join(self.kept, "_metadata.json")):
+            for what, make in {"link": lambda: os.symlink(outside, name), "dangling": lambda: os.symlink("nowhere", name), "pipe": lambda: os.mkfifo(name), "directory": lambda: os.mkdir(name)}.items():
+                make()
+                refused((os.path.basename(name), what))
+                os.rmdir(name) if what == "directory" else os.remove(name)
+        os.rename(outside, path)
+        self.assertEqual(good()["count"], 3)
+        for at in (self.kept, os.path.dirname(self.kept)):
+            os.rename(at, outside)
+            os.symlink(outside, at)
+            refused("a link in place of " + os.path.basename(at))
+            os.remove(at)
+            os.mkfifo(at) if at == self.kept else os.symlink("nowhere", at)
+            if at == self.kept:
+                refused("a pipe")
+            else:
+                with self.assertRaisesRegex(c.Stop, "reporter once"):
+                    good()
+            os.remove(at)
+            os.rename(outside, at)
+        self.assertEqual(good()["count"], 3)
 
     def test_a_text_that_only_half_looks_transformed(self):
         whole = noted(self.at(self.OWN))[1]
@@ -899,7 +944,8 @@ class Pairs(unittest.TestCase):
             "a case ran, or other cases": [lambda x: bare(x)["files"][3].update(cases_run=1), lambda x: bare(x)["files"][3].update(cases_found=2), lambda x: bare(x)["files"][3].update(cases_found=None), lambda x: bare(x, 1)["files"][3].update(cases_found=1), lambda x: bare(x, 1)["files"][3].update(cases_found=0)],
             "without a case contradict each other": [lambda x: bare(x)["files"][3]["scripts"].update(test=0), lambda x: bare(x)["files"][3]["executed_units"].update(own=10 ** 9)],
             "share do not add up": [lambda x: x[0]["loaded_by"]["own"].append([60, 1]), lambda x: x[1]["loaded_by"]["own"].insert(0, [0, 1]), lambda x: bare(x, 2)["loaded_by"]["test"].clear(), lambda x: x[0]["loaded_by"].update(test=[[1, 30], [1, 30]]), lambda x: x[0]["loaded_by"].update(test=[[61, 1]]), lambda x: x[0]["loaded_by"].update(environment=[[1, 60]] + [[2, 0]])],
-            "fewer than every one did|more scripts than all": [lambda x: x[0]["loaded_by"].update(environment=[[20, 3]], runner=[]) or [f["scripts"].update(environment=15 * (n < 4)) or f["evaluations"].update(environment=15 * (n < 4)) or f["loaded_units"].update(environment=9 * (n < 4)) or f["executed_units"].update(environment=0) or f["functions_run"].update(environment=0) for n, f in enumerate(x[0]["files"])]],
+            "no test files can share": [lambda x: x[0]["loaded_by"].update(environment=[[20, 3]], runner=[]) or [f["scripts"].update(environment=15 * (n < 4)) or f["evaluations"].update(environment=15 * (n < 4)) or f["loaded_units"].update(environment=9 * (n < 4)) or f["executed_units"].update(environment=0) or f["functions_run"].update(environment=0) for n, f in enumerate(x[0]["files"])]],
+            "loaded by another one": [lambda x: x[0]["loaded_by"].update(test=[[60, 1]]), lambda x: bare(x)["loaded_by"].update(test=[[60, 1]]), lambda x: x[1]["loaded_by"].update(test=[[1, 58], [2, 1]])],
             "transformations contradict": [lambda x: x[0]["transformations"].update(by="node"), lambda x: x[0]["transformations"].update(by_file=[1] * 60), lambda x: x[1]["transformations"].update(by_file=None), lambda x: x[0]["transformations"].update(scripts=0), lambda x: x[0]["transformations"].update(count=59), lambda x: x[0]["transformations"].update(loads=59)],
             "transformations of the test files": [lambda x: x[1]["transformations"]["by_file"].pop(), lambda x: x[1]["transformations"].update(count=61), lambda x: x[1]["transformations"].update(by_file=[0, 2] + [1] * 58), lambda x: x[1]["transformations"].update(loads=61)],
             "more was transformed and loaded": [lambda x: x[0]["transformations"].update(loads=10 ** 9)],
@@ -912,6 +958,60 @@ class Pairs(unittest.TestCase):
                         self.assertRegex(problem(change) or "nothing", why)
                     except (AttributeError, KeyError, TypeError, IndexError):  # `calibration_problem` says this about it.
                         self.assertIn(why, ("allowed value|expected fields|not a list", "other test files ran"))
+
+
+class Recorded(unittest.TestCase):
+    """What is recorded, changed so that it cannot be true. A result says itself which record it goes by, so all
+    of this has to be found without comparing it with one."""
+
+    def problem(self, n, run, change):
+        found = filled(c.load("expected", "scripts.json")["selections"])
+        commits = {x["project"]: x["commit"] for x in found}
+        change(found[n]["no_case"] if run else found[n])
+        return s.problem(s.part_c(found), commits, "0" * 64)
+
+    def test_impossible_reports(self):
+        about = lambda **more: lambda x: x["transformations"].update(more)
+
+        def moved(first, second):
+            def change(x):
+                x["transformations"]["by_file"][:2] = [first, second]
+            return change
+
+        def spread(x):
+            # As many loads as before, but fewer scripts in all than the largest file loads.
+            x["loaded_by"]["own"] = [[29, 1], [60, 30]]
+        often, share, more, each = "loaded so often", "no test files can share", "than was loaded", "cannot have loaded so many"
+        cases = [(0, lambda x: x["loaded_by"].update(test=[[60, 1]]), "loaded by another one"), (0, about(scripts=1), often), (0, about(scripts=673), often), (0, about(scripts=3800, count=3800), often), (0, about(loads=1291), often), (0, about(loads=173413), more), (0, about(scripts=5000, count=5000), more),
+                 (1, moved(1, 90), each), (1, moved(60, 31), each), (1, about(scripts=1), often), (1, about(scripts=380), more), (1, spread, share), (2, about(scripts=1), often), (2, about(scripts=451), more), (2, about(loads=2697, count=2697, by_file=[2638] + [1] * 59), more)]
+        for run in (False, True):
+            for n in range(3):
+                self.assertIsNone(self.problem(n, run, lambda x: None))
+            for i, (n, change, why) in enumerate(cases):
+                with self.subTest(run=run, case=i):
+                    self.assertRegex(self.problem(n, run, change) or "nothing", why)
+
+    def test_types_can_be_removed_more_often_than_scripts_are_loaded(self):
+        for run in (False, True):
+            for n in (1, 2):
+                with self.subTest(run=run, n=n):
+                    self.assertIsNone(self.problem(n, run, lambda x: x["transformations"].update(count=5 * x["transformations"]["count"], by_file=[5 * k for k in x["transformations"]["by_file"]])))
+
+    def test_sharing_is_possible_just_when_some_files_could_do_it(self):
+        """Against trying out every way in which four files can load up to three scripts."""
+        def rows(each):
+            return {"files": [{"scripts": dict(dict.fromkeys(s.COMPARED, 0), test=1, own=n)} for n in each], "transformations": {"by": "vitest", "count": 4, "scripts": 4, "loads": 4, "by_file": None}}
+        subsets = [[f for f in range(4) if bits >> f & 1] for bits in range(1, 16)]
+        possible = set()
+        for size in range(4):
+            for chosen in itertools.combinations_with_replacement(subsets, size):
+                possible.add((tuple(sum(f in x for x in chosen) for f in range(4)), tuple(sorted(map(len, chosen)))))
+        with mock.patch.object(s, "SAMPLE", 4):
+            for each in itertools.product(range(4), repeat=4):
+                for size in range(4):
+                    for times in itertools.combinations_with_replacement(range(1, 5), size):
+                        run = dict(rows(each), loaded_by=dict({name: [] for name in s.COMPARED}, test=[[1, 4]], own=sorted([n, k] for n, k in collections.Counter(times).items())))
+                        self.assertEqual(s.together_problem(run, "vitest") is None, (each, times) in possible, (each, times))
 
 
 class Limits(unittest.TestCase):

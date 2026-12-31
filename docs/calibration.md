@@ -224,7 +224,7 @@ Sizes are in [UTF-16 units](#size-and-what-runs), in thousands here:
 
 `make count-scripts` prints the exact figures, and those of the other classes. **What was executed in element-web is one observation:** [it is not the same in every run](#what-is-not-the-same-in-every-run), and no limit or check uses it.
 
-Every file's own row is in `calibration/expected/scripts.json`. It has the counts and sizes, how many tests passed and were not run, and a digest of every test's name and outcome. So have the runs [without a case](#before-the-first-case), and what the files [share](#what-test-files-share) and how often a module was [transformed](#transformations). **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms. Only what was executed in element-web is not in that file.
+Every file's own row is in `calibration/expected/scripts.json`. It has the counts and sizes, how many tests passed and were not run, and a digest of every test's name and outcome. For the run [without a case](#before-the-first-case) it has the counts, the sizes and how many cases were found, but no digest, as no case has an outcome. For both it has what the files [share](#what-test-files-share) and how often a module was [transformed](#transformations). **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms. Only what was executed in element-web is not in that file.
 
 ### Before the first case
 
@@ -249,7 +249,7 @@ They do add to what runs. 10th / 25th / 50th / 75th / 90th percentile, sizes in 
 
 **None of the generated project's own functions run before the first case.** In element-web's median file 1,618 do. These are percentiles of the differences, which are not the differences of the percentiles. The sign is kept, as nothing rules out a negative one.
 
-**Each run has to show that no case ran, and that the same files were loaded:**
+**The run without a case has to show that none ran, and that the same files were loaded:**
 
 - **Vitest finds every case and skips it.** All 727 names have to be those of the first run, each skipped or planned, every file skipped, and nothing failed.
 - **Node.js's runner says nothing about a case whose name does not match,** so how many there were is not known, and the result says `null`. It reports each file as one passed test with the file's path as its name, exactly as it would report a case of that name. Only the summary of the file's own process tells them apart: every number in it has to be 0. In the first run it has to be the number of cases that were reported.
@@ -283,10 +283,10 @@ How often a tool made JavaScript of a module, as V8 counted the calls:
 | Different scripts among those that were loaded | 1,291 | 379 | 450 |
 | How often a test file loaded one | 40,408 | 1,889 | 2,696 |
 
-The runs without a case have the same figures. **Vitest does not transform a module once for all files, as the design says, but once for each of Vite's environments.** The 54 test files with a simulated browser use one, and the 6 without use another. 330 modules were needed in both.
+The runs without a case have the same figures. **Vitest shares a transformed module between the test files that use the same Vite environment.** In this pinned setup of element-web there are two: the 54 test files with a simulated browser use one, and the 6 without use the other. 330 modules were needed in both and transformed twice. Another project or version can have other environments.
 
 - **Node.js:** the calls of the function that removes types, in each process. The three functions that every text goes through there have to agree. It can be more often than there are scripts: without a `type` in `package.json`, Node.js does it again to find out what kind of module it has. The generated project has one. The result has the number for each file.
-- **Vitest:** the calls of Vite's `loadAndTransform` in the process that starts the workers. Vite calls it only when it does not have the result yet. The function is known by its file, which is a pinned one, its name and its whole first line. Vitest also keeps a file for each transformed module, with a note that says which it is. **There have to be as many as calls,** and every transformed module that a test file loaded has to be among them. One is Redline's own reporter, which is not counted. No worker may have removed types besides.
+- **Vitest:** the calls of Vite's `loadAndTransform` in the process that starts the workers. Vite calls it only when it does not have the result yet. The function is known by its file, which is a pinned one, its name and its whole first line. Vitest also keeps a file for each transformed module, with a note that says which it is. Each has to be a real file, and to name one in its own place in the copy. **There have to be as many as calls,** and every transformed module that a test file loaded has to be among them. One is Redline's own reporter, which is not counted. No worker may have removed types besides.
 - **Whether a script was transformed** is seen from its text: Node.js adds the script's URL, and Vitest its note. A text with only half of such a mark stops the count.
 - **Not counted:** what Vite does to read the project's own settings files before the tests, and packages that Node.js loads as they are.
 

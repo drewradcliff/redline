@@ -18,6 +18,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -51,7 +52,7 @@ SIZES = MEASURES[2:]
 # what Vitest keeps of the files that it transformed.
 SIBLINGS = ("shared-utils", "module-api", "shared-components")
 BUILT = ("packages/shared-utils/lib/", "packages/module-api/lib/", "packages/module-api/temp/", "packages/shared-components/dist/")
-TRANSFORMED = "node_modules/.vitest-cache/"
+TRANSFORMED = "node_modules/.vitest-cache"
 # How the packages of each project are told apart, where its build puts what it makes, how many processes
 # with coverage run no test file: Vitest starts its workers from one. Who turns the source into what V8
 # compiles: Node.js in each process for itself, or Vitest in the one that starts the workers. And what is
@@ -532,24 +533,29 @@ class Together:
         """The scripts, each as (path, query), that Vitest transformed and kept in this run: one file for each
         transformation. Its own way to load Redline's reporter is among them once, and is left out."""
         out, reporter = collections.Counter(), 0
-        for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
-            if KEPT_BESIDES.fullmatch(name):
-                continue
-            try:
-                require(KEPT.fullmatch(name), "")
+        try:
+            # The copy is only compared with what was verified after this. Until then a test could have put a
+            # link here that leads out of it, or a pipe that never ends: nothing is opened before all is seen.
+            there = os.path.lexists(directory)
+            require(not there or os.path.realpath(directory) == directory and directory.startswith(self.project.root + os.sep), "")
+            names = sorted(os.listdir(directory)) if there else []
+            require(all(stat.S_ISREG(os.lstat(os.path.join(directory, name)).st_mode) and (KEPT.fullmatch(name) or KEPT_BESIDES.fullmatch(name)) for name in names), "")
+            for name in filter(KEPT.fullmatch, names):
                 with open(os.path.join(directory, name), encoding="utf-8", newline="") as f:
-                    note = f.read().rpartition(NOTE)[2].partition("\n")[0]
-                said = json.loads(base64.b64decode(note, validate=True).decode("utf-8"))
+                    _, noted, note = f.read().rpartition(NOTE)
+                said = json.loads(base64.b64decode(note.partition("\n")[0], validate=True).decode("utf-8"))
                 # A list of values, in which the first is an object that names the others by their place.
-                id_ = said[int(said[0]["id"])]
-                path, _, query = id_.partition("?")
-                if os.path.realpath(path) == os.path.realpath(h.REPORTER):
+                require(noted and isinstance(said, list) and re.fullmatch("[1-9][0-9]*", said[0]["id"]), "")
+                path, _, query = said[int(said[0]["id"])].partition("?")
+                # Its own place, as `Project.locate` requires it of a script that was loaded.
+                require("\0" not in path and os.path.realpath(path) == path, "")
+                if path == os.path.realpath(h.REPORTER):
                     reporter += 1
                     continue
                 require(path.startswith(self.project.root + os.sep), "")
-            except (c.Stop, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-                raise c.Stop("%s: what Vitest kept of a module cannot be read" % self.project.name)
-            out[os.path.relpath(path, self.project.root), query] += 1
+                out[os.path.relpath(path, self.project.root), query] += 1
+        except (c.Stop, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+            raise c.Stop("%s: what Vitest kept of a module cannot be read" % self.project.name)
         require(reporter == 1, "%s: Vitest did not load Redline's reporter once" % self.project.name)
         return out
 
@@ -672,7 +678,7 @@ class ReferenceCopy:
         require(not wrong, "the copy of %s is not what was verified: %s" % (self.name, ", ".join(wrong[:5])))
 
     def require_unchanged(self):
-        provenance.apart(lambda: self.require_only(dict(self.links, **self.built), TRANSFORMED))
+        provenance.apart(lambda: self.require_only(dict(self.links, **self.built), TRANSFORMED + os.sep))
 
     def require_unchanged_and_forget(self):
         """Vitest would use what it kept of the transformed modules in the next run, instead of making it again."""
@@ -996,15 +1002,31 @@ def together_problem(run, transformed_by):
         each = [f["scripts"][name] for f in run["files"]]
         if any(len(x) != 2 or not 1 <= x[0] <= SAMPLE or not x[1] for x in times) or [x[0] for x in times] != sorted({x[0] for x in times}) or sum(n * scripts for n, scripts in times) != sum(each):
             return "the scripts that test files share do not add up"
-        if max(each) > sum(scripts for _, scripts in times) or min(each) < sum(scripts for n, scripts in times if n == SAMPLE):
-            return "a test file loaded more scripts than all together, or fewer than every one did"
+        # Any K files load a script at most K times, and at most as often as all files do. With equal sums this
+        # is all that it takes for some files to exist that load the scripts like that (Gale and Ryser).
+        each.sort(reverse=True)
+        if any(sum(each[:k]) > sum(min(k, n) * scripts for n, scripts in times) for k in range(1, SAMPLE)):
+            return "no test files can share scripts like that"
+    # Every file has the class only for itself: for another, a test file is something else.
+    if run["loaded_by"]["test"] != [[1, SAMPLE]]:
+        return "a test file is loaded by another one as its own"
     about = run["transformations"]
     if about["by"] != transformed_by or (about["by_file"] is None) != (transformed_by == "vitest") or not 1 <= about["scripts"] <= min(about["count"], about["loads"]):
         return "the transformations contradict each other"
     if about["by_file"] is not None and (len(about["by_file"]) != SAMPLE or not all(about["by_file"]) or sum(about["by_file"]) != about["count"] or about["loads"] > about["count"]):
         return "the transformations of the test files do not add up"
-    if about["loads"] > sum(sum(f["scripts"][name] for name in COMPARED) for f in run["files"]) or about["scripts"] > sum(scripts for times in run["loaded_by"].values() for _, scripts in times):
+    # Node.js removes no types below node_modules. Vitest can be told to transform any package.
+    names = [name for name in COMPARED if transformed_by == "vitest" or name != "package"]
+    times = sorted(n for name in names for n, scripts in run["loaded_by"][name] for _ in range(scripts))
+    if about["scripts"] > len(times) or about["loads"] > sum(times):
         return "more was transformed and loaded than was loaded"
+    # The scripts that the fewest files load, and those that the most do.
+    if not sum(times[:about["scripts"]]) <= about["loads"] <= sum(times[len(times) - about["scripts"]:]):
+        return "so many transformed scripts cannot have been loaded so often"
+    # In one file each counts once, and Node.js made it there. It may have removed types more often than that.
+    most = [min(about["scripts"], sum(f["scripts"][name] for name in names)) for f in run["files"]]
+    if about["loads"] > sum(map(min, most, about["by_file"] or most)):
+        return "the test files cannot have loaded so many transformed scripts"
     return None
 
 

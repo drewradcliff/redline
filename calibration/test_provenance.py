@@ -19,6 +19,8 @@ import known_errors
 
 c = known_errors.c
 p = c.program("calibration/provenance.py")
+# `problem` loads it when it needs it. Of several threads, one could find it before it is whole.
+c.program("calibration/loaded_scripts.py")
 
 # Every stand-in counts its starts, and at one of them runs the command in ../hook.json, if there is one.
 STAND_IN = """#!%s -IS
@@ -696,7 +698,9 @@ class Counting(Real):
         ({"tests": 1}, COPY + "rm " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "chmod 600 " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo x > node_modules/new.js", "not what was verified: node_modules/new.js"),
         ({"tests": 1}, COPY + "echo x >> packages/shared-utils/lib/made.js", "not what was verified: packages/shared-utils/lib/made.js"), ({"tests": 1}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),
         ({"tests": 1}, COPY + "rm packages/shared-utils/node_modules/@typescript/old; ln -s ../../src packages/shared-utils/node_modules/@typescript/old", "not what was verified: packages/shared-utils/node_modules/@typescript/old"),
-        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "what Vitest kept of a module cannot be read"), ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/_metadata.json", "not what was verified: node_modules/.vitest-cache/_metadata.json"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "what Vitest kept of a module cannot be read"), ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/_metadata.json", "what Vitest kept of a module cannot be read"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; mkfifo node_modules/.vitest-cache/%s" % ("b" * 40), "what Vitest kept of a module cannot be read"), ({"tests": 2}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../../pnpm-lock.yaml node_modules/.vitest-cache/%s" % ("b" * 40), "what Vitest kept of a module cannot be read"),
+        ({"build": 3}, COPY + "ln -s nowhere node_modules/.vitest-cache", "build ran its tests"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
         ({"build": 1}, COPY + "echo x >> " + UNREAD, "not what was verified: " + UNREAD), ({"build": 3}, COPY + "echo >> pnpm-lock.yaml", "not what was verified: pnpm-lock.yaml"), ({"build": 2}, COPY + "echo x > packages/module-api/made.js", "not what was verified: packages/module-api/made.js"),
         ({"build": 2}, COPY + "mkdir packages/module-api/lib; ln -s ../src packages/module-api/lib/link", "build made a link"), ({"build": 3}, COPY + "mkdir node_modules/.vitest-cache", "build ran its tests"),
         ({"tests": 2}, COPY + "echo x >> " + UNREAD, "copy of element-web is not what was verified: " + UNREAD), ({"tests": 2}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),

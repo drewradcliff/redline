@@ -76,7 +76,7 @@ The first that fits. A script that fits none stops the count.
 
 For a selection of test files: how many different scripts they load together, how many of these are loaded by every file, by at least half, and by one alone, and how often a script is evaluated on average. In the first count, 1,160 of 2,689 package scripts were loaded by all 60 files.
 
-**What is shared differs between runners.** Node.js starts a process for each file, which shares nothing and removes types again. Vitest transforms a module once for all files. So the number of transformations is published for each. *Counted since:* Vitest does it [once for each of Vite's environments](calibration.md#transformations), and element-web's files use two. This difference stays, because Node.js stays, and it is a reason not to expect equal parts even where sums agree.
+**What is shared differs between runners.** Node.js starts a process for each file, which shares nothing and removes types again. Vitest transforms modules in one process, and the test files share the results. So the number of transformations is published for each. *Counted since:* a result is shared by the files that use the same Vite environment. In the pinned setup of element-web there are two, so [some modules are transformed twice](calibration.md#transformations), however many files load them. This difference stays, because Node.js stays, and it is a reason not to expect equal parts even where sums agree.
 
 ### Distributions, light tests included
 
