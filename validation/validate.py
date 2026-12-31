@@ -50,7 +50,7 @@ INPUTS = ("src", "package.blood", "Makefile", "scripts", "validation/validate.py
 SCHEMA = "redline.validation/3"
 # Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
 FIRST_SCHEMA = "redline.validation/1"
-# Sets made before 2026-12-31, whose Redline named the governor of Linux as its power mode, and no source.
+# Sets whose Redline still named the governor of Linux as its power mode, and no source.
 GOVERNOR_SCHEMA = "redline.validation/2"
 OLD_SCHEMAS = (FIRST_SCHEMA, GOVERNOR_SCHEMA)
 # What `redline doctor` has to call its report. Before this one, it had another meaning of the power mode.
@@ -74,6 +74,8 @@ CLOCK_SLACK_S = 5
 # The only power modes that are known not to be low-power. `linux_mode` gives the same names.
 POWER_MODES = ("normal", "high_power")
 WAIT_SLACK_S = 1
+# Why a set ends after a run that succeeded, but whose result is malformed or of another schema.
+FORMLESS = "run %d gave no result of the form that this set needs"
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
 SELECTIONS = {
@@ -147,7 +149,10 @@ OLD_RESULT = dict(RESULT, schema=re.compile(r"redline\.experimental\.typescript/
 # What Linux says about its power, each the same on every CPU or null. See `linux_mode`. A machine may
 # have no platform profile. One that is there and could not be read is null too, and says so.
 GOVERNOR_POWER = {"driver": Maybe(WORDS), "governor": Maybe(WORDS), "energy_preference": Maybe(WORDS), "platform_profile": Maybe(WORDS), "battery": Maybe(BOOLEAN)}
-LINUX_POWER = dict(GOVERNOR_POWER, platform_profile_unreadable=BOOLEAN)
+# A CPU frequency driver's name as the kernel's own are: one word. Every such name but two has the ordinary
+# rule, so no other text may pass for one. Sets of GOVERNOR_SCHEMA are still read without this.
+DRIVER = re.compile(r"[A-Za-z]([A-Za-z0-9_-]{0,30}[A-Za-z0-9])?")
+LINUX_POWER = dict(GOVERNOR_POWER, driver=Maybe(DRIVER), platform_profile_unreadable=BOOLEAN)
 FIRST_CONDITIONS = {"load_average": NUMBER, "power_source": Maybe(re.compile("ac|battery")), "power_mode": Maybe(WORDS), "speed_limit_percent": Maybe(WHOLE), "throttle_events": Maybe(WHOLE)}
 GOVERNOR_CONDITIONS = dict(FIRST_CONDITIONS, linux_power=Maybe(GOVERNOR_POWER))
 CONDITIONS = dict(FIRST_CONDITIONS, linux_power=Maybe(LINUX_POWER))
@@ -404,14 +409,17 @@ def condition_problems(manifest, a, result):
     return out
 
 
-def void_problem(manifest, broken):
+def void_problem(manifest, broken, formless=False):
     """Whether the reason that a void set gives follows from its attempts. `broken` says whether the
-    last one broke a condition. Without this, a finished set could be called void for its result."""
+    last one broke a condition, and `formless` whether its result does not have the set's form, which
+    `read_set` refuses anyway. Without this, a finished set could be called void for its result."""
     n, last = len(manifest["attempts"]), manifest["attempts"][-1] if manifest["attempts"] else None
     if last and last["state"] != "completed":
         allowed = ["run %d was interrupted" % n if last["state"] == "interrupted" else "run %d failed" % n]
     elif broken:
         allowed = ["power conditions changed during run %d" % n, "run %d did not keep to the conditions" % n]
+    elif formless:
+        allowed = [FORMLESS % n]
     elif n < len(manifest["plan"]):
         allowed = ["interrupted while waiting for run %d" % (n + 1), "the machine did not become quiet before run %d" % (n + 1), "power conditions changed before run %d" % (n + 1)]
     else:
@@ -533,7 +541,7 @@ def read_set(directory):
         else:
             problems += ["attempt %d: %s" % (a["number"], w) for w in wrong]
     if manifest["state"] == "void" and manifest["void_reason"] is not None:
-        problems += filter(None, [void_problem(manifest, broken)])
+        problems += filter(None, [void_problem(manifest, broken, bool(attempts) and attempts[-1]["number"] not in results)])
     if len(set(started)) != len(started):
         problems.append("two results started at the same moment")
     times = [t for r in results.values() for t in times_of(r)]
@@ -853,8 +861,8 @@ def linux_power(root="/sys"):
     def everywhere(name):
         values = {policy and setting(os.path.join(policy, name)) for policy in policies}
         return values.pop() or None if len(values) == 1 else None
-    profile = setting(os.path.join(root, "firmware/acpi/platform_profile"))
-    settings = {"driver": everywhere("scaling_driver"), "governor": everywhere("scaling_governor"), "energy_preference": everywhere("energy_performance_preference"),
+    driver, profile = everywhere("scaling_driver"), setting(os.path.join(root, "firmware/acpi/platform_profile"))
+    settings = {"driver": driver if driver and DRIVER.fullmatch(driver) else None, "governor": everywhere("scaling_governor"), "energy_preference": everywhere("energy_performance_preference"),
                 "platform_profile": profile or None, "platform_profile_unreadable": profile == "", "battery": battery}
     return source, settings
 
@@ -1161,8 +1169,12 @@ def run_set(kind, files, label, note, mains, rehearsal):
                 result = parse(data)
             except ValueError:
                 result = None
-            if condition_problems(manifest, manifest["attempts"][-1], result if mismatch(result, RESULT) is None else None):
+            formless = mismatch(result, RESULT) is not None
+            if condition_problems(manifest, manifest["attempts"][-1], None if formless else result):
                 return void("run %d did not keep to the conditions" % p["number"])
+            # What Redline saw cannot be compared then, so `read_set` never accepts this set.
+            if formless:
+                return void(FORMLESS % p["number"])
     manifest["state"] = "complete"
     save(directory, manifest)
     return directory, manifest

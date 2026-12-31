@@ -45,11 +45,15 @@ From what the set recorded, by `check`, `import`, `report` and `compare` alike. 
 | The run itself | Start and end fit the measured duration. Redline's result was started in between. From that start to the end of the attempt there was time for making the fixture and for every iteration, warmups included, to within 5 s. It used no more CPU time than there was |
 | Void | The reason follows from the runs. A finished set that kept to the conditions cannot be called void |
 
-**On Linux** the governor alone does not show a low-power mode. Under `intel_pstate`, `powersave` is the ordinary governor and the processor's energy preference decides. Under other drivers it holds the lowest speed. The same goes for `amd-pstate-epp`. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them:
+**On Linux** the governor alone does not show a low-power mode, because what it means depends on the driver. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them. The first line that applies decides:
 
-| Low-power | Not low-power | Unknown, so refused |
-|---|---|---|
-| Profile `low-power`, `quiet` or `cool`; preference `power` or `balance_power`; `powersave` under any other driver | Preference `balance_performance` or `performance`; `schedutil`, `ondemand`, `conservative` or `performance` under any other driver | Anything else, anything that differs between CPUs or cannot be read, no driver, and a CPU that runs without these settings |
+| | Low-power | Not low-power | Unknown, so refused |
+|---|---|---|---|
+| 1. **The platform profile,** whatever the driver says | `low-power`, `quiet` or `cool` | Never by itself: with none, `balanced`, `balanced-performance` or `performance`, the driver's line decides | Any other profile |
+| 2. **The drivers `intel_pstate` and `amd-pstate-epp`.** They let the processor choose its speed, and `powersave` is their ordinary governor. The energy preference decides | Preference `power` or `balance_power` | Preference `balance_performance` or `performance` | Any other preference or none, and any other governor than `powersave` and `performance` |
+| 3. **Every other driver.** The governor decides, and `powersave` holds the lowest speed. An energy preference is recorded and not used | Governor `powersave` | Governor `schedutil`, `ondemand`, `conservative` or `performance` | Any other governor |
+
+Whatever differs between CPUs or cannot be read is recorded as null, and so is everything when a CPU runs without these settings. **A driver is a single name,** of letters, digits, `-` and `_`, that begins with a letter and ends with a letter or digit. Any other text is null too, and not another driver. Without a driver the mode is unknown, unless the profile is a low one.
 
 A platform profile is optional, so a machine without one is judged by the rest. One that is there and cannot be read, or holds anything but a few plain words, is not a missing one: it is recorded as null with `platform_profile_unreadable: true`, and the mode is unknown.
 
@@ -153,7 +157,8 @@ Publishing finds copies as well. A set's name has to follow from its date, machi
 ### Failures
 
 - A run that fails or is interrupted ends the set and makes it **void**. So do changed power conditions and a machine that does not become quiet.
-- A void set is kept and published. Its replacement is a new, whole set.
+- **So does a run that succeeds, but gives a result that is malformed or of another schema.** Nothing more is run, because Redline's own reading cannot be compared. Such a set is kept in `results/validation`, but it can never be used or published, as after [a changed source](#how-the-source-is-checked), and later sets name it all the same.
+- Any other void set is kept and published. Its replacement is a new, whole set.
 - **A complete set is never repeated because of its result.** Each set names the earlier ones of its kind from the same machine, and `make check-validation` fails if one of those is missing.
 
 ### Choosing the number of test files

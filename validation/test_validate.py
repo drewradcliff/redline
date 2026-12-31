@@ -372,7 +372,7 @@ class Conditions(Case):
             a.update(before=copy.deepcopy(state), after=copy.deepcopy(state))
             self.change(home, m, a["number"], lambda r: r["environment"].update(host=dict(m["machine"]["host"])))
 
-    def older(self, home, m, schema=v.GOVERNOR_SCHEMA):
+    def older(self, home, m, schema=v.GOVERNOR_SCHEMA, governor="powersave"):
         """The same set as an older tool and an older Redline made it."""
         m["schema"] = schema
         for a in m["attempts"]:
@@ -383,7 +383,7 @@ class Conditions(Case):
                     del state["linux_power"]
         host = m["machine"]["host"]
         if host["os"] == "linux":
-            host.update(power_source=None, power_mode="powersave")
+            host.update(power_source=None, power_mode=governor)
         for a in m["attempts"]:
             self.change(home, m, a["number"], lambda r: (r.update(schema=OLD_RESULT), r["environment"].update(host=dict(host))))
 
@@ -499,6 +499,21 @@ class Conditions(Case):
         del m["attempts"][0]["before"]["linux_power"]["platform_profile_unreadable"]
         self.manifest(home, m)
         self.assertProblem(home, "expected fields")
+
+    def test_a_driver_without_a_real_name_is_no_evidence(self):
+        malformed = ("", " ", "@", "-", "...", "1", "intel_pstate acpi-cpufreq", " acpi-cpufreq", "acpi-cpufreq,", "-intel_pstate", "intel_pstate-", "a" * 33)
+        for n, driver in enumerate(malformed):
+            with self.subTest(driver):
+                # Everything agrees that this is fast, by the rule for ordinary drivers.
+                home, m = self.linux(n + 1, driver=driver, governor="performance", energy_preference="power")
+                self.assertEqual(m["attempts"][0]["before"]["power_mode"], "high_power")
+                self.assertProblem(home, "linux_power.driver is not an allowed value")
+                # The second schema allowed it, and what was valid stays so.
+                self.older(home, m, governor="performance")
+                self.assertEqual(v.read_set(home)[2], [])
+        for n, driver in enumerate(("acpi-cpufreq", "cppc_cpufreq", "p4-clockmod", "tegra194", "a" * 32)):
+            home, _ = self.linux(50 + n, driver=driver, governor="performance", energy_preference="power")
+            self.assertEqual(v.read_set(home)[2], [])
 
     def test_redline_and_its_doctor_must_agree_with_linuxs_settings(self):
         def edited(number, what, attempts=(), mains=False, **power):
@@ -651,6 +666,11 @@ class Conditions(Case):
         self.manifest(home, m)
         self.assertEqual(v.read_set(home)[2], [])
         self.assertIsNone(v.analyse(home)["repeatable"])
+        # Nor does a good result become one of another form by being called that.
+        m["attempts"][4]["after"]["power_source"], m["void_reason"] = "ac", v.FORMLESS % 5
+        self.manifest(home, m)
+        self.assertProblem(home, "does not follow from its attempts")
+        m["attempts"][4]["after"]["power_source"], m["void_reason"] = "battery", "power conditions changed during run 5"
         # A condition broken earlier is no reason that ended the set.
         m["attempts"][1]["after"]["power_source"] = "battery"
         self.manifest(home, m)
@@ -1228,6 +1248,41 @@ class Source(unittest.TestCase):
                 home, m = self.set()
                 self.assertEqual((m["schema"], m["state"], m["machine"]["host"]["power_source"], m["attempts"][0]["before"]["linux_power"]), (v.SCHEMA, "complete", state["power_source"], state["linux_power"]))
                 self.assertEqual(self.validate("import", home)[0], 0)
+
+    def test_a_result_of_another_form_ends_the_set_for_good(self):
+        laptop = dict(MAC, linux_power=LINUX)
+
+        def older(r):
+            """As the Redline before this one made it, on Linux."""
+            r["schema"] = OLD_RESULT
+            r["environment"]["host"] = dict(r["environment"]["host"], power_mode="powersave", power_source=None)
+
+        def without_source(r):
+            r["environment"]["host"] = {k: x for k, x in r["environment"]["host"].items() if k != "power_source"}
+        cases = [(number, change, why) for number in (1, 3, 5) for change, why in ((older, "schema is not an allowed value"), (without_source, "host does not have exactly the expected fields"), (None, "not a JSON document"))]
+        for n, (number, change, why) in enumerate(cases):
+            with self.subTest(number=number, why=why):
+                self.fresh("form-%d" % n, laptop, os="linux", power_source="ac", power_mode="normal")
+                self.prepare(v.repeat_plan(1, 5), v.REPEAT)
+                path = os.path.join(self.place, "result-%d" % number)
+                with open(path) as f:
+                    r = json.load(f)
+                if change:
+                    change(r)
+                self.write(path, json.dumps(r) if change else "{")
+                status, said = self.validate("run", "repeat", "--files", "1", "--machine", "mac-a")
+                self.assertEqual((status, self.runs()), (1, number), said)
+                self.assertNotIn("Traceback", said)
+                self.assertRegex(said, "the set is not usable:\n  attempt %d.*%s\n$" % (number, why))
+                home, m = self.set()
+                self.assertEqual((m["state"], m["void_reason"], len(m["attempts"]), m["attempts"][-1]["state"]), ("void", "run %d gave no result of the form that this set needs" % number, number, "completed"))
+                for a in m["attempts"]:
+                    with open(self.at(os.path.join(home, a["file"])), "rb") as f:
+                        self.assertEqual(hashlib.sha256(f.read()).hexdigest(), a["sha256"])
+                for command in ("check", "import", "report"):
+                    status, said = self.validate(command, home)
+                    self.assertEqual((status, bool(re.search(why, said))), (1, True), said)
+                self.assertFalse(os.path.exists(self.at("validation/results")))
 
     def test_a_source_that_is_not_the_commits_starts_nothing(self):
         same = "cp src/main.blood kept && %s && mv kept src/main.blood"
