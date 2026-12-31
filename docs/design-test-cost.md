@@ -1,6 +1,6 @@
 # Design: tests that load what real tests load
 
-**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, before the first case and after it, what test files share and how often a module is transformed, with part C in evaluation mode. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, before the first case and after it, what test files share and how often a module is transformed, with part C in evaluation mode, and the tool that will measure the CPU times. No time has been measured. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
@@ -136,7 +136,7 @@ Against element-web on the same machine, with calibration's factor of 1.5. **Pro
 
 ### How the times are measured
 
-Declared here, before anything is measured:
+Declared here, before anything is measured. [The tool that does it](calibration.md#the-cpu-time-of-the-tests) is built, and no session has been run:
 
 1. **Conditions** as for a [validation set](validation.md#conditions): physical, idle, mains power, load below a quarter of the CPUs before each command.
 2. **Six commands:** 5, 15 and 60 test files, of each project. For the generated one these are the workload's own selections.
@@ -147,7 +147,7 @@ Declared here, before anything is measured:
 7. **A complete session is not repeated because of its result.** Failed and interrupted ones are published as void.
 8. The Mac's session decides. The ThinkPad's is published, and a ratio beyond 1.5 there is brought to review.
 
-The [origin of exploratory data](validation.md#where-a-new-result-comes-from) is now recorded by `costs.py`. Whatever measures part C has to record the same before the first such session, and process trees on Linux before any memory figure from there.
+The [origin of exploratory data](validation.md#where-a-new-result-comes-from) is now recorded by `costs.py`. `validation/timing.py`, which measures part C, records the same. Process trees on Linux have to be recorded before any memory figure from there.
 
 ### Evaluation mode first
 
@@ -247,7 +247,7 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the present project would fail. **Still missing:** every time. Part C calls its three lines about CPU time "missing evidence" until then.
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the present project would fail. Also built: [the tool for the CPU times](calibration.md#the-cpu-time-of-the-tests), tested with stand-ins only. **Still missing:** every time, which needs an approved session, and the separate diagnostics of memory and initialization. Part C calls its three lines about CPU time "missing evidence" until then.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.

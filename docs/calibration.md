@@ -12,6 +12,7 @@ make calibrate
 make calibrate-errors    # optional: what the references' known compiler errors cost
 make count-scripts       # optional: only what the tests load, without timing anything
 make test-calibrate      # tests of the tools: no network, and only stand-ins are measured
+make test-part-c         # the same for the tool that will time the tests
 ```
 
 The first run downloads the references: 40 s on the machine below, and 2.4 GB of disk. After that it takes about a minute, the time to read every installed file twice and the time to [count what the tests load](#what-the-tests-load), and needs no network. It fails if the generated project misses a limit. It waits for a load average below a quarter of the CPUs, for up to 10 minutes, and then writes `results/calibration.json` with every raw run. It needs Python 3.9 or newer, without packages. To remove it all, delete `.toolchain/calibration`. While it counts what the tests load, it also needs up to 1.7 GB for copies [in `/var/tmp`](#the-place-of-the-copies), which it removes again.
@@ -199,7 +200,7 @@ Counted on 2026-12-30, macOS ARM64. 60 test files of each project, in the order 
 | Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | would fail |
 | CPU time of 5, of 15 and of 60 test files | | | factor of 1.5 | **missing evidence** |
 
-**The last three of the ten lines have not been measured, so part C cannot pass yet,** whatever the counts say. Once it is enforced, a line without evidence stops a calibration like one that fails.
+**The last three of the ten lines [have not been measured](#the-cpu-time-of-the-tests), so part C cannot pass yet,** whatever the counts say. Once it is enforced, a line without evidence stops a calibration like one that fails.
 
 | 10th / 25th / 50th / 75th / 90th percentile | element-web | Generated | Generated, the workload's own 60 |
 |---|---|---|---|
@@ -352,7 +353,63 @@ The [first count](design-test-cost.md#the-finding) had 775 own modules, with tes
 
 ### Not measured yet
 
-Any time, that of initialization included: it needs [the declared session](design-test-cost.md#how-the-times-are-measured).
+Any time, that of initialization included. The tool for part C's three lines about CPU time is built, and is described next. **No session has been run, and `validation/part-c/` does not exist yet.**
+
+## The CPU time of the tests
+
+`validation/timing.py` does what [the design declares](design-test-cost.md#how-the-times-are-measured), and nothing else does. No calibration, benchmark or CI job starts a session.
+
+```sh
+make part-c-session MACHINE=mac-m4      # one whole session, only after it was approved
+make check-part-c                       # every published session, worked out again from its samples
+python3 validation/timing.py check SESSION.json      # the same for any session
+python3 validation/timing.py report SESSION.json     # every sample, and the medians of a complete session
+python3 validation/timing.py import SESSION.json     # check it, then copy it to validation/part-c
+python3 validation/timing.py evaluate SESSION.json   # the ten lines of part C, with its times
+make test-part-c                        # tests of the tool: only stand-ins run
+```
+
+Of the references it needs only element-web, which an earlier `make calibrate` or `make count-scripts` has installed.
+
+### What a session does
+
+- **Six commands, 42 times:** 5, 15 and 60 test files of each project, in one warmup round and six measured ones. For element-web they are the first ones by the SHA-256 of their paths, and for the generated project the workload's own. Within the measured rounds every command is once in every position and follows every other one once. The warmup has the order of the last round.
+- **The generated project is as the workload leaves it:** a new worktree after the last edit, whose module must be the one in every published result.
+- **The figure** is user plus system time from `wait4`, of the command and of every process that was waited for. A command's figure is the mean of the middle two of its six samples. Part C judges the ratio of two such figures, and exactly 1.5 is within the limit.
+- **Every command starts cold.** It gets a new, empty home and temporary directory. Vitest keeps transformed modules in `node_modules/.vitest-cache` even with `--no-cache`, so this is deleted after every command. The operating system's file cache stays warm.
+- **After every command** all of it is compared again: Redline's files, commit and programs, Node.js, the copy of element-web and the generated project. The outcome of every test file has to be the [recorded one](#how-they-are-counted).
+- **The conditions are those of a [validation set](validation.md#conditions),** checked by the same code: a declared physical machine, mains power, and a load below a quarter of the CPUs before each command, for which it waits up to 10 minutes. There is no option to skip any of this.
+- **Times are shown only at the end,** so that nobody can stop a session because of them.
+
+**The cold cache is a choice that the design does not make.** An agent's second run would find Vitest's cache warm, and element-web's figure would then be lower. It has to be approved before the first session.
+
+### What ends a session
+
+A wrong outcome, a command that takes over 10 minutes, a changed file, a condition that no longer holds, a process that outlives its command, Ctrl-C, `SIGTERM` or `SIGHUP`. **The session is then void.** It keeps every command that ran, says why it ended, and has no median. A CPU time that is not known is null. If the tool itself is killed, the file stays as "in progress", which is no evidence either.
+
+A file is never overwritten, and a complete session of the same machine, commit of each project, packages, tools and test files is never repeated. The next session names all earlier ones, and `make check-part-c` fails if one of them is not published. What a failed command printed stays in `results/part-c-logs`, and is never published.
+
+### From a session to part C
+
+`check` trusts no summary. It works out the plan, the outcomes, the order of events, the conditions, the medians and the verdicts again from the samples. This does not depend on what this checkout pins, so an old session stays checkable.
+
+`evaluate` also requires that the session is complete, is the Mac's, is the only complete one of its kind, and is about the projects, packages, tools and outcomes that are pinned now. Its commit must be in the history, with exactly the programs that measured. **Otherwise the three lines stay "missing evidence".** It prints and enforces nothing: `make calibrate` does not read sessions, and enforcement still comes [with the heavier tests](design-test-cost.md#evaluation-mode-first).
+
+The ThinkPad's session is only for review, and `evaluate` refuses it. On Linux a session uses [the validation tool's own reading of power](validation.md#on-linux), not the one that [has yet to be corrected in Redline](design-test-cost.md#order-of-work), and it is refused when a fact about power cannot be read. It lists no processes there, so it does not depend on that either.
+
+### What a session cannot show
+
+- **A process that nobody waited for.** Its CPU time is in no figure. On Linux every such process is found. On macOS one is found while it is in the command's group, or while it still runs from Node.js or the copies. One that left the group and ended before the command did is missed.
+- **A file that was changed and put back** during a command.
+- **Forgery.** Each attempt has a digest over everything before it. This finds accidents and careless edits. It is not a signature.
+- **Why a command cost what it did.** Both runners write their outcomes through a small reporter, which is part of the cost.
+- **That it was this ThinkPad:** only its processor, number of CPUs and system are declared. Its model and memory are recorded, not required.
+
+### What was not tried
+
+The tool has only ever run stand-ins: small programs in place of the package manager, Vitest and Node.js's runner. It has not run on the ThinkPad at all. So it is not known how long a session takes, or whether every one of the 42 real commands passes. The outcomes recorded for the generated project are from before the workload's edits. The edited module has the same tests, but if one behaved otherwise, the first command would end the session as void.
+
+**Memory and the time of initialization need tools of their own,** with instruments, and never give a time for part C.
 
 ## What the known errors cost
 

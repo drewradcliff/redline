@@ -124,5 +124,19 @@ validation-costs: build
 	python3 -B validation/costs.py bundles
 	python3 -B validation/costs.py processes
 
+# The CPU time of the tests, for part C of docs/design-test-cost.md. A session only starts on a declared
+# physical machine: MACHINE is mac-m4 or thinkpad. Start one only after it was approved.
+# See docs/calibration.md. No other target starts one.
+.PHONY: part-c-session check-part-c test-part-c
+part-c-session: noted-build
+	python3 -I -B validation/timing.py run --machine $(MACHINE)
+
+check-part-c:
+	python3 -I -B validation/timing.py check
+
+# Only stand-ins run, and no time of theirs means anything.
+test-part-c:
+	python3 -B validation/test_timing.py
+
 clean:
 	rm -rf build .blood

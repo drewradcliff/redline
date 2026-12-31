@@ -19,6 +19,7 @@ make count-scripts  # after changing what the tests load, calibration/loaded_scr
 make installed-baselines  # only to make or repeat the pins of the references' installed packages (downloads them twice)
 make held-out test-held-out  # after changing calibration/held_out.py or its pins: the held-out reference (downloads it once)
 make test-validation check-validation  # after changing validation/ or a published set
+make test-part-c check-part-c  # after changing validation/timing.py or anything it loads from calibration/ and validation/: stand-ins only
 make calibrate # only for the TypeScript fixture: downloads and measures its reference projects
 ```
 
@@ -56,4 +57,4 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 
 ## Where things are
 
-`docs/architecture.md` describes the modules. Tests sit beside the code as `src/*_tests.blood`; `scripts/e2e.sh` tests the built binary. `calibration/` is a separate development tool in Python, because Blood cannot yet report a child's CPU time: run `make test-calibrate` after changing it, and never move its limits to make a project pass. Failure tests use a real `git` wrapper that fails, hangs or lies (`src/testing_tests.blood`), not a mock.
+`docs/architecture.md` describes the modules. Tests sit beside the code as `src/*_tests.blood`; `scripts/e2e.sh` tests the built binary. `calibration/` is a separate development tool in Python, because Blood cannot yet report a child's CPU time: run `make test-calibrate` after changing it, and never move its limits to make a project pass. `validation/timing.py` measures part C's CPU times: never start `make part-c-session` without the maintainer's approval of that session. Failure tests use a real `git` wrapper that fails, hangs or lies (`src/testing_tests.blood`), not a mock.

@@ -200,15 +200,22 @@ def deny_sockets():
         raise OSError(ctypes.get_errno(), "cannot refuse sockets")
 
 
-def start(args, cwd, work, online=False, extra=None):
-    """Runs a program with a fixed environment, and returns its exit status and output. No clock and
-    no resource usage is read, except to stop it after TIMEOUT_S."""
+def isolated(args, work, online=False, extra=None):
+    """How a program is started with a fixed environment and without a network: its arguments, its whole
+    environment, and what the new process does before it."""
     env = dict({"PATH": os.path.join(c.NODE, "bin") + ":/usr/bin:/bin", "HOME": work, "TMPDIR": work, "LC_ALL": "C", "TZ": "UTC", "CI": "1", "NO_COLOR": "1"}, **(extra or {}))
     before = None
     if not online and platform.system() == "Darwin":
         args = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"] + args
     elif not online:
         before = deny_sockets
+    return args, env, before
+
+
+def start(args, cwd, work, online=False, extra=None):
+    """Runs a program as `isolated` says, and returns its exit status and output. No clock and no resource
+    usage is read, except to stop it after TIMEOUT_S."""
+    args, env, before = isolated(args, work, online, extra)
     with tempfile.TemporaryFile() as out:
         child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=before)
         try:

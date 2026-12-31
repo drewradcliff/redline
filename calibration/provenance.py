@@ -1,6 +1,6 @@
 """Where a calibration result comes from: which commit, programs, tools and projects.
 
-calibrate.py and known_errors.py load this with `calibrate.program`. It is never started by itself. A
+calibrate.py, known_errors.py and validation/timing.py load this with `calibrate.program`. It is never started by itself. A
 Record is made before anything is measured. When everything has been measured, `finish` looks at every
 file again and gives the record only if nothing differs. `write` then refuses a result that is not
 whole. All of this happens outside the timed runs. docs/calibration.md says what is not covered.
@@ -28,15 +28,15 @@ COUNTING_UNSIZED = tuple(path for path in COUNTING if path not in ("calibration/
 # Every file of this repository that decides what is measured and how, for each kind of result.
 # "counts" are the counts alone, which are compared and shown but not written.
 MEASURING = {"calibration": PROGRAMS + CONFIGURATION + ("calibration/expected/generated.json",) + COUNTING, "known-errors": PROGRAMS + CONFIGURATION + ("calibration/known_errors.py",),
-             "counts": PROGRAMS + CONFIGURATION[:2] + COUNTING}
+             "counts": PROGRAMS + CONFIGURATION[:2] + COUNTING, "part-c-times": PROGRAMS + CONFIGURATION[:2] + COUNTING + ("validation/timing.py",)}
 # The rest is Redline itself.
 REDLINE = ("src", "package.blood", "Makefile", "scripts")
 BUILT_FROM = ("src", "package.blood", "Makefile")
 BINARIES = ("build/redline", "build/generate-project")
-STARTED = {"calibration": BINARIES, "known-errors": BINARIES[:1], "counts": BINARIES}
+STARTED = {"calibration": BINARIES, "known-errors": BINARIES[:1], "counts": BINARIES, "part-c-times": BINARIES}
 BUILDING, BUILT = os.path.join("build", "building.json"), os.path.join("build", "built-from.json")
 # The projects of each kind of result, in its order.
-PROJECTS = {"calibration": ["element-web", "generated", "playwright"], "known-errors": ["element-web", "playwright"]}
+PROJECTS = {"calibration": ["element-web", "generated", "playwright"], "known-errors": ["element-web", "playwright"], "part-c-times": ["element-web", "generated"]}
 ROLES = {"element-web": "primary", "generated": "candidate", "playwright": "second opinion"}
 TOOLS = {"typescript": c.TYPESCRIPT, "node": c.NODE}
 # What a package manager writes that depends on the place and time of the installation, as in
@@ -346,11 +346,16 @@ def own_part(found):
     return {p: about for p, about in found.items() if not root_of(p)}
 
 
+def references_of(kind, pins):
+    """The references that this kind of result needs. The counts alone have no list, and need all."""
+    return [ref for ref in pins["references"] if ref["name"] in PROJECTS.get(kind, [ref["name"]])]
+
+
 class Record:
     def __init__(self, kind, settings):
         self.kind, self.settings, self.measuring, self.generated, self.corrections = kind, settings, MEASURING[kind], None, {}
         self.require_programs()
-        references = c.load("references.json")["references"]
+        references = references_of(kind, c.load("references.json"))
         for ref in references:
             c.pinned_packages(ref)
             c.check_reference(ref)  # Puts Redline's compiler configuration there.
@@ -391,7 +396,7 @@ class Record:
         parts.update({os.path.basename(TOOLS[name]): found for name, found in tools.items()})
         require("lib/tsc" in tools["typescript"], "TypeScript is not installed: use `make tools`")
         projects = []
-        for ref in pins["references"]:
+        for ref in references_of(self.kind, pins):
             parts[ref["name"]], about = reference(ref, pins)
             about["installed"] = require_pinned(ref, about["installed"])
             projects.append(about)
