@@ -61,7 +61,7 @@ test "a run is marked experimental and keeps each step's samples apart" {
 
         let json = redline.typescript_report.to_json(r)?
         assert std.json.decode<redline.typescript_report.Result>(json)? == r
-        for part in ["\"schema\": \"redline.experimental.typescript/0\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
+        for part in ["\"schema\": \"redline.experimental.typescript/1\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
         for text in [json, redline.typescript_report.to_text(r)] { assert !text.contains(dir.path()) && !text.contains(tools.path()) }
         // A selection can hold files that have nothing to do with the edited module, and must say so.
         r.tests.related.files = 400

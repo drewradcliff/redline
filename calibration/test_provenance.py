@@ -58,7 +58,7 @@ def other(tool):
 """ % sys.executable
 HERE = c.this_platform()
 HOST = {"os": c.PLATFORMS[HERE][0], "os_version": "1.2", "kernel_version": "1.2", "architecture": c.PLATFORMS[HERE][1], "cpu_model": "Test CPU w/ Graphics", "logical_cpus": 4, "performance_cpus": 2, "efficiency_cpus": 2, "memory_bytes": 1, "power_mode": "normal", "power_source": "ac"}
-DOCTOR = STAND_IN + "started('redline')\nprint(%r)\n" % json.dumps({"host": HOST, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]})
+DOCTOR = STAND_IN + "started('redline')\nprint(%r)\n" % json.dumps({"schema": "redline.doctor/2", "host": HOST, "tools": [{"name": n, "state": "ready"} for n in ("typescript", "node")]})
 GENERATE = STAND_IN + r"""
 started("generate")
 home, light = sys.argv[1], LIGHT

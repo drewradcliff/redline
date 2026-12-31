@@ -1,6 +1,6 @@
 # Methodology
 
-This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/2`. The TypeScript workload is experimental, and [its design](design-typescript-workload.md) describes it.
+This describes `git-worktree-lifecycle` version 1 and result schema `redline.result/3`. The TypeScript workload is experimental, and [its design](design-typescript-workload.md) describes it.
 
 ## Fixture
 
@@ -25,6 +25,8 @@ Each Git time runs from just before the process is created until it has exited, 
 Each step has a permanent ID, unique within its workload, and a category saying what kind of work it is. Timings are kept and summarized by ID. **Never add up or average a category**: a later workload will have steps that share one, such as a type check that fails and one that passes. In this workload each category is used once, so the two names match.
 
 Schema 2 changed only names: `operations` became `steps`, `operation` became `step`, and `category` is new. What version 1 of this workload does and times did not change, so its results in either schema are comparable.
+
+Schema 3 changed only what two fields say on Linux. `power_mode` is `normal`, `low_power` or `high_power` on every system, or null when that is not known. In schema 2 it was the CPU frequency governor there, and `power_source` was always null. **So `powersave` in an older result from Linux does not show a low-power mode,** and neither does its note about reduced power: under `intel_pstate` that is the ordinary governor. Results from macOS mean the same in both. What is timed did not change, and neither did the workload's version. `redline doctor` changed in the same way, from `redline.doctor/1` to `redline.doctor/2`.
 
 ## Controls
 
@@ -51,7 +53,7 @@ These figures describe one run. Two runs should be compared only with the same w
 |---|---|
 | Caches | Warm and not controlled; recorded as `warm_uncontrolled`. Clearing them needs elevated privileges |
 | Background load | Load average recorded before and after; noted above a quarter of the logical CPUs |
-| Power | Power source and mode recorded where readable; battery and low-power modes noted |
+| Power | Power source and mode recorded where readable; battery and low-power modes noted. On Linux they are worked out from the power supplies, the CPU frequency driver, its governor and energy preference, and the platform profile, [by the rules of the validation](validation.md#how-the-conditions-are-checked). Anything missing or contradictory gives null, and those settings are not in the result |
 | File system | Type and free space of the working directory recorded; in-memory file systems noted |
 | Git | Version recorded, and the path when it is a standard install location; otherwise `<custom>` |
 | Heat | **Not measured.** Look for drift across the iterations |

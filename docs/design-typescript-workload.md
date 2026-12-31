@@ -99,7 +99,7 @@ The patch is compared with the original commit, not with the index. Redline work
 
 ### Experimental results
 
-`redline run --workload typescript` writes `redline.experimental.typescript/0`, not `redline.result/2`, with a null version. Nothing can take it for a finished benchmark, and the Git workload's results stay as they are. The format may change without notice until version 1.
+`redline run --workload typescript` writes `redline.experimental.typescript/1`, not `redline.result/3`, with a null version. Nothing can take it for a finished benchmark, and the Git workload's results stay as they are. The format may change without notice until version 1 of the workload. The number after the slash only tells formats apart: in `/0`, the power mode on Linux [was the governor](methodology.md#steps).
 
 ## Where the time goes
 

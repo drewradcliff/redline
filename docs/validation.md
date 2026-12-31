@@ -2,7 +2,7 @@
 
 **Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. A physical Linux laptop is ready but has not been measured, and nor has any other second machine. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
-The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set. [How to run it](#how-to-run-it) and the results were added later too.
+The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set, and Redline's own reading of power [became part of the evidence](#what-changed-with-the-third-schema) on 2026-12-31, also before one. [How to run it](#how-to-run-it) and the results were added later too.
 
 It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
 
@@ -45,13 +45,44 @@ From what the set recorded, by `check`, `import`, `report` and `compare` alike. 
 | The run itself | Start and end fit the measured duration. Redline's result was started in between. From that start to the end of the attempt there was time for making the fixture and for every iteration, warmups included, to within 5 s. It used no more CPU time than there was |
 | Void | The reason follows from the runs. A finished set that kept to the conditions cannot be called void |
 
-**On Linux** the governor alone does not show a low-power mode. Under `intel_pstate`, `powersave` is the ordinary governor and the processor's energy preference decides. Under other drivers it holds the lowest speed. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them:
+**On Linux** the governor alone does not show a low-power mode. Under `intel_pstate`, `powersave` is the ordinary governor and the processor's energy preference decides. Under other drivers it holds the lowest speed. The same goes for `amd-pstate-epp`. So the set records the driver, governor, energy preference and platform profile, and the mode has to follow from them:
 
 | Low-power | Not low-power | Unknown, so refused |
 |---|---|---|
-| Profile `low-power`, `quiet` or `cool`; preference `power` or `balance_power`; `powersave` under any other driver | Preference `balance_performance` or `performance`; `schedutil`, `ondemand`, `conservative` or `performance` under any other driver | Anything else, anything that differs between CPUs, and no driver |
+| Profile `low-power`, `quiet` or `cool`; preference `power` or `balance_power`; `powersave` under any other driver | Preference `balance_performance` or `performance`; `schedutil`, `ondemand`, `conservative` or `performance` under any other driver | Anything else, anything that differs between CPUs or cannot be read, no driver, and a CPU that runs without these settings |
 
-The power source comes from the mains adapter's own entry. `--mains`, the operator's word, counts only where Linux names no source **and** says that there is no battery.
+A platform profile is optional, so a machine without one is judged by the rest. One that is there and cannot be read, or holds anything but a few plain words, is not a missing one: it is recorded as null with `platform_profile_unreadable: true`, and the mode is unknown.
+
+The power source comes from the mains adapter's own entry, and from USB only where there is no such adapter:
+
+| Reading | What follows |
+|---|---|
+| An adapter says that it is online | `ac`, also beside another one that is not. Nothing else ever gives `ac` |
+| Every adapter says that it is offline, and there is a battery | `battery` |
+| A supply that is no battery, mains adapter or USB port, that names no type, or whose type or scope is malformed or cannot be read | It could be anything. No fallback to USB, no `battery`, and nobody can say that there is no battery |
+| A battery slot that says it is empty (`present` is 0) | No evidence of a battery, nor that the machine never has one |
+| A mains adapter that is offline, or an adapter that does not say, and no battery | A contradiction, because the machine runs. The source is unknown. A USB port that is offline is none, since desktops have those |
+| The battery of a mouse or a headset, whose scope is the device | Left out |
+
+`--mains`, the operator's word, counts only where Linux names no source **and** shows for certain that there is no battery. In the third, fourth and fifth row it does not.
+
+**Redline reads the same files itself, by the same rules,** and says only `ac` or `battery` and `normal`, `low_power` or `high_power`, or null. What Linux wrote stays in the set's evidence. Both readers are tested with one list of made-up machines, [`linux-power.json`](../validation/testdata/linux-power.json). In a set from Linux they have to agree, about null too:
+
+- `redline doctor`, asked before the set, with the tool's reading just after it. Otherwise no set is made.
+- The same doctor with the reading before the first run. **So a change between two good modes while the tool waits for run 1 makes the set void.**
+- Every run's result with the reading after that run.
+
+#### What changed with the third schema
+
+New sets are `redline.validation/3`, and hold only results of `redline.experimental.typescript/1`. In those, `power_mode` means the same on both systems. Before, Redline called Linux's governor the mode and named no source there.
+
+| Set | Results in it | Redline's own reading on Linux |
+|---|---|---|
+| `redline.validation/1` | `redline.experimental.typescript/0` only | No place for Linux's settings, so none from Linux can be valid |
+| `redline.validation/2` | `redline.experimental.typescript/0` only | The governor as the mode, and no source |
+| `redline.validation/3` | `redline.experimental.typescript/1` only | As above: normalized, and it has to agree |
+
+The older two are read exactly as before, and nothing makes them anew. No set passes under another schema than its own. An old and a new set are never compared, because their sources and results differ. The checks of sets from a Mac are the same in all three.
 
 The three sets of 2026-12-26 were checked again this way, unchanged, and pass.
 
@@ -179,7 +210,7 @@ Anybody with another machine can follow the same steps, but **sets from outside 
 
    `doctor` must call TypeScript, Node.js and esbuild ready. If the source tree is another one, check out the commit that a published set names.
 2. Close everything else. Keep the machine on mains power and do not use it until the end. Logging in over SSH is fine. A laptop must not suspend: keep its lid open, and check that it does not sleep when idle.
-3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify, and it reads the power source and mode itself. `redline doctor` shows no power source on Linux, and calls the governor the mode: neither matters here. Add `VALIDATE=--mains` only when the tool asks for it, on a desktop that is on mains power:
+3. Try the tooling, then measure. The tool names what is missing if the machine does not qualify, and it reads the power source and mode itself. `redline doctor` has to show the same. Add `VALIDATE=--mains` only when the tool asks for it, on a desktop that is on mains power:
 
    ```sh
    make validate-rehearsal
@@ -399,8 +430,7 @@ The published file of 2026-12-26 was made before this and stays as it is. The pr
 |---|---|---|
 | A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [The direction is approved](design-test-cost.md): heavier ones. The details are in review | Review |
 | Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
-| Redline's own reading of power on Linux | `doctor` shows no source, and results call `powersave` a reduced-power mode, which is wrong under `intel_pstate`. The validation tool does not depend on it. Correcting it changes `src`, after which the sets here cannot be compared with new ones | With the next change to the workload |
-| A mix set from each of the two machines, of one source | Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
+| A mix set from each of the two machines, of one source | [Redline's reading of power](#what-changed-with-the-third-schema) changed `src` since the sets here, so none of them can be compared with a new one. Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
 | A second real project's test costs | element-web is one project, and heavy on user interface. Playwright's own tests need browsers. [Tailwind CSS](calibration.md#the-held-out-reference) is installed and held out. Its costs stay unknown until the generator is finished | Later |
 | The CPU time of the tests, for part C | [The tool is built](calibration.md#the-cpu-time-of-the-tests), and no session has been run | An approved session on the Mac |

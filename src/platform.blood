@@ -15,7 +15,7 @@ pub struct Host {
     pub performance_cpus: Option<u64> = .None
     pub efficiency_cpus: Option<u64> = .None
     pub memory_bytes: Option<u64> = .None
-    /// macOS: `normal`, `low_power` or `high_power`. Linux: the CPU frequency governor.
+    /// `normal`, `low_power` or `high_power`, on every system.
     pub power_mode: Option<str> = .None
     /// `ac` or `battery`.
     pub power_source: Option<str> = .None
@@ -55,7 +55,9 @@ pub fn host() -> Host needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sy
     let facts = parse_linux(read("/proc/cpuinfo"), read("/proc/meminfo"), read("/etc/os-release"))
     facts.architecture = arch
     facts.kernel_version = nonempty(read("/proc/sys/kernel/osrelease"))
-    facts.power_mode = nonempty(read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"))
+    let power = linux_power("/sys")
+    facts.power_source = power.source
+    facts.power_mode = power.mode
     facts
 }
 
@@ -157,6 +159,132 @@ pub fn parse_pmset_source(text: str) -> Option<str> {
     if text.contains("'AC Power'") { return .Some("ac") }
     if text.contains("'Battery Power'") { return .Some("battery") }
     .None
+}
+
+/// Power as [[Host]] gives it.
+@derive(Eq, Show)
+pub struct Power {
+    pub source: Option<str> = .None
+    pub mode: Option<str> = .None
+}
+
+/// What Linux says about its power, from `root`, which is `/sys` except in tests. Nothing that Linux
+/// wrote is passed on: both facts are Redline's own words. `validation/validate.py` reads the same
+/// files by the same rules, and both are tested with `validation/testdata/linux-power.json`.
+pub fn linux_power(root: str) -> Power needs { std.sys.Fs } {
+    Power {
+        source: linux_source(std.path.join(root, "class/power_supply")),
+        mode: linux_mode(setting(std.path.join(root, "firmware/acpi/platform_profile")), std.path.join(root, "devices/system/cpu")),
+    }
+}
+
+/// A mains adapter decides, and USB only where there is none. `ac` needs one that says it is online.
+/// `battery` needs a battery, all of them offline, and no entry that could be another adapter.
+priv fn linux_source(supplies: str) -> Option<str> needs { std.sys.Fs } {
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(supplies) ?? return .None
+    let battery = false
+    let unclear = false
+    let mains: Vec<str> = []
+    let usb: Vec<str> = []
+    for e in entries {
+        let supply = std.path.join(supplies, e.name)
+        let scope = setting(std.path.join(supply, "scope"))
+        // A mouse or a headset has a battery too, of which the scope is the device.
+        if scope == .Some("Device") { continue }
+        let known = scope is .None || scope == .Some("System") || scope == .Some("Unknown")
+        let kind = if known { setting(std.path.join(supply, "type")) ?? "" } else { "" }
+        if kind == "Battery" {
+            // A slot without a battery has an entry too, on some laptops.
+            let present = setting(std.path.join(supply, "present")) ?? "1"
+            if present == "1" { battery = true }
+        } else if kind == "Mains" {
+            mains.push(setting(std.path.join(supply, "online")) ?? "")
+        } else if kind == "USB" {
+            usb.push(setting(std.path.join(supply, "online")) ?? "")
+        } else {
+            unclear = true
+        }
+    }
+    if mains.contains("1") { return .Some("ac") }
+    if unclear { return .None }
+    let adapters = if mains.is_empty() { usb } else { mains }
+    if adapters.contains("1") { return .Some("ac") }
+    for online in adapters { if online != "0" { return .None } }
+    if battery && !adapters.is_empty() { .Some("battery") } else { .None }
+}
+
+/// The governor alone does not tell. With a driver that lets the processor choose its speed,
+/// `powersave` is the ordinary governor and the energy preference decides. With any other driver,
+/// `powersave` holds the lowest speed. `profile` is the firmware's, which not every machine has.
+priv fn linux_mode(profile: Option<str>, cpus: str) -> Option<str> needs { std.sys.Fs } {
+    if profile is .Some(p) {
+        if p == "low-power" || p == "quiet" || p == "cool" { return .Some("low_power") }
+        if p != "balanced" && p != "balanced-performance" && p != "performance" { return .None }
+    }
+    let policies: Vec<str> = []
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(cpus) ?? return .None
+    for e in entries {
+        if !cpu_name(e.name) { continue }
+        let cpu = std.path.join(cpus, e.name)
+        let policy = std.path.join(cpu, "cpufreq")
+        if std.sys.Fs.exists(policy) ?? false {
+            policies.push(policy)
+        } else if setting(std.path.join(cpu, "online")) != .Some("0") {
+            // A CPU that runs without saying how. Only one that is switched off may be left out.
+            return .None
+        }
+    }
+    let driver: str = everywhere(policies, "scaling_driver") ?? return .None
+    let governor: str = everywhere(policies, "scaling_governor") ?? return .None
+    if driver == "intel_pstate" || driver == "amd-pstate-epp" {
+        if governor != "powersave" && governor != "performance" { return .None }
+        let preference: str = everywhere(policies, "energy_performance_preference") ?? return .None
+        if preference == "power" || preference == "balance_power" { return .Some("low_power") }
+        if preference == "balance_performance" { return .Some("normal") }
+        return if preference == "performance" { .Some("high_power") } else { .None }
+    }
+    if governor == "powersave" { return .Some("low_power") }
+    if governor == "schedutil" || governor == "ondemand" || governor == "conservative" { return .Some("normal") }
+    if governor == "performance" { .Some("high_power") } else { .None }
+}
+
+/// The setting `name` when every one of `policies` gives the same, and `.None` otherwise.
+priv fn everywhere(policies: [str], name: str) -> Option<str> needs { std.sys.Fs } {
+    let same: Option<str> = .None
+    for policy in policies {
+        let value = setting(std.path.join(policy, name)) ?? ""
+        if value.is_empty() || same is .Some(s) && s != value { return .None }
+        same = .Some(value)
+    }
+    same
+}
+
+/// Whether `name` is `cpu` and a number. `cpufreq` and `cpuidle` lie beside those.
+priv fn cpu_name(name: str) -> bool {
+    if !name.starts_with("cpu") || name.len() == 3 { return false }
+    for b in std.bytes.of_str(name[3..name.len()]) { if b < '0' || b > '9' { return false } }
+    true
+}
+
+/// One of Linux's settings. `.None` only when there is no such file, and `""` when there is one that
+/// cannot be read or does not hold a few plain words, so that the two are never confused.
+priv fn setting(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        // A link that leads nowhere is there all the same.
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return if missing(path) { .None } else { .Some("") },
+        std.sys.IoError { .. } | std.Malformed { .. } => return .Some(""),
+    }
+    let t = text.trim()
+    if t.len() > 160 { return .Some("") }
+    for b in std.bytes.of_str(t) {
+        let letter = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+        if !letter && !" .,:;()@+_%'*=-".contains(std.text.from_utf8([b]) ?? "/") { return .Some("") }
+    }
+    .Some(t)
+}
+
+priv fn missing(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?; false } catch { std.sys.IoError { kind, .. } => kind is .NotFound }
 }
 
 pub struct Volume {

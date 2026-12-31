@@ -24,13 +24,18 @@ import validate as v
 
 with open(os.path.join(v.HERE, "testdata", "result.json"), "rb") as f:
     REAL = v.parse(f.read())
+# The real one is older. What changed since is only what it calls itself, and what it says about power on Linux.
+OLD_RESULT, RESULT = REAL["schema"], "redline.experimental.typescript/1"
+REAL["schema"] = RESULT
+with open(os.path.join(v.HERE, "testdata", "linux-power.json"), encoding="utf-8") as f:
+    POWER = json.load(f)
 PATHS = ["test/a/t-%03d.test.ts" % n for n in range(400)]
 FAKE = {n: (n * 10, min(n, 85), hashlib.sha256("".join(p + "\n" for p in PATHS[:n]).encode()).hexdigest()) for n in v.SIZES}
 BASE = 100_000_000
 MAC = {"load_average": 1.0, "power_source": "ac", "power_mode": "normal", "speed_limit_percent": None, "throttle_events": None, "linux_power": None}
 UNIQUE = itertools.count(1)
 # What a ThinkPad with Ubuntu 24.04 says on mains power.
-LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "battery": True}
+LINUX = {"driver": "intel_pstate", "governor": "powersave", "energy_preference": "balance_performance", "platform_profile": None, "platform_profile_unreadable": False, "battery": True}
 
 
 def stamp(second):
@@ -60,6 +65,24 @@ def result(files, warmup, iterations, duration):
         r["iterations"].append({"index": i, "warmup": i < warmup, "status": "completed", "steps": steps, "total_ns": sum(s["duration_ns"] for s in steps), "failure": None})
     summarize(r)
     return r
+
+
+def lay_out(root, case):
+    """Lays out below ROOT what a case of testdata/linux-power.json describes. That file says how."""
+    def kept(paths):
+        return {k: x for k, x in paths.items() if not any((k + "/").startswith(w + "/") for w in case.get("without", []))}
+    links, files = dict(kept(POWER["links"]), **case.get("links", {})), dict(kept(POWER["files"]), **case.get("files", {}))
+    for path in case.get("empty", []) + case.get("unreadable", []):
+        files.pop(path, None)
+        os.makedirs(os.path.join(root, path))
+    for path in list(files) + list(links):
+        at = os.path.join(root, path)
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        if path in links:
+            os.symlink(links[path], at)
+        else:
+            with open(at, "w", encoding="utf-8", newline="") as f:
+                f.write(files[path] + "\n")
 
 
 class Case(unittest.TestCase):
@@ -339,11 +362,30 @@ class Conditions(Case):
         home, m = self.build(number=number)
         state = dict(MAC, power_source="ac", linux_power=dict(LINUX, **power))
         state["power_mode"] = v.linux_mode(state["linux_power"])
-        m["machine"]["host"].update(os="linux", power_source=None, power_mode=state["linux_power"]["governor"])
+        self.seen(home, m, state)
+        return home, m
+
+    def seen(self, home, m, state):
+        """Every reading of the set is `state`, and so is what Redline and its doctor say."""
+        m["machine"]["host"].update(os="linux", power_source=state["power_source"], power_mode=state["power_mode"])
         for a in m["attempts"]:
             a.update(before=copy.deepcopy(state), after=copy.deepcopy(state))
             self.change(home, m, a["number"], lambda r: r["environment"].update(host=dict(m["machine"]["host"])))
-        return home, m
+
+    def older(self, home, m, schema=v.GOVERNOR_SCHEMA):
+        """The same set as an older tool and an older Redline made it."""
+        m["schema"] = schema
+        for a in m["attempts"]:
+            for state in (a["before"], a["after"]):
+                if state["linux_power"]:
+                    del state["linux_power"]["platform_profile_unreadable"]
+                if schema == v.FIRST_SCHEMA:
+                    del state["linux_power"]
+        host = m["machine"]["host"]
+        if host["os"] == "linux":
+            host.update(power_source=None, power_mode="powersave")
+        for a in m["attempts"]:
+            self.change(home, m, a["number"], lambda r: (r.update(schema=OLD_RESULT), r["environment"].update(host=dict(host))))
 
     def test_every_run_needs_mains_power_and_no_low_power_mode(self):
         for n, (when, edit, pattern) in enumerate([
@@ -404,9 +446,7 @@ class Conditions(Case):
         def stated(number, battery, source=None):
             home, m = self.linux(number, battery=battery)
             m["machine"]["mains_stated_by_operator"] = True
-            for a in m["attempts"]:
-                a["before"]["power_source"] = a["after"]["power_source"] = source
-            self.manifest(home, m)
+            self.seen(home, m, dict(m["attempts"][0]["before"], power_source=source))
             return home
         self.assertEqual(v.read_set(stated(1, False))[2], [])
         self.assertProblem(stated(2, True), "power source is unknown")
@@ -438,11 +478,68 @@ class Conditions(Case):
         self.assertProblem(home, "does not follow from Linux's settings")
         # The first form of a set had no place for these settings.
         home, m = self.linux(4)
-        m["schema"] = v.FIRST_SCHEMA
-        for a in m["attempts"]:
-            del a["before"]["linux_power"], a["after"]["linux_power"]
-        self.manifest(home, m)
+        self.older(home, m, v.FIRST_SCHEMA)
         self.assertProblem(home, "does not follow from Linux's settings")
+
+    def test_a_platform_profile_that_could_not_be_read_is_not_a_missing_one(self):
+        self.assertProblem(self.linux(1, platform_profile_unreadable=True)[0], "whether it is in a low power mode is unknown")
+        # Called normal all the same, by everyone.
+        home, m = self.linux(2)
+        for a in m["attempts"]:
+            a["after"]["linux_power"]["platform_profile_unreadable"] = True
+        self.manifest(home, m)
+        self.assertProblem(home, "after it ran: the power mode does not follow from Linux's settings")
+        # Unreadable, and named.
+        home, m = self.linux(3, platform_profile="balanced", platform_profile_unreadable=True)
+        self.assertProblem(home, "name a platform profile that could not be read")
+        for n, wrong in enumerate((None, 0, "no")):
+            home, m = self.linux(4 + n, platform_profile_unreadable=wrong)
+            self.assertProblem(home, "platform_profile_unreadable is not an allowed value")
+        home, m = self.linux(7)
+        del m["attempts"][0]["before"]["linux_power"]["platform_profile_unreadable"]
+        self.manifest(home, m)
+        self.assertProblem(home, "expected fields")
+
+    def test_redline_and_its_doctor_must_agree_with_linuxs_settings(self):
+        def edited(number, what, attempts=(), mains=False, **power):
+            """A sound set, but for what the doctor or Redline says in those attempts."""
+            home, m = self.linux(number, battery=not mains)
+            m["machine"]["mains_stated_by_operator"] = mains
+            if mains:
+                self.seen(home, m, dict(m["attempts"][0]["before"], power_source=None))
+            self.assertEqual(v.read_set(home)[2], [])
+            if what == "doctor":
+                m["machine"]["host"].update(power)
+                self.manifest(home, m)
+            for n in attempts:
+                self.change(home, m, n, lambda r: r["environment"]["host"].update(power))
+            return home
+        number = itertools.count(1)
+        # The governor and no source, as Redline used to say, are not taken for the present facts.
+        for power, seen, unfit in (({"power_source": None}, "source", "its power source is unknown"), ({"power_source": "battery"}, "source", "it is on battery"), ({"power_mode": "powersave"}, "mode", "its power mode is not a known one"),
+                                   ({"power_mode": None}, "mode", "whether it is in a low power mode is unknown"), ({"power_mode": "low_power"}, "mode", "it is in low power mode"), ({"power_mode": "high_power"}, "mode", None)):
+            home = edited(next(number), "doctor", **power)
+            self.assertProblem(home, "attempt 1: before it ran: `redline doctor` saw another power %s" % seen)
+            self.assertEqual([p for p in v.read_set(home)[2] if p.startswith("not an acceptable")], ["not an acceptable machine: " + unfit] if unfit else [])
+            for n in (1, 5):
+                self.assertProblem(edited(next(number), "Redline", [n], **power), "attempt %d: Redline saw another power %s" % (n, seen))
+        # An unknown source is one that all agree about, and never one that somebody did see.
+        self.assertProblem(edited(next(number), "doctor", mains=True, power_source="ac"), "`redline doctor` saw another power source")
+        self.assertProblem(edited(next(number), "Redline", [3], mains=True, power_source="ac"), "attempt 3: Redline saw another power source")
+        home, m = self.linux(next(number))
+        m["machine"]["mains_stated_by_operator"] = True
+        self.seen(home, m, dict(m["attempts"][0]["before"]))
+        self.assertEqual(v.read_set(home)[2], [])
+        m["machine"]["host"]["power_source"] = None
+        self.manifest(home, m)
+        self.assertProblem(home, "`redline doctor` saw another power source")
+        # Two known modes: the machine changed before the first run, or the doctor was wrong.
+        home, m = self.linux(next(number))
+        for a in m["attempts"][1:]:
+            for state in (a["before"], a["after"]):
+                state["power_mode"], state["linux_power"]["energy_preference"] = "high_power", "performance"
+            self.change(home, m, a["number"], lambda r: r["environment"]["host"].update(power_mode="high_power"))
+        self.assertEqual(v.read_set(home)[2], [])
 
     def test_what_linuxs_settings_mean(self):
         def mode(**settings):
@@ -457,31 +554,33 @@ class Conditions(Case):
         ]:
             self.assertEqual(mode(**settings), expected, settings)
         self.assertIsNone(v.linux_mode(None))
+        self.assertIsNone(v.linux_mode(dict(LINUX, platform_profile_unreadable=True)))
 
     def test_reading_linuxs_files(self):
-        def tree(name, supplies, preferences=("balance_performance",) * 2):
-            root = os.path.join(self.tmp.name, name)
-            files = {"class/power_supply/%s/%s" % (s, f): t for s, facts in supplies.items() for f, t in facts.items()}
-            for n, p in enumerate(preferences):
-                files.update({"devices/system/cpu/cpu%d/cpufreq/%s" % (n, f): t for f, t in (("scaling_driver", "intel_pstate"), ("scaling_governor", "powersave"), ("energy_performance_preference", p))})
-            files["class/power_supply/.keep"] = ""
-            for path, text in files.items():
-                os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
-                with open(os.path.join(root, path), "w") as f:
-                    f.write(text + "\n")
-            os.remove(os.path.join(root, "class/power_supply/.keep"))
-            return v.linux_power(root)
-        plugged, battery, mouse = {"type": "Mains", "online": "1"}, {"type": "Battery", "status": "Full"}, {"type": "Battery", "scope": "Device"}
-        self.assertEqual(tree("a", {"AC": plugged, "BAT0": battery}), ("ac", LINUX))
-        self.assertEqual(tree("b", {"AC": dict(plugged, online="0"), "BAT0": battery})[0], "battery")
-        # The adapter's own entry decides, not a USB port that also says it is online.
-        self.assertEqual(tree("c", {"AC": dict(plugged, online="0"), "BAT0": battery, "usb": {"type": "USB", "online": "1"}})[0], "battery")
-        source, settings = tree("d", {"mouse": mouse})
-        self.assertEqual((source, settings["battery"]), (None, False))
-        source, settings = tree("e", {"BAT0": battery})
-        self.assertEqual((source, settings["battery"]), (None, True))
-        self.assertIsNone(tree("f", {"AC": plugged}, ("balance_performance", "power"))[1]["energy_preference"])
-        self.assertEqual(v.linux_power(os.path.join(self.tmp.name, "none")), (None, {k: None for k in LINUX}))
+        self.assertGreaterEqual(len(POWER["cases"]), 100)
+        for n, case in enumerate(POWER["cases"]):
+            with self.subTest(case["name"]):
+                root = os.path.join(self.tmp.name, "sys-%d" % n)
+                lay_out(root, case)
+                source, settings = v.linux_power(root)
+                self.assertEqual(settings, dict(POWER["evidence"], **case.get("evidence", {})))
+                self.assertEqual((source, v.linux_mode(settings)), (case["source"], case["mode"]))
+                self.assertIsNone(v.mismatch(settings, v.LINUX_POWER))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read everything")
+    def test_what_may_not_be_read_is_not_missing(self):
+        for n, (path, source, settings) in enumerate([
+            ("firmware/acpi/platform_profile", "ac", {"platform_profile": None, "platform_profile_unreadable": True}), ("firmware", "ac", {"platform_profile": None, "platform_profile_unreadable": True}),
+            ("devices/acpi/BAT0/type", "ac", {"battery": None}), ("devices/acpi/AC", None, {"battery": True}), ("class/power_supply", None, {"battery": None}),
+            ("devices/system/cpu", "ac", {"driver": None, "governor": None, "energy_preference": None}),
+        ]):
+            root = os.path.join(self.tmp.name, "sys-%d" % n)
+            lay_out(root, {"files": {"firmware/acpi/platform_profile": "balanced"}})
+            at = os.path.join(root, path)
+            os.chmod(at, 0)
+            found = v.linux_power(root)
+            os.chmod(at, 0o755)
+            self.assertEqual(found, (source, dict(dict(LINUX, platform_profile="balanced"), **settings)), path)
 
     def test_the_load_limit_comes_from_the_machine(self):
         home, m = self.build(number=1)
@@ -562,15 +661,54 @@ class Conditions(Case):
         self.assertEqual(v.read_set(home)[2], [])
 
     def test_the_sets_from_before_are_still_read(self):
-        home, m = self.build()
-        m["schema"] = v.FIRST_SCHEMA
-        for a in m["attempts"]:
-            del a["before"]["linux_power"], a["after"]["linux_power"]
-        self.manifest(home, m)
+        for n, schema in enumerate(v.OLD_SCHEMAS):
+            home, m = self.build(number=n + 1)
+            self.older(home, m, schema)
+            self.assertEqual(v.read_set(home)[2], [])
+            self.assertTrue(v.analyse(home)["repeatable"])
+        # From Linux, Redline named the governor then, and no source. That is still required, and still not enough.
+        home, m = self.linux(3)
+        self.older(home, m)
         self.assertEqual(v.read_set(home)[2], [])
-        m["schema"] = v.SCHEMA
-        self.manifest(home, m)
-        self.assertProblem(home, "expected fields")
+        for number, power, what in ((4, {"power_mode": "normal"}, "mode"), (5, {"power_source": "battery"}, "source")):
+            home, m = self.linux(number)
+            self.older(home, m)
+            self.change(home, m, 2, lambda r: r["environment"]["host"].update(power))
+            self.assertProblem(home, "attempt 2: Redline saw another power %s" % what)
+        home, m = self.linux(6, energy_preference="power")
+        self.older(home, m)
+        self.assertProblem(home, "low power mode")
+
+    def test_no_set_passes_as_one_of_another_schema(self):
+        number = itertools.count(1)
+        for make in (lambda n: self.build(number=n), self.linux):
+            for schema in v.OLD_SCHEMAS + (v.SCHEMA,):
+                # A result of the other kind, in all runs or in one.
+                for runs in (range(1, 6), (4,)):
+                    home, m = make(next(number))
+                    if schema != v.SCHEMA:
+                        self.older(home, m, schema)
+                    for n in runs:
+                        self.change(home, m, n, lambda r: r.update(schema=RESULT if schema != v.SCHEMA else OLD_RESULT))
+                    self.assertProblem(home, "attempt 4.schema is not an allowed value")
+                # The same set under another name.
+                for other in v.OLD_SCHEMAS + (v.SCHEMA, "redline.validation/4", "redline.validation/", None, [], 3):
+                    home, m = make(next(number))
+                    if schema != v.SCHEMA:
+                        self.older(home, m, schema)
+                    m["schema"] = other
+                    self.manifest(home, m)
+                    if other != schema:
+                        self.assertProblem(home, "not an allowed value|expected fields")
+
+    def test_an_old_and_a_new_set_are_not_compared(self):
+        a, _ = self.build("mix", label="mac-a")
+        b, m = self.build("mix", label="other")
+        self.older(b, m)
+        self.assertEqual(v.read_set(b)[2], [])
+        for pair in ((a, b), (b, a)):
+            with self.assertRaisesRegex(v.Stop, "do not have the same workload$"):
+                v.compare(*pair)
 
 
 class Privacy(Case):
@@ -772,10 +910,10 @@ class Running(Case):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def run_fake(self, body, kind="repeat", files=1, rehearsal=False, load=(0.1, 0, 0), conditions=None):
-        """Runs a set whose Redline is `body`."""
+    def run_fake(self, body, kind="repeat", files=1, rehearsal=False, load=(0.1, 0, 0), conditions=None, **host):
+        """Runs a set whose Redline is `body`, on the usual machine but for HOST."""
         self.fake(body)
-        machine = {"label": "mac-a", "host": copy.deepcopy(REAL["environment"]["host"]), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
+        machine = {"label": "mac-a", "host": dict(copy.deepcopy(REAL["environment"]["host"]), **host), "model": None, "virtual": False, "container": False, "shared_ci": False, "mains_stated_by_operator": False, "note": None}
         source = {"commit": "a" * 40, "source_tree": "b" * 40, "changed_files": False, "compiler": "blood 0.0.22", "binary_sha256": "c" * 64}
         with mock.patch.object(v, "machine_facts", lambda *a: machine), mock.patch.object(v, "source_facts", lambda strict: source), mock.patch.object(v, "ROOT", self.tmp.name), \
                 mock.patch("os.getloadavg", lambda: load), mock.patch("builtins.print"), \
@@ -822,6 +960,29 @@ class Running(Case):
         with mock.patch.object(v, "now", lambda: next(times)):
             home, m = self.run_fake("exit 0\n")
         self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", "run 1 did not keep to the conditions", 1))
+
+    def test_the_doctor_must_have_seen_the_power_that_the_tool_sees(self):
+        linux = dict(MAC, linux_power=dict(LINUX))
+        fast = dict(linux, power_mode="high_power", linux_power=dict(LINUX, energy_preference="performance"))
+        for host, why in (({"power_mode": "high_power"}, "saw another power mode"), ({"power_mode": "powersave"}, "saw another power mode"), ({"power_source": None}, "saw another power source"), ({"power_source": "battery"}, "saw another power source")):
+            with self.assertRaisesRegex(v.Stop, why):
+                self.run_fake("exit 1\n", conditions=lambda: copy.deepcopy(linux), **dict({"os": "linux"}, **host))
+        self.assertFalse(os.path.exists(v.LOCAL))
+        # The mode changes while the tool waits for the first run. Both are fine, but not that it changed.
+        readings = iter([linux, fast, fast])
+        home, m = self.run_fake("exit 0\n", conditions=lambda: copy.deepcopy(next(readings)), os="linux")
+        self.assertEqual((m["state"], m["void_reason"], len(m["attempts"])), ("void", "run 1 did not keep to the conditions", 1))
+        self.assertIn("before it ran: `redline doctor` saw another power mode", v.condition_problems(m, m["attempts"][0], None))
+
+    def test_another_doctor_is_not_asked(self):
+        good = {"schema": v.DOCTOR, "host": REAL["environment"]["host"], "tools": []}
+        for report, works in ((good, True), (dict(good, schema="redline.doctor/1"), False), ({k: good[k] for k in ("host", "tools")}, False), ([], False)):
+            self.fake("echo '%s'\n" % json.dumps(report))
+            if works:
+                self.assertEqual(v.machine_facts("mac-a", None, False)["host"], good["host"])
+            else:
+                with self.assertRaisesRegex(v.Stop, "its report is not redline.doctor/2"):
+                    v.machine_facts("mac-a", None, False)
 
     def test_waiting(self):
         clock = [0.0]
@@ -870,7 +1031,7 @@ def conditions(count=[0]):
     count[0] += 1
     if count[0] %% 2 == 0:  # The first reading is made before the set, and two more for every run.
         moment_of_test("ready-%%d" %% (count[0] // 2))
-    return dict(%(mac)r, power_source="battery" if os.path.exists(os.path.join(%(place)r, "battery")) else "ac")
+    return dict(%(mac)r, **({"power_source": "battery"} if os.path.exists(os.path.join(%(place)r, "battery")) else {}))
 """
 # In Redline's place: it gives the next prepared result, as if it had just been measured.
 REDLINE = """#!%(python)s -I
@@ -909,7 +1070,7 @@ def replayed():
     home, out = os.path.join(v.HERE, "results", "2026-12-26-mac-m4-mix-1"), {}
     for p in v.mix_plan(1):
         with open(os.path.join(home, "attempt-%02d.json" % p["number"]), "rb") as f:
-            out[p["test_files"]] = v.parse(f.read())
+            out[p["test_files"]] = dict(v.parse(f.read()), schema=RESULT)
     return out
 
 
@@ -926,11 +1087,12 @@ class Source(unittest.TestCase):
         self.home = os.path.realpath(tmp.name)
         self.fresh()
 
-    def fresh(self, name="redline"):
-        """A committed checkout with its built program, and a place beside it for everything simulated."""
+    def fresh(self, name="redline", state=MAC, **host):
+        """A committed checkout with its built program, and a place beside it for everything simulated: a
+        machine that is always as STATE says, and which Redline sees as the usual one but for HOST."""
         self.root, self.place = os.path.join(self.home, name), os.path.join(self.home, name + ".place")
         os.mkdir(self.place)
-        names = {"place": self.place, "python": sys.executable, "mac": MAC}
+        names = {"place": self.place, "python": sys.executable, "mac": state}
         with open(os.path.join(v.HERE, "validate.py"), encoding="utf-8") as f:
             text = f.read()
         self.assertEqual(text.count(START), 1)
@@ -943,8 +1105,8 @@ class Source(unittest.TestCase):
         self.write(os.path.join(self.place, "redline"), REDLINE % names)
         self.write(os.path.join(self.place, "blood"), BLOOD % names)
         os.chmod(os.path.join(self.place, "blood"), 0o755)
-        host = self.results[1]["environment"]["host"]
-        self.write(os.path.join(self.place, "doctor"), json.dumps({"host": host, "tools": [{"name": n, "state": "ready"} for n in v.TOOLS]}))
+        self.host = dict(self.results[1]["environment"]["host"], **host)
+        self.write(os.path.join(self.place, "doctor"), json.dumps({"schema": v.DOCTOR, "host": self.host, "tools": [{"name": n, "state": "ready"} for n in v.TOOLS]}))
         self.write("build/redline", REDLINE % names)
         os.chmod(self.at("build/redline"), 0o755)
         self.sh("git init -q && git add -A && git commit -qm all")
@@ -972,6 +1134,7 @@ class Source(unittest.TestCase):
             r = copy.deepcopy(self.results[p["test_files"]])
             r["started_at"] = "STARTED"
             r["setup"]["fixture_ns"] = 1
+            r["environment"]["host"] = self.host
             r["configuration"].update(iterations=protocol["iterations"], warmup_iterations=protocol["warmup"])
             r["environment"]["load_average_before"] = 1.0
             r["iterations"] = []
@@ -1044,6 +1207,27 @@ class Source(unittest.TestCase):
         self.assertEqual(self.make("check-validation")[0], 0)
         status, said = self.validate("report", "validation/results/" + m["set"], home)
         self.assertEqual((status, said.count("Complete.")), (0, 2))
+
+    def test_whole_sets_from_linux(self):
+        laptop = dict(MAC, linux_power=LINUX)
+        desktop = dict(laptop, power_source=None, linux_power=dict(LINUX, battery=False))
+        for n, (state, options, refused) in enumerate([
+            (laptop, [], None), (desktop, ["--mains"], None), (desktop, [], "unknown: pass --mains if it is on mains power"),
+            # The operator's word does not count beside a battery, nor where nobody knows of one.
+            (dict(desktop, linux_power=LINUX), ["--mains"], "its power source is unknown"), (dict(desktop, linux_power=dict(LINUX, battery=None)), ["--mains"], "its power source is unknown"),
+            (dict(laptop, power_mode=None, linux_power=dict(LINUX, platform_profile_unreadable=True)), [], "whether it is in a low power mode is unknown"),
+        ]):
+            with self.subTest(n):
+                self.fresh("linux-%d" % n, state, os="linux", power_source=state["power_source"], power_mode=state["power_mode"])
+                self.prepare(v.repeat_plan(1, 5), v.REPEAT)
+                status, said = self.validate("run", "repeat", "--files", "1", "--machine", "mac-a", *options)
+                if refused:
+                    self.assertNothingStarted(said, status, refused)
+                    continue
+                self.assertEqual((status, self.runs()), (0, 5), said)
+                home, m = self.set()
+                self.assertEqual((m["schema"], m["state"], m["machine"]["host"]["power_source"], m["attempts"][0]["before"]["linux_power"]), (v.SCHEMA, "complete", state["power_source"], state["linux_power"]))
+                self.assertEqual(self.validate("import", home)[0], 0)
 
     def test_a_source_that_is_not_the_commits_starts_nothing(self):
         same = "cp src/main.blood kept && %s && mv kept src/main.blood"
