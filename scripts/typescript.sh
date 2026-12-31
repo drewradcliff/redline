@@ -22,6 +22,8 @@ isolated() {
   env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" LC_ALL=C TZ=UTC GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_CEILING_DIRECTORIES="$tmp" "$@"
 }
+# failed RESULT WHAT: ends the check, with the step and the reason that the result names.
+failed() { fail "$2: $(isolated "$node" "$root/scripts/workload_failure.mjs" "$1" 2>/dev/null || echo "the result cannot be read")"; }
 contents() { (cd "$1" && find . -type f -exec cksum {} + | sort && find . -type d | sort); }
 
 # Another repository, settings that rewrite what Git checks out, and a module that Node.js loads first.
@@ -48,7 +50,7 @@ rm "$tmp/ran"
 
 cd "$root"
 before=$(contents "$victim")
-hostile "$redline" run --workload typescript -n 1 --warmup 1 --json --workdir "$tmp/work" >"$tmp/result" 2>"$tmp/err" || { cat "$tmp/err" >&2; fail "the workload failed"; }
+hostile "$redline" run --workload typescript -n 1 --warmup 1 --json --workdir "$tmp/work" >"$tmp/result" 2>"$tmp/err" || { cat "$tmp/err" >&2; failed "$tmp/result" "the workload failed"; }
 [ "$before" = "$(contents "$victim")" ] || fail "the unrelated repository changed"
 [ ! -e "$tmp/ran" ] || fail "the caller's settings reached a tool"
 [ -z "$(ls -A "$tmp/work")" ] || fail "files were left behind"
@@ -70,7 +72,7 @@ echo "ok   the pinned tools give exactly the expected results, whatever the call
 # Every number of related test files. The cases were counted in the generated project's source.
 for want in 1:34 5:202 15:485 400:8485; do
   files=${want%:*}
-  REDLINE_DEV_TEST_FILES=$files "$redline" run --workload typescript -n 1 --warmup 0 --json --workdir "$tmp/work" >"$tmp/result.$files" 2>"$tmp/err" || { cat "$tmp/err" >&2; fail "the workload failed with $files test files"; }
+  REDLINE_DEV_TEST_FILES=$files "$redline" run --workload typescript -n 1 --warmup 0 --json --workdir "$tmp/work" >"$tmp/result.$files" 2>"$tmp/err" || { cat "$tmp/err" >&2; failed "$tmp/result.$files" "the workload failed with $files test files"; }
   grep -q "\"files\": $files,\$" "$tmp/result.$files" && grep -q "\"cases\": ${want#*:},\$" "$tmp/result.$files" || fail "not the expected selection of $files test files"
 done
 status=0; REDLINE_DEV_TEST_FILES=7 "$redline" run --workload typescript --workdir "$tmp/work" >"$tmp/out" 2>"$tmp/err" || status=$?

@@ -22,6 +22,7 @@ on:
       - scripts/project_isolation.sh
       - scripts/project_checks*
       - scripts/typescript.sh
+      - scripts/workload_failure*
       - Makefile
       - scripts/tools.sh
       - src/toolchain.blood
@@ -131,6 +132,28 @@ jobs:
       - run: make test-held-out
 
   # Apart from the jobs above, so that none comes close to its time limit.
+  project:
+    name: Generated project on ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            runner: macos-15
+          - name: Linux x86-64
+            runner: ubuntu-24.04
+          - name: Linux ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make setup tools
+      - run: make check-project
+
+  # Apart from the project's own checks, so that neither hides the other's outcome or uses its time.
   typescript:
     name: TypeScript workload on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
@@ -150,7 +173,6 @@ jobs:
         with:
           persist-credentials: false
       - run: make setup tools
-      - run: make check-project
       - run: make check-typescript
       # Only whether the validation tooling and the published sets are sound. Times from here are not
       # acceptance data, and the tool refuses to make any on a machine like this.
