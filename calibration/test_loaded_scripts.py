@@ -973,17 +973,28 @@ class Recorded(unittest.TestCase):
     def test_impossible_reports(self):
         about = lambda **more: lambda x: x["transformations"].update(more)
 
-        def moved(first, second):
+        def moved(n):
+            """All but one transformation of file N to the other of the first two. They add up as before."""
             def change(x):
-                x["transformations"]["by_file"][:2] = [first, second]
+                by_file = x["transformations"]["by_file"]
+                by_file[1 - n], by_file[n] = by_file[0] + by_file[1] - 1, 1
             return change
 
         def spread(x):
             # As many loads as before, but fewer scripts in all than the largest file loads.
-            x["loaded_by"]["own"] = [[29, 1], [60, 30]]
+            every, rest = divmod(sum(n * scripts for n, scripts in x["loaded_by"]["own"]), 60)
+            self.assertLess(every + 1, max(f["scripts"]["own"] for f in x["files"]))
+            x["loaded_by"]["own"] = [[rest, 1], [60, every]]
+
+        def one_more_script(x):
+            x["transformations"]["scripts"] += 1
+
+        def one_more_load(x):
+            loads = x["transformations"]["loads"] + 1
+            x["transformations"].update(loads=loads, count=loads, by_file=[loads - 59] + [1] * 59)
         often, share, more, each = "loaded so often", "no test files can share", "than was loaded", "cannot have loaded so many"
         cases = [(0, lambda x: x["loaded_by"].update(test=[[60, 1]]), "loaded by another one"), (0, about(scripts=1), often), (0, about(scripts=673), often), (0, about(scripts=3800, count=3800), often), (0, about(loads=1291), often), (0, about(loads=173413), more), (0, about(scripts=5000, count=5000), more),
-                 (1, moved(1, 90), each), (1, moved(60, 31), each), (1, about(scripts=1), often), (1, about(scripts=380), more), (1, spread, share), (2, about(scripts=1), often), (2, about(scripts=451), more), (2, about(loads=2697, count=2697, by_file=[2638] + [1] * 59), more)]
+                 (1, moved(0), each), (1, moved(1), each), (1, about(scripts=1), often), (1, one_more_script, more), (1, spread, share), (2, about(scripts=1), often), (2, one_more_script, more), (2, one_more_load, more)]
         for run in (False, True):
             for n in range(3):
                 self.assertIsNone(self.problem(n, run, lambda x: None))
@@ -1165,6 +1176,44 @@ class Limits(unittest.TestCase):
         self.assertEqual([x["paths_sha256"][:8] for x in counted], ["c032e5ef", "656e45e8", "219ed802"])
 
 
+class Accepting(unittest.TestCase):
+    """What `calibrate.py accept-generated` may record."""
+
+    def setUp(self):
+        self.recorded = c.load("expected", "scripts.json")["selections"]
+        self.counted = filled(copy.deepcopy(self.recorded))
+
+    def test_only_the_generated_project_changes(self):
+        for x in self.counted[1:]:
+            x.update(commit="0" * 40, passed=1)
+        got = c.accepted(s, self.counted, self.recorded)
+        self.assertEqual(got[0], self.recorded[0])
+        self.assertEqual(got[1:], s.compared(self.counted[1:]))
+        self.assertEqual([x["commit"] for x in got[1:]], ["0" * 40] * 2)
+
+    def test_a_reference_that_differs_stops_it(self):
+        for change in (lambda x: x["files"][3]["scripts"].update(own=1), lambda x: x.update(commit="0"), lambda x: x["no_case"]["files"].pop(), lambda x: x["transformations"].update(count=1)):
+            counted = copy.deepcopy(self.counted)
+            change(counted[0])
+            with self.assertRaisesRegex(c.Stop, "nothing was recorded, because a reference does not load"):
+                c.accepted(s, counted, self.recorded)
+
+    def test_missing_added_or_moved_selections_stop_it(self):
+        for change in (lambda x: x.pop(0), lambda x: x.pop(1), lambda x: x.pop(), lambda x: x.append(x[2]), lambda x: x.reverse(), lambda x: x[1].update(chosen="other"), lambda x: x.clear()):
+            for changed in ("counted", "recorded", "both"):
+                counted, recorded = copy.deepcopy(self.counted), copy.deepcopy(self.recorded)
+                for selections in [counted] * (changed != "recorded") + [recorded] * (changed != "counted"):
+                    change(selections)
+                with self.subTest(changed=changed), self.assertRaisesRegex(c.Stop, "nothing was recorded, because other selections"):
+                    c.accepted(s, counted, recorded)
+
+    def test_a_generated_project_with_errors_stops_it(self):
+        c.require_no_errors({"exit_status": 0, "errors": []})
+        for status, errors in ((2, ["src/a.ts(1,1) TS2322"]), (1, []), (0, ["src/a.ts(1,1) TS2322"]), (None, [])):
+            with self.assertRaisesRegex(c.Stop, "does not pass its type check"):
+                c.require_no_errors({"exit_status": status, "errors": errors})
+
+
 class Expected(unittest.TestCase):
     def test_every_difference_is_named(self):
         want = c.load("expected", "scripts.json")["selections"]
@@ -1256,6 +1305,43 @@ class RealNode(unittest.TestCase):
         about = together.transformations(["repo/test/one.test.ts"])
         self.assertEqual((about["scripts"], about["loads"]), (2, 2))
         self.assertGreater(about["count"], 2)
+
+    def test_types_removed_from_many_modules_are_all_counted(self):
+        """V8's coverage can miss calls of a function that it has optimized, which needs some hundred modules."""
+        many = 900
+        for n in range(many):
+            self.add("src/many/m%d.ts" % n, "export const n: number = %d;\n" % n)
+        self.add("src/many.ts", "".join('import "./many/m%d.ts";\n' % n for n in range(many)))
+        self.add("test/three.test.ts", 'import { it } from "node:test";\nimport "../src/many.ts";\nit("works", () => {});\n')
+        self.run_tests("test/three.test.ts")
+        together = s.Together(self.project)
+        s.read_coverage(self.project, self.coverage, self.texts, ["repo/test/three.test.ts"], self.work, together)
+        self.assertEqual(together.transformations(["repo/test/three.test.ts"]), {"by": "node", "count": many + 2, "scripts": many + 2, "loads": many + 2, "by_file": [many + 2]})
+
+    def test_only_the_untimed_coverage_gets_the_arguments_for_exact_counts(self):
+        seen, start = [], s.h.start
+
+        def noted(args, cwd, work, extra=None):
+            seen.append((args, extra))
+            return start(args, cwd, work, extra=extra)
+        watched = s.watched(self.coverage, self.texts)
+        with mock.patch.object(s.h, "start", noted):
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, watched)
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, watched, {})
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, {})
+        # As validation/timing.py calls it, and also if that ever asked for coverage.
+        s.run_node(self.repo, ["test/one.test.ts"], self.work, {}, start=noted)
+        s.run_node(self.repo, ["test/one.test.ts"], self.work, watched, start=noted)
+        self.assertEqual([args[:4] for args, _ in seen[:2]], [[s.h.NODE, "--no-opt", "--no-maglev", "--test"]] * 2)
+        for args, _ in seen[2:]:
+            self.assertEqual(args[:2], [s.h.NODE, "--test"])
+            self.assertFalse(set(s.EXACT_CALLS) & set(args))
+        for _, extra in seen[2:4]:
+            self.assertFalse({"NODE_OPTIONS", "NODE_V8_COVERAGE", "REDLINE_TEXTS"} & set(extra))
+
+    def test_an_argument_that_node_js_does_not_know_stops_the_count(self):
+        with mock.patch.object(s, "EXACT_CALLS", ["--no-such-argument"]), self.assertRaisesRegex(c.Stop, "reported nothing"):
+            self.run_tests("test/one.test.ts")
 
     def test_a_case_is_never_taken_for_none(self):
         """Node.js reports a file without one just as it reports a case that has the file's path as its name."""

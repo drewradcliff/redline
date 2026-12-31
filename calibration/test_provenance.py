@@ -237,7 +237,7 @@ write(report, json.dumps(dict({"reason": state, "unhandled_errors": [], "files":
 sys.exit(state == "failed")
 """
 NODE = """#!/bin/sh
-case "$1" in -e | --test | --no-warnings | *vite.js | *vitest.mjs) exec '%s' -IS "$(dirname "$0")/../tests.py" "$@" ;; esac
+case "$1" in -e | --test | --no-opt | --no-warnings | *vite.js | *vitest.mjs) exec '%s' -IS "$(dirname "$0")/../tests.py" "$@" ;; esac
 exec '%s' -I "$@"
 """ % (sys.executable, sys.executable)
 # The files that `test-related` has to run: the edited module's own test, the only other one that loads it, and the rest by path.
@@ -745,7 +745,7 @@ class Counting(Real):
             self.assertIn("the copy of element-web is not what was verified: " + self.UNREAD, done.stderr)
             self.assertEqual([os.path.exists(os.path.join(at.place, "count-" + tool)) for tool in ("build", "tests")], [False, False])
             self.assertEqual(p.tree(at.at("calibration"), "it"), before)
-        self.each(["count", "accept"], check)
+        self.each(["count", "accept", "accept-generated"], check)
 
     def test_a_copy_of_the_generated_project_that_is_not_the_original_is_never_run(self):
         def check(at, command):
@@ -756,7 +756,7 @@ class Counting(Real):
             self.assertIn("the copy of the generated project changed", done.stderr)
             with open(os.path.join(at.place, "count-tests")) as f:
                 self.assertEqual(f.read(), "2")  # Only element-web's.
-        self.each(["count", "accept"], check)
+        self.each(["count", "accept", "accept-generated"], check)
 
     def test_the_place_of_the_copies_is_private_short_and_gone_afterwards(self):
         def check(at, case):
@@ -786,8 +786,53 @@ class Counting(Real):
             self.assertIn("| CPU time of 60 test files | not measured | not measured | factor of 1.5 | **missing evidence** |", done.stdout)
             self.assertEqual(look(), before)
             self.assertFalse(os.path.exists(at.at("results")))
-            self.assertFalse(os.path.exists(os.path.join(at.place, "count-tsc")))
+            with open(os.path.join(at.place, "count-tsc")) as f:
+                self.assertEqual(f.read(), "2")  # Its counts and its files, for the generated project alone.
         self.each([None], check)
+
+    def test_a_changed_generator_is_recorded_without_touching_the_references(self):
+        def check(at, _):
+            write(at.at("src/main.blood"), "light\n")
+            self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
+            before = p.tree(at.at("calibration"), "it")
+            recorded = json.loads(known_errors.read(at.at("calibration/expected/scripts.json")))["selections"]
+            refused = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("generated is not the project that was calibrated", refused.stderr)
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+            done = at.python("calibration/calibrate.py", "accept-generated")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("Recorded for the generated project alone. Nothing was timed.", done.stdout)
+            after = p.tree(at.at("calibration"), "it")
+            self.assertEqual({path for path in set(before) | set(after) if before.get(path) != after.get(path)}, {"expected/generated.json", "expected/scripts.json"})
+            now = json.loads(known_errors.read(at.at("calibration/expected/scripts.json")))["selections"]
+            self.assertEqual(json.dumps(now[0]), json.dumps(recorded[0]))
+            self.assertTrue(all(a["commit"] != b["commit"] for a, b in zip(now[1:], recorded[1:])))
+            self.assertEqual(at.python("calibration/calibrate.py", "count").returncode, 0)
+        self.each([None], check)
+
+    def test_what_is_wrong_is_never_recorded_for_the_generated_project(self):
+        def check(at, case):
+            broken, change, why, tests = case
+            path = at.at("calibration/expected/scripts.json")
+            said = json.loads(known_errors.read(path))
+            change(said["selections"])
+            write(path, json.dumps(said))
+            self.assertEqual(at.start(["make", "noted-build"]).returncode, 0)
+            before = p.tree(at.at("calibration"), "it")
+            at.hook(**({"tsc": (1, broken)} if broken else {}))
+            done = at.python("calibration/calibrate.py", "accept-generated")
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertRegex(done.stderr, why)
+            self.assertEqual(p.tree(at.at("calibration"), "it"), before)
+            self.assertEqual(os.path.exists(os.path.join(at.place, "count-tests")), tests)
+        same = lambda selections: None
+        self.each([
+            # The compiler finds the same error both times, which `describe` accepts from a reference.
+            ("echo \"import { z } from './missing';\" >> \"$AT/src/a.ts\"", same, "does not pass its type check: the compiler exited with 2 and reported 1 errors", False),
+            (None, lambda x: x[0].update(eligible=1), "because a reference does not load what is recorded", True), (None, lambda x: x[0]["files"][0]["scripts"].update(own=9), "because a reference does not load what is recorded", True),
+            (None, lambda x: x.pop(0), "because other selections", True), (None, lambda x: x.pop(), "because other selections", True), (None, lambda x: x[1].update(chosen="other"), "because other selections", True),
+        ], check)
 
     def test_an_element_web_that_is_not_the_pinned_one_is_never_run(self):
         def check(at, _):
