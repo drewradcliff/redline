@@ -1,5 +1,7 @@
 """Tests for loaded_scripts.py. No network and nothing is timed; the pinned Node.js must be installed
 (`make tools`). How it works within a calibration is tested in test_provenance.py."""
+import base64
+import collections
 import copy
 import hashlib
 import json
@@ -345,6 +347,141 @@ class Processes(Small):
             self.read(TEST)
 
 
+NOTE = "\n//# vitestCache="
+
+
+def noted(id_, before="a;"):
+    """How Vitest keeps the module ID_, and how a worker compiles it."""
+    note = NOTE + base64.b64encode(json.dumps([{"file": "2", "id": "1"}, id_, "x"]).encode()).decode()
+    return before + note + "\n//# sourceMappingURL=data:x", "'use strict';async (__vite_ssr_import__,require)=>{{" + before + note + "\n}}"
+
+
+class Together(Small):
+    """What several test files of element-web share, and Vitest's one transformation for all of them."""
+    OTHER, OWN, PACKAGE, MADE = "apps/web/src/b.test.ts", "apps/web/src/a.ts", PNPM + "x@1/node_modules/dep/a.js", s.made("", "return true;")
+    VITE = PNPM + "vite@8/node_modules/vite/dist/node/chunks/node.js"
+    PROGRAM = "\U0001f600;" + s.DEFINITION + " }\nfunction loadAndTransformAll() {}"
+
+    def setUp(self):
+        super().setUp()
+        self.kept = os.path.join(self.tmp, "kept")
+        write(os.path.join(self.home, self.VITE))
+        for path in (self.OTHER, self.PACKAGE):
+            write(os.path.join(self.home, path))
+        self.project.tracked.add(self.OTHER)
+        self.keep(s.h.REPORTER, *map(self.at, (TEST, self.OTHER, self.OWN)))
+        # An image is one script, and the component that Vite makes of it another. The first evaluation of one
+        # in the second file is followed by another.
+        self.both = {1: [TEST, self.OWN, self.PACKAGE, "apps/web/res/icon.svg", Evaluations.BROWSER, (self.MADE,)], 2: [self.OTHER, self.OWN, self.PACKAGE, self.PACKAGE, "apps/web/res/icon.svg%3Freact", Evaluations.BROWSER, (self.MADE,)]}
+
+    def at(self, path):
+        return os.path.join(self.home, path)
+
+    def keep(self, *ids):
+        for id_ in ids:
+            write(os.path.join(self.kept, hashlib.sha1((id_ + str(len(os.listdir(self.kept)) if os.path.isdir(self.kept) else 0)).encode()).hexdigest()), noted(id_)[0])
+
+    def starter(self, calls=4, program=None, name=s.TRANSFORMS, url=None):
+        """The process that starts the workers."""
+        program = program or self.PROGRAM
+        scripts = self.scripts("node:fs", url or self.VITE)
+        start, size = units(program[:program.index("async")]) if "async" in program else 1, units(program)
+        scripts[1]["functions"] = functions(("", (0, size, 1)), (name, (start, size - 5, calls)), ("loadAndTransformAll", (size - 4, size, 9)))
+        return scripts, {"1": program}
+
+    def run_both(self, starter=None, files=None):
+        self.put(0, *(starter or self.starter()))
+        for n, urls in (files or self.both).items():
+            scripts, texts = self.scripts(*urls), {}
+            for x, u in zip(scripts, urls):
+                text = u[0] if isinstance(u, tuple) else noted(self.at(u))[1] if u in (TEST, self.OTHER, self.OWN) else ANY
+                texts[x["scriptId"]], x["functions"][0]["ranges"][0]["endOffset"] = text, units(text)
+            self.put(n, scripts, texts)
+        together = s.Together(self.project)
+        rows = s.read_coverage(self.project, self.coverage, self.texts, [TEST, self.OTHER], self.work, together)
+        return rows, together
+
+    def test_the_same_script_in_two_files_is_one(self):
+        rows, together = self.run_both()
+        self.assertEqual(together.histogram(), {"own": [[1, 2], [2, 1]], "package": [[2, 1]], "environment": [[2, 2]], "test": [[1, 2]], "test_support": [], "runner": []})
+        self.assertEqual([r["evaluations"]["package"] for r in rows], [1, 2])  # Again in one process, and still one script.
+        self.assertEqual(together.transformations([TEST, self.OTHER], self.kept), {"by": "vitest", "count": 3, "scripts": 3, "loads": 4, "by_file": None})
+        self.assertEqual({name: sum(n * x for n, x in times) for name, times in together.histogram().items()}, {name: sum(r["scripts"][name] for r in rows) for name in s.COMPARED})
+
+    def test_a_module_that_two_environments_need_is_transformed_twice(self):
+        self.keep(self.at(self.OWN))
+        _, together = self.run_both(self.starter(5))
+        self.assertEqual(together.transformations([TEST, self.OTHER], self.kept), {"by": "vitest", "count": 4, "scripts": 3, "loads": 4, "by_file": None})
+
+    def test_how_often_vite_transformed_has_to_be_certain(self):
+        """The function is known by its file, its name and its whole first line, and what Vitest kept agrees."""
+        elsewhere = PNPM + "x@1/node_modules/dep/node_modules/vitest/node_modules/vite/dist/node/chunks/node.js"
+        write(self.at(elsewhere.replace("/vite/", "/vites/")))
+        twice, notes = self.starter()
+        twice[1]["functions"][2]["functionName"] = s.TRANSFORMS
+        without = [x for x in self.starter()[0] if "vite" not in x["url"]]
+        for starter in (self.starter(program=self.PROGRAM.replace("resolved) {", "resolved) { ").replace("mod,", "mod2,")), self.starter(name="transformRequest"), self.starter(url=elsewhere.replace("/vite/", "/vites/")), (twice, notes), (without, {})):
+            with self.subTest(starter=starter), self.assertRaisesRegex(c.Stop, "how often Vite transformed a module is not clear"):
+                self.run_both(starter)
+        for calls in (0, 3, 5):
+            with self.subTest(calls=calls), self.assertRaisesRegex(c.Stop, "Vite transformed %d modules, and Vitest kept 4" % calls):
+                self.run_both(self.starter(calls))[1].transformations([TEST, self.OTHER], self.kept)
+
+    def test_what_vitest_kept_has_to_be_of_this_run(self):
+        _, together = self.run_both()
+        good = lambda: together.transformations([TEST, self.OTHER], self.kept)
+        for name in ("CACHEDIR.TAG", "_metadata.json", "_manifest-unit-49e94425.json"):
+            write(os.path.join(self.kept, name))
+        self.assertEqual(good()["count"], 3)
+        path = os.path.join(self.kept, sorted(x for x in os.listdir(self.kept) if s.KEPT.fullmatch(x) and "a.ts" in noted_id(os.path.join(self.kept, x)) )[0])
+        with open(path) as f:
+            text = f.read()
+        elsewhere, unread = noted("/somewhere/a.ts")[0], "cannot be read"
+        for wrong, why in ((None, "Vitest kept 3"), ("a;", unread), ("a;" + NOTE + "W3", unread), ("a;" + NOTE + "%%%%", unread), (elsewhere, unread), (noted(self.home + "x/a.ts")[0], unread), ("a;" + NOTE + base64.b64encode(b'{"id": "1"}').decode(), unread), ("a;" + NOTE + base64.b64encode(b'[{"id": "7"}]').decode(), unread),
+                           (noted(self.at("apps/web/src/other.ts"))[0], "not transformed in this run"), (noted(s.h.REPORTER)[0], "reporter once")):
+            os.remove(path)
+            if wrong is not None:
+                write(path, wrong)
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(c.Stop, why):
+                good()
+            write(path, text)
+        write(os.path.join(self.kept, "more"))
+        with self.assertRaisesRegex(c.Stop, unread):
+            good()
+        with self.assertRaisesRegex(c.Stop, "reporter once"):
+            together.transformations([TEST, self.OTHER], os.path.join(self.tmp, "nowhere"))
+
+    def test_a_text_that_only_half_looks_transformed(self):
+        whole = noted(self.at(self.OWN))[1]
+        self.assertTrue(s.Together(self.project).is_transformed((self.OWN, ""), whole, types.SimpleNamespace(read=str)))
+        for text in (whole.replace(NOTE, "\n//# other="), whole + "\n", whole.replace("'use strict';", ""), noted(self.at(self.OWN))[0].partition("\n//# sourceMap")[0] + "\n}}"):
+            with self.subTest(text=text), self.assertRaisesRegex(c.Stop, "not clear whether a script was transformed: " + self.OWN):
+                s.Together(self.project).is_transformed((self.OWN, ""), text, types.SimpleNamespace(read=str))
+        self.assertFalse(s.Together(self.project).is_transformed((self.PACKAGE, ""), "a;", types.SimpleNamespace(read=str)))
+
+    def test_types_are_removed_in_no_worker_of_vitest(self):
+        def scripts(*counts, url=s.TYPES):
+            return [dict(self.scripts("node:fs")[0], url=url, functions=functions(("", (0, 9, 1)), *[(name, (n + 1, n + 2, count)) for n, (name, count) in enumerate(zip(s.REMOVES, counts))]))]
+        vitest, node = s.Together(self.project), s.Together(s.Project("generated", self.home, []))
+        nothing = {name: {} for name in s.CLASSES}
+        for removed in (scripts(0, 0, 0), scripts(url="node:fs")):
+            vitest.see(TEST, removed, {}, nothing, None)
+            with self.assertRaisesRegex(c.Stop, "generated: it is not known how often"):
+                node.see(TEST, removed, {}, nothing, None)
+        with self.assertRaisesRegex(c.Stop, "Node.js removed types as well"):
+            vitest.see(TEST, scripts(1, 1, 1), {}, nothing, None)
+        node.see(TEST, scripts(3, 3, 3), {}, nothing, None)
+        self.assertEqual(node.removed, {TEST: 3})
+        for unclear in (scripts(3, 3, 2), scripts(3, 2, 3), scripts(3, 3), scripts(), scripts(3, 3, 3) * 2):
+            with self.subTest(unclear=unclear), self.assertRaisesRegex(c.Stop, "how often Node.js removed types is not clear"):
+                node.see(TEST, unclear, {}, nothing, None)
+
+
+def noted_id(path):
+    with open(path) as f:
+        return base64.b64decode(f.read().partition(NOTE)[2].partition("\n")[0]).decode()
+
+
 def functions(*said):
     """[(name, (start, end, count), blocks...)] as V8 gives them."""
     return [{"functionName": name, "ranges": [dict(zip(("startOffset", "endOffset", "count"), r)) for r in ranges]} for name, *ranges in said]
@@ -663,6 +800,120 @@ class Selections(unittest.TestCase):
         self.assertEqual((recorded["paths_sha256"], recorded["passed"]), (s.v.SELECTIONS[60][2], s.v.SELECTIONS[60][0]))
 
 
+def pair(selections, without=lambda f: f):
+    """The same with a run without a case, whose rows are what WITHOUT makes of each, and what files share: the
+    first files load the first scripts of a class."""
+    for x in selections:
+        vitest = x["project"] == "element-web"
+
+        def together(files):
+            times = {name: collections.Counter(n for f in files for n in range(f["scripts"][name] if name != "test" else 0)) for name in s.COMPARED}
+            loaded_by = dict({name: sorted([n, scripts] for n, scripts in collections.Counter(found.values()).items()) for name, found in times.items()}, test=[[1, 60]])
+            loads = sum(f["scripts"]["test"] for f in files)
+            return {"loaded_by": loaded_by, "transformations": {"by": "vitest" if vitest else "node", "count": loads, "scripts": 60, "loads": loads, "by_file": None if vitest else [1] * 60}}
+        bare = [dict({k: v for k, v in without(copy.deepcopy(f)).items() if k not in ("passed", "not_run", "outcomes_sha256")}, cases_run=0, cases_found=f["passed"] + f["not_run"] if vitest else None) for f in x["files"]]
+        x.update(together(x["files"]), no_case=dict(together(bare), observed_only=list(x["observed_only"]), files=bare))
+    return selections
+
+
+def filled(selections):
+    """What is recorded, with some number for all that is not."""
+    for x in selections:
+        for run in [x] + [x["no_case"]] * ("no_case" in x):
+            for f in run["files"]:
+                f["scripts"]["built_in"] = 1
+                for k in run["observed_only"]:
+                    f[k] = dict(f["evaluations"])
+    return selections
+
+
+class Pairs(unittest.TestCase):
+    """What the cases add, and what files share. No limit is about either."""
+
+    def paired(self):
+        def without(f):
+            if f["scripts"]["own"] > 1:  # Not in the third selection.
+                f["scripts"]["own"] -= 1
+                f["evaluations"]["own"] -= 1
+                f["executed_units"]["package"] += 7  # A runner that does more for a case that it skips.
+            return f
+        return pair(Limits().selections(), without)
+
+    def test_the_cases_are_the_run_with_them_minus_the_one_without(self):
+        [first, *_] = s.part_c(self.paired())["selections"]
+        more = first["added_by_cases"]
+        self.assertEqual([f["path"] for f in more["files"]], [f["path"] for f in first["files"]])
+        for f in more["files"]:
+            self.assertEqual((f["scripts"]["own"], f["evaluations"]["own"], f["executed_units"]["package"], f["loaded_units"]["own"]), (1, 1, -7, 0))
+        self.assertEqual(more["percentiles"]["executed_units"][s.TOGETHER], dict.fromkeys(("p10", "p25", "p50", "p75", "p90"), -7))
+        self.assertEqual(first["no_case"]["percentiles"]["scripts"]["own"]["p50"], first["percentiles"]["scripts"]["own"]["p50"] - 1)
+        # The percentile of the differences, which is not the difference of the percentiles.
+        found = self.paired()
+        for n, f in enumerate(found[0]["files"]):
+            f["loaded_units"]["own"], found[0]["no_case"]["files"][n]["loaded_units"]["own"] = 1000 + n, 1000 + (n * 7) % 60
+        want = sorted(n - (n * 7) % 60 for n in range(60))
+        got = s.part_c(found)["selections"][0]["added_by_cases"]["percentiles"]["loaded_units"]["own"]
+        self.assertEqual(got, {"p%d" % p: want[p * 59 // 100] for p in s.PERCENTILES})
+        self.assertLess(got["p10"], 0)
+
+    def test_what_files_share_at_its_edges(self):
+        x = self.paired()[0]
+        x["loaded_by"].update(own=[[1, 4], [2, 3], [29, 5], [30, 7], [59, 1], [60, 2]], package=[[30, 1], [60, 10]], environment=[[1, 2], [29, 1]])
+        about = s.shared(x)
+        loads = 4 + 6 + 29 * 5 + 210 + 59 + 120
+        evaluations = lambda *names: sum(f["evaluations"][name] for f in x["files"] for name in names)
+        self.assertEqual(about["own"], {"scripts": 22, "by_every_file": 2, "by_half": 10, "by_one_file": 4, "loads": loads, "evaluations": evaluations("own")})
+        self.assertEqual(about[s.TOGETHER], {"scripts": 14, "by_every_file": 10, "by_half": 11, "by_one_file": 2, "loads": 661, "evaluations": evaluations("package", "environment")})
+        self.assertEqual(about["runner"], dict.fromkeys(about["own"], 0))
+        self.assertNotIn("built_in", about)
+
+    def test_no_limit_and_no_older_figure_changes(self):
+        alone, both = s.part_c(Limits().selections()), s.part_c(self.paired())
+        self.assertEqual({k: x for k, x in both.items() if k != "selections"}, {k: x for k, x in alone.items() if k != "selections"})
+        for a, b in zip(alone["selections"], both["selections"]):
+            self.assertEqual(a, {k: b[k] for k in a})
+        old, new = s.markdown(alone), s.markdown(both)
+        self.assertTrue(new.startswith(old))
+        self.assertIn("**Only to show where the counts come from: no limit applies to anything from here on.**", new[len(old):])
+        self.assertIn("| Packages, with the simulated browser | -7 / -7 / -7 / -7 / -7 |", new)
+        self.assertIn("| Own modules | +1 / +1 / +1 / +1 / +1 | +1 / +1 / +1 / +1 / +1 | 0 / 0 / 0 / 0 / 0 |", new)
+        self.assertEqual(s.raw(both["selections"]), self.paired())
+        self.assertEqual(s.raw(alone["selections"]), Limits().selections())
+
+    def test_a_result_that_contradicts_itself(self):
+        commits, part = {"element-web": "a" * 40, "generated": "a" * 40}, None
+
+        def problem(change):
+            found = self.paired()
+            for x in found:
+                x["files"] = [dict(f, path="test/%s.test.ts" % n) for f, n in zip(x["files"], sorted(range(60), key=lambda n: hashlib.sha256(b"test/%d.test.ts" % n).hexdigest()))]
+                for f, bare in zip(x["files"], x["no_case"]["files"]):
+                    bare["path"] = f["path"]
+                x["paths_sha256"] = s.h.paths_sha256([f["path"] for f in x["files"]])
+            change(found)
+            return s.problem(s.part_c(found), commits, "0" * 64)
+        self.assertIsNone(problem(lambda x: None))
+        bare = lambda x, n=0: x[n]["no_case"]
+        cases = {
+            "other test files ran": [lambda x: bare(x)["files"].reverse(), lambda x: bare(x)["files"].pop(), lambda x: bare(x).update(observed_only=[])],
+            "a case ran, or other cases": [lambda x: bare(x)["files"][3].update(cases_run=1), lambda x: bare(x)["files"][3].update(cases_found=2), lambda x: bare(x)["files"][3].update(cases_found=None), lambda x: bare(x, 1)["files"][3].update(cases_found=1), lambda x: bare(x, 1)["files"][3].update(cases_found=0)],
+            "without a case contradict each other": [lambda x: bare(x)["files"][3]["scripts"].update(test=0), lambda x: bare(x)["files"][3]["executed_units"].update(own=10 ** 9)],
+            "share do not add up": [lambda x: x[0]["loaded_by"]["own"].append([60, 1]), lambda x: x[1]["loaded_by"]["own"].insert(0, [0, 1]), lambda x: bare(x, 2)["loaded_by"]["test"].clear(), lambda x: x[0]["loaded_by"].update(test=[[1, 30], [1, 30]]), lambda x: x[0]["loaded_by"].update(test=[[61, 1]]), lambda x: x[0]["loaded_by"].update(environment=[[1, 60]] + [[2, 0]])],
+            "fewer than every one did|more scripts than all": [lambda x: x[0]["loaded_by"].update(environment=[[20, 3]], runner=[]) or [f["scripts"].update(environment=15 * (n < 4)) or f["evaluations"].update(environment=15 * (n < 4)) or f["loaded_units"].update(environment=9 * (n < 4)) or f["executed_units"].update(environment=0) or f["functions_run"].update(environment=0) for n, f in enumerate(x[0]["files"])]],
+            "transformations contradict": [lambda x: x[0]["transformations"].update(by="node"), lambda x: x[0]["transformations"].update(by_file=[1] * 60), lambda x: x[1]["transformations"].update(by_file=None), lambda x: x[0]["transformations"].update(scripts=0), lambda x: x[0]["transformations"].update(count=59), lambda x: x[0]["transformations"].update(loads=59)],
+            "transformations of the test files": [lambda x: x[1]["transformations"]["by_file"].pop(), lambda x: x[1]["transformations"].update(count=61), lambda x: x[1]["transformations"].update(by_file=[0, 2] + [1] * 58), lambda x: x[1]["transformations"].update(loads=61)],
+            "more was transformed and loaded": [lambda x: x[0]["transformations"].update(loads=10 ** 9)],
+            "allowed value|expected fields|not a list": [lambda x: bare(x)["files"][3].update(cases_run=False), lambda x: bare(x)["files"][3].update(passed=0), lambda x: bare(x)["files"][3]["scripts"].update(own=-1), lambda x: x[0].update(more=1), lambda x: x[0]["loaded_by"].update(built_in=[]), lambda x: x[0]["loaded_by"].update(test=[[1, 60.0]]), lambda x: x[0]["transformations"].update(by="other"), lambda x: bare(x)["files"][3].pop("functions_run") and None or bare(x)["files"][3].update(functions_run=[])],
+        }
+        for why, changes in cases.items():
+            for n, change in enumerate(changes):
+                with self.subTest(why=why, n=n):
+                    try:
+                        self.assertRegex(problem(change) or "nothing", why)
+                    except (AttributeError, KeyError, TypeError, IndexError):  # `calibration_problem` says this about it.
+                        self.assertIn(why, ("allowed value|expected fields|not a list", "other test files ran"))
+
+
 class Limits(unittest.TestCase):
     def selections(self, own=(100, 100), package=(100, 100), light=0, sized=True):
         """Three selections. `own` and `package` are the median and the 90th percentile of the second, against 100."""
@@ -755,12 +1006,7 @@ class Limits(unittest.TestCase):
         self.assertEqual([s.together(x) for x in ([], ["would pass"], ["would pass", "missing evidence"], ["missing evidence", "would fail"])], ["missing evidence", "would pass", "missing evidence", "would fail"])
 
     def test_the_present_project_would_fail(self):
-        counted = c.load("expected", "scripts.json")["selections"]
-        for found in counted:
-            for f in found["files"]:
-                f["scripts"]["built_in"] = 1
-                for k in found["observed_only"]:
-                    f[k] = f["evaluations"]
+        counted = filled(c.load("expected", "scripts.json")["selections"])
         part = s.part_c(counted)
         self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][:4]},
                          {"Own modules, median": (26, 748), "Own modules, 90th percentile": (48, 767), "Package scripts, median": (3, 2563), "Package scripts, 90th percentile": (3, 2586)})
@@ -768,7 +1014,7 @@ class Limits(unittest.TestCase):
         self.assertEqual((part["enforced"], part["verdict"], s.unmet(part)), (False, "would fail", []))
         self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (161789, 6309040), "Loaded size of package scripts, median": (3881, 12164306)})
         shown = s.markdown(part)
-        self.assertEqual(shown.count("**Observed only for element-web:** repeated runs of the same files differed"), 2)
+        self.assertEqual(shown.count("**Observed only for element-web:** repeated runs of the same files differed"), 6)
         self.assertIn("Together: **would fail**.", shown)
         self.assertIn("| Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | **would fail** |", shown)
         self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 19 / 22 / 26 / 34 / 48 |", shown)
@@ -782,17 +1028,14 @@ class Limits(unittest.TestCase):
 class Expected(unittest.TestCase):
     def test_every_difference_is_named(self):
         want = c.load("expected", "scripts.json")["selections"]
-        counted = copy.deepcopy(want)
-        for found in counted:
-            for f in found["files"]:
-                f["scripts"]["built_in"] = 7  # Not compared.
-                for k in found["observed_only"]:
-                    f[k] = {name: 7 for name in s.COMPARED}  # Neither is this.
+        counted = filled(copy.deepcopy(want))  # What that adds is not compared.
         self.assertEqual(s.differences(counted, want), [])
         self.assertEqual([x["observed_only"] for x in want], [["executed_units", "functions_run"], [], []])
         self.assertTrue(all((k in f) == (k not in x["observed_only"]) for x in want for f in x["files"] for k in s.MEASURES))
         path = want[1]["files"][3]["path"]
         for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1434"),
+                            (lambda x: x[1]["no_case"]["files"][3]["scripts"].update(own=1), "without a case: " + path), (lambda x: x[0]["no_case"]["files"][5]["loaded_units"].update(own=1), "without a case: " + want[0]["files"][5]["path"]), (lambda x: x[0]["no_case"]["files"][5].update(cases_found=0), "without a case: "), (lambda x: x[0]["no_case"]["files"].reverse(), "without a case: the test files are in another order"),
+                            (lambda x: x[2]["transformations"].update(count=1), "workload: transformations: "), (lambda x: x[2]["no_case"]["transformations"].update(count=1), "without a case: transformations: "), (lambda x: x[0]["loaded_by"]["own"].pop(), "loaded_by"), (lambda x: x[0].pop("no_case"), "without a case: "),
                             (lambda x: x[0].update(paths_sha256="0"), "paths_sha256"), (lambda x: x[0].update(commit="0"), "commit"), (lambda x: x[0]["files"].pop(), "expected"), (lambda x: x[0]["files"].reverse(), "another order"), (lambda x: x.pop(), "other selections"), (lambda x: x.reverse(), "other selections")):
             found = copy.deepcopy(counted)
             change(found)
@@ -823,7 +1066,10 @@ class RealNode(unittest.TestCase):
         self.project = s.Project("generated", self.home, ["repo/" + path for path in self.files])
 
     def run_tests(self, *files):
-        return s.run_node(self.repo, list(files), self.work, s.watched(self.coverage, self.texts))
+        return s.run_node(self.repo, list(files), self.work, s.watched(self.coverage, self.texts))[0]
+
+    def run_no_case(self, *files):
+        return s.run_node(self.repo, list(files), self.work, s.watched(self.coverage, self.texts), {})
 
     def read(self, *files):
         return s.read_coverage(self.project, self.coverage, self.texts, ["repo/" + path for path in files], self.work)
@@ -839,6 +1085,52 @@ class RealNode(unittest.TestCase):
         one, two = self.read("test/one.test.ts", "test/two.test.ts")
         self.assertEqual([(r["scripts"]["own"], r["evaluations"]["own"], r["scripts"]["package"], r["scripts"]["test"]) for r in (one, two)], [(1, 1, 1, 1), (1, 2, 0, 1)])
         self.assertGreater(one["scripts"]["built_in"], 50)
+
+    def test_without_a_case_everything_but_the_cases_runs(self):
+        self.add("src/late.ts", "export const late: number = 1;\n")
+        self.add("test/three.test.ts", """import { after, before, describe, it } from "node:test";
+            const works = (): void => {};
+            describe("a", () => { before(async () => { await import("../src/late.ts"); }); it("b", works); it("c", async (t) => { await t.test("inner", works); }); it.skip("d", works); it.todo("e"); });
+            it("f", works);\n""")
+        rows = {}
+        for run in (self.run_tests, self.run_no_case):
+            found = run("test/one.test.ts", "test/three.test.ts")
+            together = s.Together(self.project)
+            paths = ["repo/test/one.test.ts", "repo/test/three.test.ts"]
+            rows[run] = s.read_coverage(self.project, self.coverage, self.texts, paths, self.work, together), together.histogram(), together.transformations(paths)
+            shutil.rmtree(self.coverage)
+        self.assertEqual(found, dict.fromkeys(("test/one.test.ts", "test/three.test.ts")))  # How many it has is not known.
+        (one, three), shared, transformed = rows[self.run_tests]
+        (one_, three_), shared_, transformed_ = rows[self.run_no_case]
+        self.assertEqual(({k: one[k] for k in ("scripts", "loaded_units")}, one["functions_run"]["test"] - one_["functions_run"]["test"]), ({k: one_[k] for k in ("scripts", "loaded_units")}, 1))
+        self.assertEqual((three["scripts"]["own"], three_["scripts"]["own"]), (1, 0))  # What only a hook of a group loads belongs to its cases.
+        self.assertEqual((shared["own"], shared_["own"]), ([[1, 2]], [[1, 1]]))
+        self.assertEqual((transformed, transformed_), ({"by": "node", "count": 4, "scripts": 4, "loads": 4, "by_file": [2, 2]}, {"by": "node", "count": 3, "scripts": 3, "loads": 3, "by_file": [2, 1]}))
+
+    def test_types_are_removed_as_often_as_node_js_did_it(self):
+        """Without a `type`, Node.js removes them once more only to see what kind of module it is."""
+        os.remove(os.path.join(self.repo, "package.json"))
+        self.run_no_case("test/one.test.ts")
+        together = s.Together(self.project)
+        s.read_coverage(self.project, self.coverage, self.texts, ["repo/test/one.test.ts"], self.work, together)
+        about = together.transformations(["repo/test/one.test.ts"])
+        self.assertEqual((about["scripts"], about["loads"]), (2, 2))
+        self.assertGreater(about["count"], 2)
+
+    def test_a_case_is_never_taken_for_none(self):
+        """Node.js reports a file without one just as it reports a case that has the file's path as its name."""
+        path = "test/three.test.ts"
+        self.add(path, 'import { it } from "node:test";\nit("%s", () => {});\n' % path)
+        self.assertEqual(self.run_no_case(path), {path: None})
+        with mock.patch.object(s, "NO_CASE", ""), self.assertRaisesRegex(c.Stop, "a case ran, or a test file did not say that none did"):  # Matches every name.
+            self.run_no_case(path)
+        self.add(path, 'import { it } from "node:test";\nit("other", () => {});\n')
+        with mock.patch.object(s, "NO_CASE", ""), self.assertRaisesRegex(c.Stop, "did not only load the selected files: " + path):
+            self.run_no_case(path)
+        for text in ('import { it } from "node:test";\nit("a", () => {});\nsetTimeout(() => { throw new Error("late"); }, 5);\n', 'import { it } from "node:test";\nit("a", () => {});\nprocess.on("exit", () => { process.exitCode = 3; });\n', "throw new Error();\n", "export {};\n"):
+            self.add(path, text)
+            with self.subTest(text=text), self.assertRaisesRegex(c.Stop, "without a case the tests exited with 1|did not say that none did"):
+                self.run_no_case("test/one.test.ts", path)
 
     def test_other_outcomes_with_the_same_totals_are_others(self):
         text = 'import { describe, it } from "node:test";\ndescribe("a", () => { it("x", () => {}); it.%s("y", () => {}); describe("b", () => { it("z", () => {}); }); });\nit("%s", async (t) => { await t.test("inner", () => {}); });\n'
@@ -954,6 +1246,37 @@ class RealNode(unittest.TestCase):
                            (["test/skipped.test.ts"], "test/skipped.test.ts: skipped"), (["test/none.test.ts"], "reported nothing|other test files ran|exited with 1")):
             with self.subTest(files=files), self.assertRaisesRegex(c.Stop, why):
                 self.run_tests(*files)
+
+
+class VitestReport(unittest.TestCase):
+    """What Vitest has to say when no case runs. Its own run is the real count."""
+
+    def test_every_case_was_found_and_none_ran(self):
+        cases = {"src/a.test.ts": ["a", "a", "b"], "src/b.test.ts": ["c"]}
+        ref = {"name": "element-web", "directory": "."}
+        good = {"reason": "passed", "unhandled_errors": [], "files": [{"path": path, "state": "skipped", "errors": [], "tests": [{"name": name, "state": "skipped", "errors": []} for name in names]} for path, names in reversed(list(cases.items()))]}
+
+        def run(said, status=0):
+            def start(args, cwd, work, extra):
+                self.assertIn("--testNamePattern=(?!)", args)
+                write(extra["REDLINE_OUTCOMES"], json.dumps(said))
+                return status, ""
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(s.h, "start", start):
+                return s.run_vitest(ref, tmp, list(cases), tmp, {}, cases)
+        self.assertEqual(run(good), {"src/a.test.ts": 3, "src/b.test.ts": 1})
+        planned = copy.deepcopy(good)
+        planned["files"][0]["tests"][0]["state"] = "todo"
+        self.assertEqual(run(planned), {"src/a.test.ts": 3, "src/b.test.ts": 1})
+        with self.assertRaisesRegex(c.Stop, "exited with 1"):
+            run(good, 1)
+        file, only = (lambda x: x["files"][0]), "did not only load the selected files"
+        for change, why in ((lambda x: file(x)["tests"][0].update(state="passed"), only), (lambda x: file(x)["tests"][0].update(state="failed"), only), (lambda x: file(x)["tests"][0].update(state="pending"), only), (lambda x: file(x)["tests"][0].update(errors=["no"]), only), (lambda x: file(x)["tests"][0].update(duration=1), only), (lambda x: file(x).update(state="passed"), only), (lambda x: file(x).update(errors=["no"]), only),
+                            (lambda x: x["files"].pop(), only), (lambda x: x["files"].append(file(x)), only), (lambda x: x.update(reason="failed"), only), (lambda x: x.update(unhandled_errors=["no"]), only), (lambda x: x.update(more=1), only),
+                            (lambda x: file(x)["tests"][0].update(name="d"), "other cases were found"), (lambda x: file(x)["tests"].clear(), "other cases were found"), (lambda x: x["files"][1]["tests"].pop(0), "other cases were found")):
+            said = copy.deepcopy(good)
+            change(said)
+            with self.subTest(said=said), self.assertRaisesRegex(c.Stop, why):
+                run(said)
 
 
 if __name__ == "__main__":

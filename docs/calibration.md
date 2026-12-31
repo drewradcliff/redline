@@ -49,7 +49,7 @@ Both references are covered in full: Playwright's one `node_modules` and element
 
 **That digest has to be the pinned one, before anything is timed and again after the last run.** `installed_sha256` in `calibration/references.json` has it for each reference and each of macOS ARM64, Linux x86-64 and Linux ARM64 with glibc. Packages that were wrong all along are refused too, and so is a pin that is missing, malformed or for another platform. `accept` checks the same. The stamp that an installation leaves only says whether to download again. A result then says `"basis": "pinned"` and for which platform.
 
-Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. `redline.calibration/4` has pinned packages, but not [what the tests load](#what-the-tests-load). `redline.calibration/5` has how many scripts they load, but not their size or what runs of them. It is still shown, with "missing evidence" for the size. None of these has been published.
+Results of the schemas `redline.calibration/3` and `redline.known-errors/2` say `"basis": "observed"`: their packages did not change during the measurement, but were not compared with any pin. They can still be shown, and `show` says so. `redline.calibration/4` has pinned packages, but not [what the tests load](#what-the-tests-load). `redline.calibration/5` has how many scripts they load, but not their size or what runs of them. It is still shown, with "missing evidence" for the size. `redline.calibration/6` has the sizes, but not [the runs without a case](#before-the-first-case), what test files share and the transformations. Part C is the same in it, because no limit is about those. None of these has been published.
 
 #### How the pins are made
 
@@ -224,13 +224,77 @@ Sizes are in [UTF-16 units](#size-and-what-runs), in thousands here:
 
 `make count-scripts` prints the exact figures, and those of the other classes. **What was executed in element-web is one observation:** [it is not the same in every run](#what-is-not-the-same-in-every-run), and no limit or check uses it.
 
-Every file's own row is in `calibration/expected/scripts.json`. It has the counts and sizes, how many tests passed and were not run, and a digest of every test's name and outcome. **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms. Only what was executed in element-web is not in that file.
+Every file's own row is in `calibration/expected/scripts.json`. It has the counts and sizes, how many tests passed and were not run, and a digest of every test's name and outcome. So have the runs [without a case](#before-the-first-case), and what the files [share](#what-test-files-share) and how often a module was [transformed](#transformations). **Each calibration has to find exactly those, or it writes no result.** Another outcome with the same total is a difference too. CI requires it on all three platforms. Only what was executed in element-web is not in that file.
+
+### Before the first case
+
+**Nearly everything is loaded before any case runs.** Each selection runs a second time with no case selected, by the pattern `(?!)`, which matches no name. That is [initialization](design-test-cost.md#initialization): starting the process, making JavaScript of the source, evaluating modules, the setup files and the simulated page. What the cases add is the first run minus the second, for each file, with its sign. No limit is about either.
+
+| Added by the cases, in 60 files | element-web | Generated | Generated, the workload's own 60 |
+|---|---|---|---|
+| Own modules | 0 in every file | 0 in every file | 0 in every file |
+| Packages, with the simulated browser | 4 in one file, 104,484 units | 0 in every file | 0 in every file |
+| Test support | 1 in 17 files, the test's own snapshot, 147,847 units in all | 0 | 0 |
+
+They do add to what runs. 10th / 25th / 50th / 75th / 90th percentile, sizes in thousands of units:
+
+| | element-web, observed | Generated | Generated, the workload's own 60 |
+|---|---|---|---|
+| Executed without a case: own modules | 782 / 1,153 / 3,055 / 3,074 / 3,125 | 47 / 62 / 72 / 95 / 127 | 63 / 73 / 94 / 137 / 214 |
+| Added by the cases | 0.6 / 2.3 / 13 / 30 / 82 | 3.4 / 4.4 / 6.4 / 11 / 20 | 3.2 / 5.2 / 9.2 / 19 / 21 |
+| Executed without a case: packages, with the simulated browser | 2,380 / 3,594 / 4,669 / 4,671 / 4,710 | 0.9 at each percentile | 0.9 for every file |
+| Added by the cases | 4.9 / 7.7 / 188 / 405 / 529 | 1.2 / 1.2 / 1.9 / 2.6 / 2.6 | 1.1 / 1.6 / 1.9 / 2.3 / 2.6 |
+| Functions that ran without a case, not in thousands: own modules | 357 / 672 / 1,618 / 1,625 / 1,641 | 0 for every file | 0 for every file |
+| Added by the cases | 4 / 16 / 63 / 152 / 225 | 15 / 23 / 42 / 84 / 155 | 20 / 29 / 59 / 126 / 159 |
+
+**None of the generated project's own functions run before the first case.** In element-web's median file 1,618 do. These are percentiles of the differences, which are not the differences of the percentiles. The sign is kept, as nothing rules out a negative one.
+
+**Each run has to show that no case ran, and that the same files were loaded:**
+
+- **Vitest finds every case and skips it.** All 727 names have to be those of the first run, each skipped or planned, every file skipped, and nothing failed.
+- **Node.js's runner says nothing about a case whose name does not match,** so how many there were is not known, and the result says `null`. It reports each file as one passed test with the file's path as its name, exactly as it would report a case of that name. Only the summary of the file's own process tells them apart: every number in it has to be 0. In the first run it has to be the number of cases that were reported.
+- **What hooks do is not treated alike.** Neither runner calls the hooks of a group without a selected case. Vitest calls none of a file either, but Node.js calls a `before` outside of any group. The generated project has no hooks, so this changes none of these figures.
+
+**Nothing is kept from one run to the next.** Each has a new home and a new directory for temporary files. Vitest writes every transformed module to `node_modules/.vitest-cache` and would use it again, so that directory may not exist before a run and is removed after it, when the files have been compared.
+
+### What test files share
+
+Different scripts that the 60 files load together, how many of them every file loads, at least 30, and one alone. In brackets, how often one is evaluated on average: evaluations in all 60 files, divided by different scripts.
+
+| | element-web | Generated | Generated, the workload's own 60 |
+|---|---|---|---|
+| Own modules | 1,007 / 11 / 751 / 157 (29.1) | 319 / 0 / 23 / 186 (5.7) | 390 / 18 / 28 / 180 (6.8) |
+| Packages, with the simulated browser | 2,692 / 1,162 / 2,563 / 16 (52.2) | 3 / 3 / 3 / 0 (60.0) | 3 / 3 / 3 / 0 (60.0) |
+| The simulated browser alone | 468 / 0 / 468 / 0 (54.0) | None | None |
+| Test support | 47 / 10 / 27 / 19 (25.9) | None | None |
+
+- **Without a case it is almost the same.** Only element-web's differ, by 4 package scripts and 17 of test support, each loaded by one file.
+- **The same script** is the same file, and the same query if Vite made something else of it. The two kinds [without a name](#what-the-definitions-leave-open) go by what made them. The text may differ: that of 5 of element-web's scripts does, because [Vite transformed them twice](#transformations).
+- **An average above 1 is no repetition within a process.** Each file has its own process or worker, which evaluates everything again. Only 1 evaluation of the 173,413 in element-web's 60 files was a second one in the same worker.
+- **The result has the whole distribution,** `loaded_by`: how many scripts exactly 1, 2, up to 60 files load. The figures above follow from it, and it has to add up to the rows of the files. Which scripts they are is not in it. Node.js's own modules are left out, as their evaluations are not known.
+
+### Transformations
+
+How often a tool made JavaScript of a module, as V8 counted the calls:
+
+| | element-web, by Vitest | Generated, by Node.js | Generated, the workload's own 60 |
+|---|---|---|---|
+| Transformations | 1,621 | 1,889 | 2,696 |
+| Different scripts among those that were loaded | 1,291 | 379 | 450 |
+| How often a test file loaded one | 40,408 | 1,889 | 2,696 |
+
+The runs without a case have the same figures. **Vitest does not transform a module once for all files, as the design says, but once for each of Vite's environments.** The 54 test files with a simulated browser use one, and the 6 without use another. 330 modules were needed in both.
+
+- **Node.js:** the calls of the function that removes types, in each process. The three functions that every text goes through there have to agree. It can be more often than there are scripts: without a `type` in `package.json`, Node.js does it again to find out what kind of module it has. The generated project has one. The result has the number for each file.
+- **Vitest:** the calls of Vite's `loadAndTransform` in the process that starts the workers. Vite calls it only when it does not have the result yet. The function is known by its file, which is a pinned one, its name and its whole first line. Vitest also keeps a file for each transformed module, with a note that says which it is. **There have to be as many as calls,** and every transformed module that a test file loaded has to be among them. One is Redline's own reporter, which is not counted. No worker may have removed types besides.
+- **Whether a script was transformed** is seen from its text: Node.js adds the script's URL, and Vitest its note. A text with only half of such a mark stops the count.
+- **Not counted:** what Vite does to read the project's own settings files before the tests, and packages that Node.js loads as they are.
 
 ### How they are counted
 
-`calibration/loaded_scripts.py` runs each selection once, after the last timed run, with Node.js's V8 coverage. **It reads no clock and no resource usage.** The tests have no network, as [those of the held-out reference](#how-the-tests-run), and nothing of that reference is run or counted here. The tests of both projects run in copies. element-web needs one anyway, because three of its sibling packages have to be built first.
+`calibration/loaded_scripts.py` runs each selection twice, with its cases and [without one](#before-the-first-case), after the last timed run, with Node.js's V8 coverage. **It reads no clock and no resource usage.** The tests have no network, as [those of the held-out reference](#how-the-tests-run), and nothing of that reference is run or counted here. The tests of both projects run in copies. element-web needs one anyway, because three of its sibling packages have to be built first.
 
-**The files that the tests use are checked, not only those that they were copied from.** Before anything in the copy runs, it has to hold exactly the files that were compared with the pins. After the tests, all of those have to be unchanged, permissions included. Besides them there may only be three links to the TypeScript that the lockfile installs, what the three builds made, unchanged since, and Vitest's own `node_modules/.vitest-cache`, which did not exist before. The copy of the generated project has to be the same as the original before the tests, and both have to be unchanged after them. `calibrate.py accept` checks all this too, before it records anything. A file that a test changes and puts back is not noticed.
+**The files that the tests use are checked, not only those that they were copied from.** Before anything in the copy runs, it has to hold exactly the files that were compared with the pins. After each run, all of those have to be unchanged, permissions included. Besides them there may only be three links to the TypeScript that the lockfile installs, what the three builds made, unchanged since, and Vitest's own `node_modules/.vitest-cache`, which did not exist before. The copy of the generated project has to be the same as the original before the tests, and both have to be unchanged after each run. `calibrate.py accept` checks all this too, before it records anything. A file that a test changes and puts back is not noticed.
 
 - **A script is a file that V8 compiled,** once for each test file that loads it. Its class is the first that fits in [the design's table](design-test-cost.md#classes-of-modules). An image that Vite turns into a component counts apart from the same image as a file.
 - **An evaluation is each time that a script ran from its top.** V8 lists a script once and counts this at its top. In element-web's 60 files only one script was evaluated twice, a helper. For Node.js's own modules it is not known, because some run before coverage starts.
@@ -270,6 +334,8 @@ So both projects are copied to a new directory below `/var/tmp`, whose real path
 | Test files, test support | None | None |
 | Runner | 36, 378 units (0.1%) | 31, 2 functions |
 
+Without a case, three runs differed only in the runner: 10 of 60 files, at most 275 units and 1 function. The counts and loaded sizes were the same in all of them.
+
 The medians were the same in all four, and one 90th percentile was not. Why it differs was not examined. **So these two figures of element-web are published for every file as they were observed, and are not compared with a record.** The result says so with `"observed_only"`, and there is no tolerance. Everything else was the same every time: the loaded size of every class in every file of both projects, and what was executed in the generated one. Those have to be exactly the recorded ones.
 
 ### What the definitions leave open
@@ -284,9 +350,9 @@ It was decided like this:
 
 The [first count](design-test-cost.md#the-finding) had 775 own modules, with test support among them, and 2,560 package scripts. In 6 of the 60 sampled files of element-web no simulated browser is loaded. The design, from reading the source, says that all have one.
 
-### Not counted yet
+### Not measured yet
 
-Initialization, sharing between test files and transformations. Nor any time: that needs [the declared session](design-test-cost.md#how-the-times-are-measured).
+Any time, that of initialization included: it needs [the declared session](design-test-cost.md#how-the-times-are-measured).
 
 ## What the known errors cost
 

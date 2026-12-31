@@ -44,7 +44,9 @@ TOOLCHAIN = os.path.join(ROOT, ".toolchain")
 STATE = os.path.join(TOOLCHAIN, "calibration")
 TYPESCRIPT = os.path.join(TOOLCHAIN, "typescript-7.1.2")
 NODE = os.path.join(TOOLCHAIN, "node-24.24.0")
-SCHEMA = "redline.calibration/6"
+SCHEMA = "redline.calibration/7"
+# Says what the tests load, but not what of it is loaded without a case, shared or transformed.
+UNPAIRED_SCHEMA = "redline.calibration/6"
 # Says how many scripts the tests load, but not how big they are or what runs of them.
 UNSIZED_SCHEMA = "redline.calibration/5"
 # Says nothing about what the tests load.
@@ -911,10 +913,10 @@ def count():
 
 
 def to_json(value):
-    """Indented JSON, with each run, each distribution and each test file on a line of its own."""
+    """Indented JSON, with each run, each distribution, each list of counts and each test file on a line of its own."""
     text = json.dumps(value, indent=2)
     short = lambda m: re.sub(r"\s+", " ", m.group(0)).replace("[ ", "[").replace(" ]", "]")
-    text = re.sub(r'"distribution": \[.*?\]\s*\]', short, text, flags=re.S)
+    text = re.sub(r'"[a-z_]+": \[\s*\[.*?\]\s*\]|"by_file": \[.*?\]', short, text, flags=re.S)
     text = re.sub(r'\{\s*"path": "[^"]*",[^{}]*(?:"[a-z_]+": \{[^{}]*\},?\s*)+\}', short, text)
     return re.sub(r'\{\s*"kind":[^{}]*"exit_status":[^{}]*\}', short, text) + "\n"
 
@@ -1019,7 +1021,7 @@ def to_markdown(result):
         if peak:
             out += ["Peak resident memory is %s. It has no limit." % ("not known" if peak["ratio"] is None else "%.2f times %s's%s" % (
                 peak["ratio"], projects[0]["name"], ", **which should be investigated**" if peak["investigate"] and name == "generated" else "")), ""]
-    if result["schema"] in (SCHEMA, UNSIZED_SCHEMA):
+    if result["schema"] in (SCHEMA, UNPAIRED_SCHEMA, UNSIZED_SCHEMA):
         out.append((sys.modules.get("loaded_scripts") or program("calibration/loaded_scripts.py")).markdown(result["part_c"]))
     return "\n".join(out)
 

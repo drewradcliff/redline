@@ -473,7 +473,7 @@ PER_LINE = ("cpu_ns", "live_heap_bytes", "peak_rss_bytes")
 COUNTS = ("files", "lines", "symbols", "types", "instantiations")
 ORIGINS = ("own_source", "own_tests", "own_declarations_and_json", "dependency_declarations", "dependency_source", "typescript_libraries")
 CALIBRATION = dict(COMMON, **{
-    "schema": re.compile("|".join(map(re.escape, (c.SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA)))), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
+    "schema": re.compile("|".join(map(re.escape, (c.SCHEMA, c.UNPAIRED_SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA)))), "runs_per_kind": v.WHOLE, "load_average_at_end": v.NUMBER, "warnings": [re.compile("|".join(map(re.escape, (c.BUSY, c.LOW_POWER))))],
     "generator": {"commit": v.GIT_ID, "packages_sha256": v.SHA256, "expected": v.BOOLEAN, "files": v.WHOLE, "bytes": v.WHOLE, "shape": {k: v.WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
                   "runs": [dict(SAMPLE, kind=re.compile("generate"))], "cpu_ns": STATISTICS, "wall_ns": STATISTICS, "peak_rss_bytes": v.Maybe(STATISTICS)},
     "projects": [{
@@ -555,9 +555,11 @@ def shape_problem(p):
 def calibration_problem(result):
     """Why a new calibration result is not whole or contradicts itself, or None. Derived figures have to
     follow from the raw runs."""
-    if not isinstance(result, dict) or result.get("schema") not in (c.SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA):
+    if not isinstance(result, dict) or result.get("schema") not in (c.SCHEMA, c.UNPAIRED_SCHEMA, c.UNSIZED_SCHEMA, c.UNCOUNTED_SCHEMA, c.OBSERVED_SCHEMA):
         return "the schema is not %s" % c.SCHEMA
-    sized, counted = result["schema"] == c.SCHEMA, result["schema"] in (c.SCHEMA, c.UNSIZED_SCHEMA)
+    paired = result["schema"] == c.SCHEMA
+    sized = paired or result["schema"] == c.UNPAIRED_SCHEMA
+    counted = sized or result["schema"] == c.UNSIZED_SCHEMA
     # What has its own check, or varies in a way that a specification cannot say.
     derived = ("provenance", "against_primary", "peak_against_primary", "generated_passes")
     apart_ = derived + ("part_c",) * counted
@@ -600,7 +602,7 @@ def calibration_problem(result):
             return "the comparison does not follow from the projects"
         if counted:
             scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
-            return scripts.problem(result.get("part_c"), {p["name"]: p["commit"] for p in result["projects"]}, result["provenance"]["files"]["calibration/expected/scripts.json"], sized)
+            return scripts.problem(result.get("part_c"), {p["name"]: p["commit"] for p in result["projects"]}, result["provenance"]["files"]["calibration/expected/scripts.json"], sized, paired)
     except (AttributeError, KeyError, TypeError, StopIteration, ArithmeticError, IndexError, ValueError):
         return "a part is missing or of another kind"
     return None
