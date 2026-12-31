@@ -1,6 +1,6 @@
 # Design: tests that load what real tests load
 
-**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, with part C in evaluation mode. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, before the first case and after it, what test files share and how often a module is transformed, with part C in evaluation mode. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
@@ -76,7 +76,7 @@ The first that fits. A script that fits none stops the count.
 
 For a selection of test files: how many different scripts they load together, how many of these are loaded by every file, by at least half, and by one alone, and how often a script is evaluated on average. In the first count, 1,160 of 2,689 package scripts were loaded by all 60 files.
 
-**What is shared differs between runners.** Node.js starts a process for each file, which shares nothing and removes types again. Vitest transforms a module once for all files. So the number of transformations is published for each. This difference stays, because Node.js stays, and it is a reason not to expect equal parts even where sums agree.
+**What is shared differs between runners.** Node.js starts a process for each file, which shares nothing and removes types again. Vitest transforms modules in one process, and the test files share the results. So the number of transformations is published for each. *Counted since:* a result is shared by the files that use the same Vite environment. In the pinned setup of element-web there are two, so [some modules are transformed twice](calibration.md#transformations), however many files load them. This difference stays, because Node.js stays, and it is a reason not to expect equal parts even where sums agree.
 
 ### Distributions, light tests included
 
@@ -247,7 +247,7 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), and [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file. By them the present project would fail. **Still missing:** initialization, sharing, transformations, and every time. Part C calls its three lines about CPU time "missing evidence" until then.
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the present project would fail. **Still missing:** every time. Part C calls its three lines about CPU time "missing evidence" until then.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results now call a reduced-power mode.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.

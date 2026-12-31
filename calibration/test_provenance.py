@@ -19,6 +19,8 @@ import known_errors
 
 c = known_errors.c
 p = c.program("calibration/provenance.py")
+# `problem` loads it when it needs it. Of several threads, one could find it before it is whole.
+c.program("calibration/loaded_scripts.py")
 
 # Every stand-in counts its starts, and at one of them runs the command in ../hook.json, if there is one.
 STAND_IN = """#!%s -IS
@@ -146,7 +148,11 @@ if sys.argv[1] == "--no-warnings":  # Finds the source map comments: there are n
         write(sys.argv[-1], json.dumps([[] for _ in json.load(f)]))
     sys.exit()
 started("tests")
+import base64
 files, vitest, wrong = [a for a in sys.argv[1:] if a.endswith(".test.ts")], sys.argv[1].endswith("vitest.mjs"), other("tests")
+cases = ("--testNamePattern=(?!)" if vitest else "--test-name-pattern=/(?!)/") not in sys.argv
+if not cases:  # What goes wrong only then.
+    wrong = other("tests-without-a-case") or wrong
 top = os.path.realpath("../.." if vitest else "..")
 loads = [os.path.realpath("src/b.ts"), top + ("/node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts" if vitest else "/node_modules/dep/index.d.ts")]
 if vitest:
@@ -156,26 +162,75 @@ if wrong == "one more script":
 if wrong == "an unknown script":
     write(top + "/unknown.js", "")
     loads.append(top + "/unknown.js")
-if vitest:
-    write(top + "/node_modules/.vitest-cache/made", "transformed")
-def cover(n, urls):
-    urls = ["node:fs", "file://" + re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)] + urls
-    size = 8 if wrong == "a script of another size" else 9
-    text = ("x" * size).encode("utf-16-le")
-    digest = hashlib.sha256(text).hexdigest()
-    result = [{"scriptId": str(i), "url": url, "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": size, "count": 1}]}, {"functionName": "f", "ranges": [{"startOffset": 1, "endOffset": 4, "count": int(wrong != "less that runs")}]}]} for i, url in enumerate(urls)]
+cache, reporter = top + "/node_modules/.vitest-cache/", next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--reporter=")), None)
+def note(path):
+    return "\n//# vitestCache=" + base64.b64encode(json.dumps([{"id": "1"}, path]).encode()).decode()
+# What the process that starts the workers says about the module at PATH. Each is transformed once.
+kept = []
+def keep(path):
+    if path not in kept:
+        kept.append(path)
+        write(cache + hashlib.sha1(path.encode()).hexdigest(), "x" * 9 + note(path) + "\n//# a map")
+def text_of(path):
+    # As the runners change it: Vitest what is not from a package, and Node.js what has types.
+    text = "x" * (8 if wrong == "a script of another size" else 9)
+    if "node_modules" in path.split("/") or wrong == "nothing transformed":
+        return text
+    if vitest:
+        keep(path)
+        return "'use strict';async (a)=>{{" + text + note(path) + "\n}}"
+    return text + "\n\n//# sourceURL=file://" + path
+def functions(size, *more):
+    each = [("", 0, size, 1)] + list(more)
+    return [{"functionName": name, "ranges": [{"startOffset": a, "endOffset": b, "count": n}]} for name, a, b, n in each]
+def cover(n, paths, more=()):
+    # MORE has (URL, text, functions) of other scripts. Without a case one function less runs.
+    preload = re.fullmatch('--require "(.*)"', os.environ["NODE_OPTIONS"]).group(1)
+    scripts = [("node:fs", None, functions(9))] + list(more)
+    for path in [preload] + paths:
+        text = text_of(path) if path != preload else "x" * 9
+        scripts.append(("file://" + path, text, functions(len(text), ("f", 1, 4, int(cases and wrong != "less that runs")))))
+    result = [{"scriptId": str(i), "url": url, "functions": about} for i, (url, _, about) in enumerate(scripts)]
     write(os.environ["NODE_V8_COVERAGE"] + "/coverage-1-1-%d.json" % n, json.dumps({"result": result}))
-    write(os.environ["REDLINE_TEXTS"] + "/scripts-1-%d.jsonl" % n, "".join(json.dumps([x["scriptId"], x["url"], False, digest]) + "\n" for x in result[1:]))
-    with open(os.environ["REDLINE_TEXTS"] + "/" + digest + ".txt", "wb") as f:
-        f.write(text)
-if vitest:  # What starts the workers.
-    cover(999, [])
+    said = []
+    for i, (url, text, _) in enumerate(scripts):
+        if text is not None:
+            data = text.encode("utf-16-le")
+            digest = hashlib.sha256(data).hexdigest()
+            said.append(json.dumps([str(i), url, False, digest]) + "\n")
+            with open(os.environ["REDLINE_TEXTS"] + "/" + digest + ".txt", "wb") as f:
+                f.write(data)
+    write(os.environ["REDLINE_TEXTS"] + "/scripts-1-%d.jsonl" % n, "".join(said))
 for n, file in enumerate(files[1:] if wrong == "one test file less" else files):
-    cover(n, ["file://" + path for path in [os.path.realpath(file)] + loads])
+    paths, types = [os.path.realpath(file)] + loads, []
+    if not vitest and wrong != "types removed by nobody":
+        count = sum("node_modules" not in path.split("/") for path in paths) - (wrong == "types removed too seldom")
+        types = [("node:internal/modules/typescript", None, functions(9, *[(name, 1, 4, count) for name in ("parseTypeScript", "processTypeScriptCode", "stripTypeScriptModuleTypes")]))]
+    cover(n, paths, types)
+if vitest:  # What starts the workers. It transforms the modules, and loads the reporter in the same way.
+    keep(reporter)
+    write(cache + "_metadata.json", "{}")
+    vite, calls = "async function loadAndTransform(environment, id, url, options, timestamp, mod, resolved) {}", len(kept) + (wrong == "a transformation more")
+    if wrong == "another function of that name":
+        vite = vite.replace("mod,", "module,")
+    if wrong == "one kept from an earlier run":
+        os.remove(cache + hashlib.sha1(kept[0].encode()).hexdigest())
+        calls -= 1
+    cover(999, [], [("file://" + top + "/node_modules/.pnpm/vite@8/node_modules/vite/dist/node/chunks/node.js", vite, functions(len(vite), ("loadAndTransform", 0, len(vite) - 1, calls)))])
 state = "failed" if wrong == "a failed test" else "passed"
 name = "does something else" if wrong == "another test of the same number" else "works"
 report = os.environ["REDLINE_OUTCOMES"] if vitest else next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--test-reporter-destination="))
-write(report, json.dumps({"reason": state, "unhandled_errors": [], "files": [{"path": f, "state": state, "errors": [], "tests": [{"name": name, "state": state, "errors": []}]} for f in files]}))
+said, ran = [], cases or wrong == "a case that runs"
+for f in files:
+    if ran or vitest:
+        one = state if ran else "skipped"
+        said.append({"path": f, "state": one, "errors": [], "tests": [{"name": name, "state": one, "errors": []}]})
+    else:
+        said.append({"path": f, "state": "failed", "errors": ["it has no test"], "tests": [{"name": f, "state": "passed", "errors": []}]})
+# A case of the file's name looks the same, but for what the file's own process counted.
+ran = ran or wrong == "a case of the file's name"
+counted = [{"path": f, "success": True, "counts": dict(dict.fromkeys(("tests", "failed", "passed", "cancelled", "skipped", "todo", "topLevel", "suites"), 0), tests=int(ran))} for f in files]
+write(report, json.dumps(dict({"reason": state, "unhandled_errors": [], "files": said}, **({} if vitest else {"summaries": counted}))))
 sys.exit(state == "failed")
 """
 NODE = """#!/bin/sh
@@ -202,6 +257,7 @@ os.makedirs(store)
 write("node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts", "export {};\n")
 write("node_modules/.pnpm/dep@1/node_modules/dep/unread.js", "x\n" + other("pnpm"))
 write("node_modules/.pnpm/dep@1/node_modules/dep/package.json", "{}\n")
+write("node_modules/.pnpm/vite@8/node_modules/vite/dist/node/chunks/node.js", "transforms\n")
 write("node_modules/.modules.yaml", os.getcwd())
 write("node_modules/.bin/dep", os.getcwd())
 for home in ("apps/web", "packages/shared-components", "packages/tailwindcss"):
@@ -217,7 +273,7 @@ write("node_modules/dep/index.d.ts", "export {};\n" + other("npm"))
 """
 # What the stand-ins install, as {path: a file's text or a link's target}. The digests in the pins are made
 # from this and not from an installation.
-UNREAD = {"node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts": "export {};\n", "node_modules/.pnpm/dep@1/node_modules/dep/unread.js": "x\n", "node_modules/.pnpm/dep@1/node_modules/dep/package.json": "{}\n"}
+UNREAD = {"node_modules/.pnpm/dep@1/node_modules/dep/index.d.ts": "export {};\n", "node_modules/.pnpm/dep@1/node_modules/dep/unread.js": "x\n", "node_modules/.pnpm/dep@1/node_modules/dep/package.json": "{}\n", "node_modules/.pnpm/vite@8/node_modules/vite/dist/node/chunks/node.js": "transforms\n"}
 PACKAGES = {
     "element-web": dict(UNREAD, **{home + "/node_modules/dep": "-> ../../../node_modules/.pnpm/dep@1/node_modules/dep" for home in ("apps/web", "packages/shared-components")}),
     "playwright": {"node_modules/dep/index.d.ts": "export {};\n"},
@@ -414,7 +470,7 @@ class Whole(Real):
             self.assertEqual(origin["tools"]["typescript"], {"version": "7.1.2", "sha256": c.tree_sha256(at.at(".toolchain/typescript-7.1.2"))})
             element = origin["projects"][0]
             self.assertEqual([x["path"] for x in element["config"]], ["apps/web/tsconfig.redline.json", "apps/web/tsconfig.json"])
-            self.assertEqual({k: element["installed"][k] for k in ("basis", "platform", "sha256", "roots", "files", "links")}, {"basis": "pinned", "platform": HERE, "sha256": digest_of(PACKAGES["element-web"]), "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 5, "links": 2})
+            self.assertEqual({k: element["installed"][k] for k in ("basis", "platform", "sha256", "roots", "files", "links")}, {"basis": "pinned", "platform": HERE, "sha256": digest_of(PACKAGES["element-web"]), "roots": ["apps/web/node_modules", "node_modules", "packages/shared-components/node_modules"], "files": 6, "links": 2})
             for name, args in (("calibrate.py", ["show", "results/calibration.json"]), ("known_errors.py", ["show", "results/known-errors.json"])):
                 shown = at.python("calibration/" + name, *args)
                 self.assertEqual(shown.returncode == 0, os.path.exists(at.at(args[1])), shown.stderr)
@@ -432,10 +488,20 @@ class Whole(Real):
                                  (False, "would fail", [("element-web", "sha256", 61, 60), ("generated", "sha256", 62, 60), ("generated", "workload", 61, 60)]))
                 self.assertEqual([f["path"] for f in part["selections"][2]["files"]], RELATED)
                 for s in part["selections"]:
-                    own = 1 + (s["project"] == "element-web")
-                    for f in s["files"]:
-                        self.assertEqual(f["scripts"], {"own": own, "package": 1, "environment": 0, "test": 1, "test_support": 0, "runner": 0, "built_in": 1})
-                        self.assertEqual([(f[k]["own"], f[k]["package"]) for k in ("loaded_units", "executed_units", "functions_run")], [(9 * own, 9), (9 * own, 9), (own, 1)])
+                    vitest = s["project"] == "element-web"
+                    own = 1 + vitest
+                    for run, cases in ((s, 1), (s["no_case"], 0)):
+                        for f in run["files"]:
+                            self.assertEqual(f["scripts"], {"own": own, "package": 1, "environment": 0, "test": 1, "test_support": 0, "runner": 0, "built_in": 1 + (not vitest)})
+                            self.assertEqual([f[k]["package"] for k in ("loaded_units", "executed_units", "functions_run")], [9, 9 - 3 * (not cases), cases])
+                            self.assertEqual((f["loaded_units"]["own"] - f["executed_units"]["own"], f["functions_run"]["own"]), (3 * own * (not cases), own * cases))
+                        every = {"own": [[60, own]], "package": [[60, 1]], "environment": [], "test": [[1, 60]], "test_support": [], "runner": []}
+                        self.assertEqual(run["loaded_by"], every)
+                        self.assertEqual(run["transformations"], {"by": "vitest", "count": 62, "scripts": 62, "loads": 180, "by_file": None} if vitest else {"by": "node", "count": 120, "scripts": 61, "loads": 120, "by_file": [2] * 60})
+                        self.assertEqual(run["shared"]["own"], {"scripts": own, "by_every_file": own, "by_half": own, "by_one_file": 0, "loads": 60 * own, "evaluations": 60 * own})
+                    self.assertEqual({(f["cases_run"], f["cases_found"]) for f in s["no_case"]["files"]}, {(0, 1 if vitest else None)})
+                    self.assertEqual([f["path"] for f in s["no_case"]["files"]], [f["path"] for f in s["files"]])
+                    self.assertEqual([(f["scripts"]["own"], f["executed_units"]["own"], f["functions_run"]["own"]) for f in s["added_by_cases"]["files"]], [(0, 3 * own, own)] * 60)
                 self.assertEqual((part["root_units"], [s["observed_only"] for s in part["selections"]]), (32, [["executed_units", "functions_run"], [], []]))
                 self.assertIn("**Observed only for element-web:**", shown_calibration)
                 self.assertIn("**in evaluation mode**", shown_calibration)
@@ -600,9 +666,26 @@ class Counting(Real):
             self.assertRegex(alone.stderr, why)
         self.each([("one more script", "do not load what is recorded"), ("an unknown script", "fits no class: unknown.js"), ("one test file less", "no coverage for"), ("a failed test", "exited with 1"), ("a script of another size", "do not load what is recorded(.|\n)*loaded_units"), ("less that runs", "generated, by sha256(.|\n)*functions_run"), ("another test of the same number", "do not load what is recorded(.|\n)*outcomes_sha256")], check)
 
+    def test_a_run_without_a_case_that_is_not_one(self):
+        def check(at, case):
+            when, wrong, why = case
+            write(os.path.join(at.place, "other-tests" + when), wrong)
+            done = at.python("calibration/calibrate.py", "count")
+            self.assertEqual(done.returncode, 1)
+            self.assertRegex(done.stderr, why)
+            if wrong == "a case that runs":
+                self.refused(at, "calibration", why)
+        none = "-without-a-case"
+        # What is wrong in any run stops a calibration in the same way. That is shown once.
+        self.each([(none, "a case that runs", "without a case the tests exited with 0, and did not only load the selected files: src/t"), (none, "a failed test", "did not only load|without a case the tests exited"), (none, "another test of the same number", "without a case running, other cases were found"),
+                   (none, "a case of the file's name", "generated: a case ran, or a test file did not say that none did"), (none, "one test file less", "no coverage for"), (none, "one more script", "without a case: (.|\n)*do not load|do not load what is recorded(.|\n)*without a case: "),
+                   # And how often something was transformed, in either run.
+                   *[(when, wrong, why) for when in ("", none) for wrong, why in (("a transformation more", "Vite transformed 64 modules, and Vitest kept 63"), ("one kept from an earlier run", "a module that was not transformed in this run"), ("another function of that name", "how often Vite transformed a module is not clear"),
+                                                                                ("types removed by nobody", "generated: it is not known how often"), ("types removed too seldom", "generated: Node.js removed types from fewer scripts"), ("nothing transformed", "it is not clear whether a script was transformed|Vite transformed|not transformed in this run|do not load"))]], check)
+
     def test_a_change_while_the_tests_run(self):
         def check(at, during):
-            at.hook(tests=(3, during))
+            at.hook(tests=(6, during))
             self.refused(at, "calibration", "changed|not the pinned ones for|not what was used")
         self.each(["echo x >> %snode_modules/.pnpm/dep@1/node_modules/dep/unread.js" % References.ELEMENT, "echo >> src/main.blood", "echo >> calibration/loaded_scripts.py", "echo >> calibration/held_out.py", "echo >> calibration/outcomes-reporter.mjs", "echo >> calibration/node-outcomes-reporter.mjs", "echo >> calibration/script-texts.cjs", "echo >> calibration/source-map-comments.cjs", "echo >> calibration/expected/scripts.json"], check)
 
@@ -615,12 +698,17 @@ class Counting(Real):
         ({"tests": 1}, COPY + "rm " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "chmod 600 " + UNREAD, "not what was verified: " + UNREAD), ({"tests": 1}, COPY + "echo x > node_modules/new.js", "not what was verified: node_modules/new.js"),
         ({"tests": 1}, COPY + "echo x >> packages/shared-utils/lib/made.js", "not what was verified: packages/shared-utils/lib/made.js"), ({"tests": 1}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),
         ({"tests": 1}, COPY + "rm packages/shared-utils/node_modules/@typescript/old; ln -s ../../src packages/shared-utils/node_modules/@typescript/old", "not what was verified: packages/shared-utils/node_modules/@typescript/old"),
-        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "not what was verified: node_modules/.vitest-cache/link"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/link", "what Vitest kept of a module cannot be read"), ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../dep node_modules/.vitest-cache/_metadata.json", "what Vitest kept of a module cannot be read"),
+        ({"tests": 1}, COPY + "mkdir node_modules/.vitest-cache; mkfifo node_modules/.vitest-cache/%s" % ("b" * 40), "what Vitest kept of a module cannot be read"), ({"tests": 2}, COPY + "mkdir node_modules/.vitest-cache; ln -s ../../pnpm-lock.yaml node_modules/.vitest-cache/%s" % ("b" * 40), "what Vitest kept of a module cannot be read"),
+        ({"build": 3}, COPY + "ln -s nowhere node_modules/.vitest-cache", "build ran its tests"), ({"tests": 1}, COPY + "mkdir .git; echo x > .git/config", "not what was verified: .git/config"),
         ({"build": 1}, COPY + "echo x >> " + UNREAD, "not what was verified: " + UNREAD), ({"build": 3}, COPY + "echo >> pnpm-lock.yaml", "not what was verified: pnpm-lock.yaml"), ({"build": 2}, COPY + "echo x > packages/module-api/made.js", "not what was verified: packages/module-api/made.js"),
         ({"build": 2}, COPY + "mkdir packages/module-api/lib; ln -s ../src packages/module-api/lib/link", "build made a link"), ({"build": 3}, COPY + "mkdir node_modules/.vitest-cache", "build ran its tests"),
-        ({"tests": 2}, "cd \"$AT/..\"; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd \"$AT/..\"; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
+        ({"tests": 2}, COPY + "echo x >> " + UNREAD, "copy of element-web is not what was verified: " + UNREAD), ({"tests": 2}, COPY + "echo x > packages/shared-utils/lib/more.js", "not what was verified: packages/shared-utils/lib/more.js"),
+        # What another run kept is not only looked for before: whatever is there and not of this run is noticed.
+        ({"tests": 2}, COPY + "mkdir node_modules/.vitest-cache; printf 'x\\n//# vitestCache=W3siaWQiOiIxIn0sIi9hIl0=' > node_modules/.vitest-cache/%s" % ("a" * 40), "what Vitest kept of a module cannot be read"),
+        ({"tests": 3}, "cd \"$AT/..\"; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 4}, "cd \"$AT/..\"; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 6}, "cd \"$AT/..\"; echo x > repo/more.ts", "generated project is not what its commit holds"), ({"tests": 5}, "cd \"$AT/..\"; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
         # What it was copied from.
-        ({"tests": 2}, "cd .toolchain/calibration/*/*/repo/..; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 3}, "cd .toolchain/calibration/*/*/repo/..; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
+        ({"tests": 4}, "cd .toolchain/calibration/*/*/repo/..; echo x >> node_modules/dep/index.d.ts", "generated project changed"), ({"tests": 5}, "cd .toolchain/calibration/*/*/repo/..; echo >> repo/src/b.ts", "generated project is not what its commit holds"),
     ]
 
     def test_a_change_to_the_very_files_that_the_tests_use(self):
@@ -663,14 +751,14 @@ class Counting(Real):
             self.assertEqual(done.returncode, 1, done.stdout)
             self.assertIn("the copy of the generated project changed", done.stderr)
             with open(os.path.join(at.place, "count-tests")) as f:
-                self.assertEqual(f.read(), "1")  # Only element-web's.
+                self.assertEqual(f.read(), "2")  # Only element-web's.
         self.each(["count", "accept"], check)
 
     def test_the_place_of_the_copies_is_private_short_and_gone_afterwards(self):
         def check(at, case):
             fails, during = case
             seen = os.path.join(at.place, "seen")
-            at.hook(tests=(2, "cd \"$AT/../..\"; pwd -P > '%s'; ls -ld . >> '%s'; %s" % (seen, seen, during)))
+            at.hook(tests=(3, "cd \"$AT/../..\"; pwd -P > '%s'; ls -ld . >> '%s'; %s" % (seen, seen, during)))
             done = at.python("calibration/calibrate.py", "count")
             self.assertEqual(done.returncode != 0, fails, done.stderr)
             with open(seen) as f:
@@ -710,8 +798,21 @@ class Counting(Real):
     def test_a_result_from_before_the_counts_can_still_be_shown(self):
         def check(at, _):
             result = self.result(at, "calibration")
-            old, unsized = uncounted(result, c.UNCOUNTED_SCHEMA), without_sizes(result)
+            old, unsized, unpaired = uncounted(result, c.UNCOUNTED_SCHEMA), without_sizes(result), without_pairs(result)
             path = "results/calibration.json"
+            # With sizes, but only of the runs with cases, as `git show 5256750` wrote it. Part C says the same.
+            write(at.at(path), json.dumps(unpaired))
+            shown = at.python("calibration/calibrate.py", "show", path)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn("Loaded size, in", shown.stdout)
+            self.assertNotIn("Initialization", shown.stdout)
+            self.assertNotIn("Transformations", shown.stdout)
+            write(at.at(path), json.dumps(result))
+            newer = at.python("calibration/calibrate.py", "show", path).stdout
+            self.assertTrue(newer.startswith(shown.stdout.rstrip("\n")))
+            self.assertIn("| Transformations | 62 | 62 | 120 | 120 | 120 | 120 |", newer)
+            for wrong in (dict(unpaired, schema=c.SCHEMA), dict(result, schema=c.UNPAIRED_SCHEMA), dict(unpaired, schema=c.UNSIZED_SCHEMA), dict(unsized, schema=c.UNPAIRED_SCHEMA), dict(unpaired, part_c=result["part_c"]), dict(result, part_c=unpaired["part_c"])):
+                self.assertIsNotNone(p.calibration_problem(wrong))
             # With the numbers of scripts but without sizes, as `git show e5d6ec9` wrote it.
             write(at.at(path), json.dumps(unsized))
             shown = at.python("calibration/calibrate.py", "show", path)
@@ -734,9 +835,25 @@ class Counting(Real):
         self.each([None], check)
 
 
+def filled(run):
+    """The recorded rows of one run, with some number for all that is not recorded."""
+    return [dict(f, scripts=dict(f["scripts"], built_in=1), **{k: f["evaluations"] for k in run["observed_only"]}) for f in run["files"]]
+
+
+def without_pairs(result):
+    """The same result as the programs wrote it before they ran the tests without a case."""
+    result = copy.deepcopy(result)
+    result["schema"] = c.UNPAIRED_SCHEMA
+    result["provenance"]["files"]["calibration/expected/scripts.json"] = "0" * 64
+    for s in result["part_c"]["selections"]:
+        for k in ("loaded_by", "transformations", "shared", "no_case", "added_by_cases"):
+            del s[k]
+    return result
+
+
 def without_sizes(result):
     """The same result as the programs wrote it before they counted sizes. Its record was another one."""
-    result, sizes = copy.deepcopy(result), ("loaded_units", "executed_units", "functions_run")
+    result, sizes = without_pairs(result), ("loaded_units", "executed_units", "functions_run")
     result["schema"], files, part = c.UNSIZED_SCHEMA, result["provenance"]["files"], result["part_c"]
     for path in ("calibration/script-texts.cjs", "calibration/source-map-comments.cjs"):
         del files[path]
@@ -1310,6 +1427,9 @@ class Results(Real):
                 "a count that is true": lambda r: r["part_c"]["selections"][0]["files"][0]["scripts"].update(test=True), "tests that do not add up": lambda r: r["part_c"]["selections"][0]["files"][0].update(passed=2), "other outcomes": lambda r: r["part_c"]["selections"][0]["files"][0].update(outcomes_sha256="0" * 64), "part C passed": lambda r: r["part_c"].update(verdict="would pass"), "a time out of nowhere": lambda r: r["part_c"]["limits"][-1].update(value=1, primary=1, verdict="would pass"),
                 "a line of part C less": lambda r: r["part_c"]["limits"].pop(), **{"another " + k: lambda r, k=k: r["part_c"]["selections"][1]["files"][0][k].update(own=2) for k in ("loaded_units", "executed_units", "functions_run")}, "more that ran than was loaded": lambda r: r["part_c"]["selections"][0]["files"][0]["executed_units"].update(package=10),
                 "nothing said to be observed only": lambda r: r["part_c"]["selections"][0]["observed_only"].clear(), "more observed only": lambda r: r["part_c"]["selections"][1]["observed_only"].append("functions_run"), "another place": lambda r: r["part_c"].update(root_units=33), "a size without its limit": lambda r: r["part_c"]["limits"][4].update(verdict="missing evidence"), "a size left out": lambda r: r["part_c"]["selections"][0]["files"][0].pop("loaded_units"),
+                "a case that ran": lambda r: r["part_c"]["selections"][0]["no_case"]["files"][0].update(cases_run=1), "nothing without a case": lambda r: r["part_c"]["selections"][1].pop("no_case"), "another count without a case": lambda r: r["part_c"]["selections"][1]["no_case"]["files"][0]["loaded_units"].update(own=1), "another difference": lambda r: r["part_c"]["selections"][0]["added_by_cases"]["files"][0]["functions_run"].update(own=-2),
+                "another percentile of the differences": lambda r: r["part_c"]["selections"][0]["added_by_cases"]["percentiles"]["functions_run"]["own"].update(p10=0), "another script shared": lambda r: r["part_c"]["selections"][0]["shared"]["own"].update(by_every_file=1), "other scripts shared": lambda r: r["part_c"]["selections"][0]["no_case"]["loaded_by"].update(own=[[40, 3]]),
+                "another transformation": lambda r: r["part_c"]["selections"][0]["transformations"].update(count=63), "a transformation in another file": lambda r: r["part_c"]["selections"][1]["transformations"]["by_file"].__setitem__(slice(0, 2), [1, 3]), "Vitest's transformations by file": lambda r: r["part_c"]["selections"][0]["transformations"].update(by_file=[1] * 60),
                 "another count": lambda r: r["part_c"]["selections"][1]["files"][0]["scripts"].update(own=2), "another percentile": lambda r: r["part_c"]["selections"][0]["percentiles"]["scripts"]["own"].update(p50=9),
                 "a test file less": lambda r: r["part_c"]["selections"][0]["files"].pop(), "a selection less": lambda r: r["part_c"]["selections"].pop(), "counts of another commit": lambda r: r["part_c"]["selections"][0].update(commit="1" * 40)}),
             "known-errors": dict(both, **{
@@ -1375,13 +1495,13 @@ class Results(Real):
         self.assertEqual(first["schema"], "redline.calibration/2")
         scripts = sys.modules.get("loaded_scripts") or c.program("calibration/loaded_scripts.py")
         counted = c.load("expected", "scripts.json")["selections"]
-        for s in counted:
-            s["files"] = [dict(f, scripts=dict(f["scripts"], built_in=1), **{k: f["evaluations"] for k in s["observed_only"]}) for f in s["files"]]
+        for run in [run for s in counted for run in (s, s["no_case"])]:
+            run["files"] = filled(run)
         part = scripts.part_c(counted)
         part.update(enforced=True, verdict="would pass", limits=[dict(row, verdict="would pass") for row in part["limits"]])
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "calibration.json")
-            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.UNSIZED_SCHEMA, c.SCHEMA):
+            for schema in c.FIRST_SCHEMAS + (c.OBSERVED_SCHEMA, c.UNCOUNTED_SCHEMA, c.UNSIZED_SCHEMA, c.UNPAIRED_SCHEMA, c.SCHEMA):
                 for added in (part, None):
                     with self.subTest(schema=schema, added=added is not None):
                         write(path, json.dumps(dict(first, schema=schema, part_c=added)))
@@ -1409,10 +1529,11 @@ class Results(Real):
                 if kind == "calibration":
                     commits, counted = {q["name"]: q["commit"] for q in result["projects"]}, c.load("expected", "scripts.json")["selections"]
                     for s in counted:
-                        s.update(commit=commits[s["project"]], files=[dict(f, scripts=dict(f["scripts"], built_in=1), **{k: f["evaluations"] for k in s["observed_only"]}) for f in s["files"]])
+                        s.update(commit=commits[s["project"]], files=filled(s), no_case=dict(s["no_case"], files=filled(s["no_case"])))
                     result["part_c"] = json.loads(json.dumps(scripts.part_c(counted)))
                     self.assertIsNone(PROBLEM[kind](uncounted(result, c.UNCOUNTED_SCHEMA)))
                     self.assertIsNone(PROBLEM[kind](without_sizes(result)))
+                    self.assertIsNone(PROBLEM[kind](without_pairs(result)))
                     self.assertIn("Together: **would fail**.", c.to_markdown(result))
                 self.assertIsNone(PROBLEM[kind](result))
 

@@ -1,4 +1,5 @@
-"""Which scripts each test file loads, how big they are and how much of them runs, and what part C of
+"""Which scripts each test file loads, how big they are and how much of them runs, with its cases and without
+one, which scripts the files share and how often one is transformed, and what part C of
 docs/design-test-cost.md says about it.
 
 calibrate.py loads this with `calibrate.program`. It is never started by itself. The counts come from V8's
@@ -7,6 +8,7 @@ coverage of each test file's own process or worker. Nothing here is timed: every
 that, the check of test outcomes and the order of a sample are used. The held-out project is never
 counted. Whatever cannot be told apart for certain stops the count. docs/calibration.md explains the figures.
 """
+import base64
 import collections
 import hashlib
 import heapq
@@ -16,6 +18,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -49,14 +52,15 @@ SIZES = MEASURES[2:]
 # what Vitest keeps of the files that it transformed.
 SIBLINGS = ("shared-utils", "module-api", "shared-components")
 BUILT = ("packages/shared-utils/lib/", "packages/module-api/lib/", "packages/module-api/temp/", "packages/shared-components/dist/")
-TRANSFORMED = "node_modules/.vitest-cache/"
+TRANSFORMED = "node_modules/.vitest-cache"
 # How the packages of each project are told apart, where its build puts what it makes, how many processes
-# with coverage run no test file: Vitest starts its workers from one. And what is published as it was
-# observed and never compared, because it was not the same in every run of the same files.
+# with coverage run no test file: Vitest starts its workers from one. Who turns the source into what V8
+# compiles: Node.js in each process for itself, or Vitest in the one that starts the workers. And what is
+# published as it was observed and never compared, because it was not the same in every run of the same files.
 PROJECTS = {
-    "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1, "observed_only": ("executed_units", "functions_run")},
+    "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1, "transformed_by": "vitest", "observed_only": ("executed_units", "functions_run")},
     # Node.js's own runner is built in, and nothing simulates a browser yet.
-    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0, "observed_only": ()},
+    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0, "transformed_by": "node", "observed_only": ()},
 }
 # (project, how its test files are chosen), in the order of a result. The first two are compared.
 SELECTIONS = (("element-web", "sha256"), ("generated", "sha256"), ("generated", "workload"))
@@ -78,6 +82,20 @@ LOOKED_FOR = re.compile(r"node_modules|\.git|package\.json|pnpm-workspace\.yaml|
 # The names that V8 gives to what sets up the fields of a class. Their ranges go from the first such field
 # to the last, so one can begin inside the other and end after it.
 FIELDS = {"<static_initializer>", "<instance_members_initializer>"}
+# A regular expression that matches no name at all, so that no case runs.
+NO_CASE = "(?!)"
+# What node-outcomes-reporter.mjs says about a file in which nothing ran.
+NOTHING = "it has no test"
+SUMMARY = ("tests", "failed", "passed", "cancelled", "skipped", "todo", "topLevel", "suites")
+# Where Node.js removes types, and the functions that every text goes through there.
+TYPES, REMOVES = "node:internal/modules/typescript", ("stripTypeScriptModuleTypes", "processTypeScriptCode", "parseTypeScript")
+TYPESCRIPT = re.compile(r"\.[cm]?ts$")
+# Where Vite transforms a module, which it does only when it does not have the result already.
+VITE, TRANSFORMS = re.compile(r"(.*/)?node_modules/vite/dist/node/chunks/node\.js"), "loadAndTransform"
+DEFINITION = "async function loadAndTransform(environment, id, url, options, timestamp, mod, resolved) {"
+# What Vitest keeps of each transformed module, and the note at its end that says which one it is.
+KEPT, KEPT_BESIDES = re.compile("[0-9a-f]{40}"), re.compile(r"CACHEDIR\.TAG|_metadata\.json|_manifest-[A-Za-z0-9_-]+\.json")
+NOTE = "\n//# vitestCache="
 EDITED, EDITED_TEST, ENTRY_TEST = "src/shared/album/imported-album.ts", "test/shared/album/imported-album.test.ts", "test/main.test.ts"
 
 
@@ -408,9 +426,9 @@ def loaded(project, scripts, notes, texts):
     return test, found
 
 
-def read_coverage(project, directory, noted, files, work):
+def read_coverage(project, directory, noted, files, work, together=None):
     """What each of FILES, paths below ROOT, loaded: one row each, in their order. DIRECTORY has V8's
-    coverage and NOTED what script-texts.cjs wrote."""
+    coverage and NOTED what script-texts.cjs wrote. TOGETHER, a `Together`, is shown every process."""
     names, notes = sorted(os.listdir(directory)) if os.path.isdir(directory) else [], {}
     for name in names:
         of = COVERAGE_FILE.fullmatch(name)
@@ -425,6 +443,8 @@ def read_coverage(project, directory, noted, files, work):
         except (OSError, ValueError, KeyError, TypeError):
             raise c.Stop("%s: a coverage file cannot be read" % project.name)
         test, about = loaded(project, scripts, notes[name], texts)
+        if together:
+            together.see(test, scripts, notes[name], about, texts)
         if test is None:
             without += 1
             continue
@@ -441,6 +461,121 @@ def row(found, texts):
     of = lambda measure: {name: sum(measure(x) for x in found[name].values()) for name in COMPARED}
     return {"scripts": {name: len(found[name]) for name in CLASSES}, "evaluations": of(lambda x: x.times), "loaded_units": of(lambda x: texts.size(x.text)),
             "executed_units": of(lambda x: texts.size(x.text, x.parts)), "functions_run": of(lambda x: len(x.functions))}
+
+
+# --- What they load together ------------------------------------------------------------------------
+
+class Together:
+    """What the test files of one run have in common, and every transformation in it. A script is the same one
+    in two processes if it is the same file, made in the same way, or has the same name without being one:
+    what `loaded` calls it. Its text can differ, because Vite transforms a module for each of its environments."""
+
+    def __init__(self, project):
+        self.project, self.loaded_by, self.removed, self.calls = project, {name: collections.Counter() for name in COMPARED}, {}, None
+        # {script: how many test files loaded it}, of those whose text shows that it was transformed.
+        self.transformed, self.marks = collections.Counter(), {}
+
+    def see(self, test, scripts, notes, found, texts):
+        removed, vitest = self.types_removed(scripts), self.project.rules["transformed_by"] == "vitest"
+        # Vitest gives its workers no types to remove. One that did it would be another kind of transformation.
+        require(removed is None or removed == 0 if vitest else removed, "%s: %s" % (self.project.name, "Node.js removed types as well" if vitest else "it is not known how often Node.js removed types"))
+        if test is None:
+            if vitest:
+                self.calls = (self.calls or 0) + self.transform_calls(scripts, notes, texts)
+            return
+        here = {script for name in COMPARED for script, about in found[name].items() if self.is_transformed(script, about.text, texts)}
+        require(vitest or removed >= len(here), "%s: Node.js removed types from fewer scripts than %s loaded without them" % (self.project.name, test))
+        self.removed[test] = removed
+        self.transformed.update(here)
+        for name in COMPARED:
+            self.loaded_by[name].update(found[name].keys())
+
+    def types_removed(self, scripts):
+        """How often this process removed types, as V8 counted it. None when it has no such module."""
+        found = [script(self.project, said) for said in scripts if said["url"] == TYPES]
+        if not found:
+            return None
+        calls = [[f["ranges"][0]["count"] for s in found for f in s.functions if f["functionName"] == name] for name in REMOVES]
+        require(len(found) == 1 and all(x == calls[0] and len(x) == 1 for x in calls), "%s: how often Node.js removed types is not clear" % self.project.name)
+        return calls[0][0]
+
+    def transform_calls(self, scripts, notes, texts):
+        """How often Vite transformed a module, in the process that starts the workers. The function has to be
+        the known one: by its file, which is a pinned one, its name and its first line."""
+        calls = []
+        for s in [script(self.project, said) for said in scripts if VITE.fullmatch(urllib.parse.unquote(said["url"]))]:
+            path, query = self.project.locate(s.url)
+            url, text = notes.get(s.id, (None, None))
+            require(not query and self.project.classify(path, None) == "runner" and text and url == s.url and texts.lengths[text] == s.size, "%s: Vite's own program is not known" % self.project.name)
+            said = texts.data(text)
+            for f in s.functions:
+                if f["functionName"] == TRANSFORMS:
+                    at = 2 * f["ranges"][0]["startOffset"]
+                    calls.append((said[at:at + 2 * len(DEFINITION)] == DEFINITION.encode("utf-16-le"), f["ranges"][0]["count"]))
+        require(len(calls) == 1 and calls[0][0], "%s: how often Vite transformed a module is not clear" % self.project.name)
+        return calls[0][1]
+
+    def is_transformed(self, name, text, texts):
+        """Whether the text of a script shows that it is the result of a transformation: Node.js adds the
+        script's own URL to what it removed types from, and Vitest a note to what it puts into a function."""
+        key = name, text
+        if key not in self.marks:
+            said, path = texts.read(text), name[0]
+            if self.project.rules["transformed_by"] == "vitest":
+                put, noted = WRAPPED.match(said) is not None, re.search(re.escape(NOTE) + r"[A-Za-z0-9+/]+=*\n\}\}\Z", said) is not None
+            else:
+                put, noted = TYPESCRIPT.search(path) is not None and "node_modules" not in path.split("/"), said.endswith("\n\n//# sourceURL=file://" + os.path.join(self.project.root, path))
+            require(put == noted, "%s: it is not clear whether a script was transformed: %s" % (self.project.name, path))
+            self.marks[key] = put
+        return self.marks[key]
+
+    def kept(self, directory):
+        """The scripts, each as (path, query), that Vitest transformed and kept in this run: one file for each
+        transformation. Its own way to load Redline's reporter is among them once, and is left out."""
+        out, reporter = collections.Counter(), 0
+        try:
+            # The copy is only compared with what was verified after this. Until then a test could have put a
+            # link here that leads out of it, or a pipe that never ends: nothing is opened before all is seen.
+            there = os.path.lexists(directory)
+            require(not there or os.path.realpath(directory) == directory and directory.startswith(self.project.root + os.sep), "")
+            names = sorted(os.listdir(directory)) if there else []
+            require(all(stat.S_ISREG(os.lstat(os.path.join(directory, name)).st_mode) and (KEPT.fullmatch(name) or KEPT_BESIDES.fullmatch(name)) for name in names), "")
+            for name in filter(KEPT.fullmatch, names):
+                with open(os.path.join(directory, name), encoding="utf-8", newline="") as f:
+                    _, noted, note = f.read().rpartition(NOTE)
+                said = json.loads(base64.b64decode(note.partition("\n")[0], validate=True).decode("utf-8"))
+                # A list of values, in which the first is an object that names the others by their place.
+                require(noted and isinstance(said, list) and re.fullmatch("[1-9][0-9]*", said[0]["id"]), "")
+                path, _, query = said[int(said[0]["id"])].partition("?")
+                # Its own place, as `Project.locate` requires it of a script that was loaded.
+                require("\0" not in path and os.path.realpath(path) == path, "")
+                if path == os.path.realpath(h.REPORTER):
+                    reporter += 1
+                    continue
+                require(path.startswith(self.project.root + os.sep), "")
+                out[os.path.relpath(path, self.project.root), query] += 1
+        except (c.Stop, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+            raise c.Stop("%s: what Vitest kept of a module cannot be read" % self.project.name)
+        require(reporter == 1, "%s: Vitest did not load Redline's reporter once" % self.project.name)
+        return out
+
+    def transformations(self, files, kept=None):
+        """KEPT is the directory in which Vitest keeps the results, and which did not exist before."""
+        by_file = None
+        if self.project.rules["transformed_by"] == "node":
+            by_file = [self.removed[path] for path in files]
+            count = sum(by_file)
+        else:
+            found = self.kept(kept)
+            count = sum(found.values())
+            # Otherwise one was not kept, or was made in an earlier run.
+            require(self.calls == count + 1, "%s: Vite transformed %s modules, and Vitest kept %d with Redline's reporter" % (self.project.name, self.calls, count + 1))
+            require(set(self.transformed) <= set(found), "%s: a test file loaded a module that was not transformed in this run" % self.project.name)
+        return {"by": self.project.rules["transformed_by"], "count": count, "scripts": len(self.transformed), "loads": sum(self.transformed.values()), "by_file": by_file}
+
+    def histogram(self):
+        """{class: [[number of test files, how many different scripts exactly so many loaded], ...]}"""
+        return {name: sorted([n, scripts] for n, scripts in collections.Counter(times.values()).items()) for name, times in self.loaded_by.items()}
 
 
 # --- Which test files -------------------------------------------------------------------------------
@@ -543,18 +678,27 @@ class ReferenceCopy:
         require(not wrong, "the copy of %s is not what was verified: %s" % (self.name, ", ".join(wrong[:5])))
 
     def require_unchanged(self):
-        provenance.apart(lambda: self.require_only(dict(self.links, **self.built), TRANSFORMED))
+        provenance.apart(lambda: self.require_only(dict(self.links, **self.built), TRANSFORMED + os.sep))
+
+    def require_unchanged_and_forget(self):
+        """Vitest would use what it kept of the transformed modules in the next run, instead of making it again."""
+        self.require_unchanged()
+        shutil.rmtree(os.path.join(self.home, TRANSFORMED))
 
 
-def read_outcomes(name, status, text, report, files):
-    """{test file: how many tests passed, how many the project leaves out, and a digest of every test's name
-    and outcome}. Anything else than a clean run of exactly FILES is a Stop."""
+def read_report(name, status, text, report):
     try:
         with open(report, encoding="utf-8") as f:
             said = json.load(f)
         os.remove(report)
+        return said
     except (OSError, ValueError):
         raise c.Stop("%s: the tests exited with %d and reported nothing:\n%s" % (name, status, text[-2000:]))
+
+
+def read_outcomes(name, status, said, files):
+    """{test file: how many tests passed, how many the project leaves out, and a digest of every test's name
+    and outcome}. Anything else than a clean run of exactly FILES is a Stop."""
     try:
         found = h.outcomes({"name": name}, status, said, files)
     except c.Stop as e:
@@ -569,20 +713,59 @@ def watched(coverage, texts):
     return {"NODE_V8_COVERAGE": coverage, "REDLINE_TEXTS": texts, "NODE_DISABLE_COMPILE_CACHE": "1", "NODE_OPTIONS": '--require "%s"' % PRELOAD.replace("\\", "\\\\").replace('"', '\\"')}
 
 
-def run_vitest(ref, home, files, work, extra):
-    report = os.path.join(work, "outcomes.json")
-    status, text = h.start([h.NODE, "node_modules/vitest/vitest.mjs", "run", "--no-cache", "--project", "*unit*", "--reporter=" + h.REPORTER] + files, os.path.join(home, ref["directory"]), work, extra=dict(extra, REDLINE_OUTCOMES=report))
-    return read_outcomes(ref["name"], status, text, report, files)
+def names_of(said):
+    """{test file: the names of its cases, sorted}."""
+    return {file["path"]: sorted(test["name"] for test in file["tests"]) for file in said["files"]}
 
 
-def run_node(repo, files, work, extra):
+def require_none_ran(name, status, said, files, expected):
+    """Every one of FILES was loaded without an error, and no case ran. EXPECTED gives what the report has to
+    say about each file."""
+    try:
+        wrong = [file["path"] for file in said["files"] if file != expected(file)]
+        ok = status == 0 and set(said) == {"reason", "unhandled_errors", "files"} and said["reason"] == "passed" and said["unhandled_errors"] == [] and sorted(file["path"] for file in said["files"]) == sorted(files)
+    except (KeyError, TypeError):
+        ok, wrong = False, []
+    require(ok and not wrong, "%s: without a case the tests exited with %d, and did not only load the selected files: %s" % (name, status, ", ".join(sorted(wrong)[:5]) or "other files or an error"))
+
+
+def run_vitest(ref, home, files, work, extra, cases=None):
+    """What `read_outcomes` gives, and the names of all cases. With CASES, those names from a run before, no
+    case runs, and {test file: how many cases it has}. Vitest collects every case and then skips it."""
     report = os.path.join(work, "outcomes.json")
-    status, text = h.start([h.NODE, "--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + files, repo, work, extra=extra)
-    return read_outcomes("generated", status, text, report, files)
+    status, text = h.start([h.NODE, "node_modules/vitest/vitest.mjs", "run", "--no-cache", "--project", "*unit*", "--reporter=" + h.REPORTER] + ["--testNamePattern=" + NO_CASE] * (cases is not None) + files, os.path.join(home, ref["directory"]), work, extra=dict(extra, REDLINE_OUTCOMES=report))
+    said = read_report(ref["name"], status, text, report)
+    if cases is None:
+        return read_outcomes(ref["name"], status, said, files), names_of(said)
+    # One that the project itself plans to write stays that. Nothing else is possible for one that did not run.
+    require_none_ran(ref["name"], status, said, files, lambda file: {"path": file["path"], "state": "skipped", "errors": [], "tests": [{"name": test["name"], "state": "todo" if test["state"] == "todo" else "skipped", "errors": []} for test in file["tests"]]})
+    require(names_of(said) == cases, "%s: without a case running, other cases were found" % ref["name"])
+    return {path: len(cases[path]) for path in files}
+
+
+def run_node(repo, files, work, extra, cases=None):
+    """The same for Node.js's runner. It says nothing about a case whose name does not match, so nobody knows
+    how many there were. And it reports each file as one test that passed, with the file's path as its name,
+    just as it would report a case of that name. Only the summary of the file's own process tells them apart."""
+    report = os.path.join(work, "outcomes.json")
+    status, text = h.start([h.NODE, "--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + ["--test-name-pattern=/%s/" % NO_CASE] * (cases is not None) + files, repo, work, extra=extra)
+    said = read_report("generated", status, text, report)
+    # Vitest's reporter has none, because it says what became of every case.
+    summaries = said.pop("summaries")
+    if cases is None:
+        found = read_outcomes("generated", status, said, files)
+        counted = {x["path"]: (x["success"], x["counts"]["tests"]) for x in summaries}
+        require(len(summaries) == len(files) and counted == {file["path"]: (True, len(file["tests"])) for file in said["files"]}, "generated: a test file counted other tests than it reported")
+        return found, names_of(said)
+    require_none_ran("generated", status, said, files, lambda file: {"path": file["path"], "state": "failed", "errors": [NOTHING], "tests": [{"name": file["path"], "state": "passed", "errors": []}]})
+    nothing = [{"path": path, "success": True, "counts": dict.fromkeys(SUMMARY, 0)} for path in sorted(files)]
+    # As text, because for Python 0 equals False.
+    require(json.dumps(sorted(summaries, key=lambda x: x["path"]), sort_keys=True) == json.dumps(nothing, sort_keys=True), "generated: a case ran, or a test file did not say that none did")
+    return dict.fromkeys(files)
 
 
 def count(ref, generated, commit, verified):
-    """Runs every selection once, without timing it. REF is element-web and GENERATED where the generated
+    """Runs every selection twice, with its cases and without one, and times neither. REF is element-web and GENERATED where the generated
     project is. VERIFIED gives the files of element-web as they were checked. Whatever changes a file of
     either project while the tests run stops the count."""
     require(ref["name"] == "element-web", "part C is judged against element-web")
@@ -598,21 +781,34 @@ def count_in(work, ref, generated, commit, verified):
     h.require_offline(work)
     out = []
 
-    def add(project, chosen, commit, eligible, directory, files, run):
-        coverage, texts = os.path.join(work, "coverage"), os.path.join(work, "texts")
+    def once(project, directory, files, run, kept=None):
+        """One run in a new directory for everything that it may keep: nothing is left of the one before."""
+        new = os.path.join(work, "run")
+        os.mkdir(new)
+        coverage, texts, together = os.path.join(new, "coverage"), os.path.join(new, "texts"), Together(project)
         os.mkdir(texts)
-        did = run(watched(coverage, texts))
-        rows = read_coverage(project, coverage, texts, [os.path.join(directory, path) for path in files], work)
-        shutil.rmtree(coverage)
-        shutil.rmtree(texts)
-        out.append({"project": project.name, "chosen": chosen, "commit": commit, "eligible": eligible, "test_files": len(files), "paths_sha256": h.paths_sha256(files), "passed": sum(f["passed"] for f in did.values()), "not_run": sum(f["not_run"] for f in did.values()), "observed_only": list(project.rules["observed_only"]),
+        require(not kept or not os.path.lexists(kept), "%s: something is left of another run" % project.name)
+        did, paths = run(watched(coverage, texts), new), [os.path.join(directory, path) for path in files]
+        rows = read_coverage(project, coverage, texts, paths, new, together)
+        about = {"loaded_by": together.histogram(), "transformations": together.transformations(paths, kept)}
+        shutil.rmtree(new)
+        return did, rows, about
+
+    def add(project, chosen, commit, eligible, directory, files, run, check, kept=None):
+        """RUN starts the tests, and CHECK looks for changed files after each time."""
+        (did, cases), rows, about = once(project, directory, files, run, kept)
+        check()
+        found, bare, bare_about = once(project, directory, files, lambda extra, new: run(extra, new, cases), kept)
+        check()
+        observed = list(project.rules["observed_only"])
+        out.append({"project": project.name, "chosen": chosen, "commit": commit, "eligible": eligible, "test_files": len(files), "paths_sha256": h.paths_sha256(files), "passed": sum(f["passed"] for f in did.values()), "not_run": sum(f["not_run"] for f in did.values()), "observed_only": observed,
+                    **about, "no_case": dict(bare_about, observed_only=list(observed), files=[dict(path=path, cases_run=0, cases_found=found[path], **row) for path, row in zip(files, bare)]),
                     "files": [dict(path=path, **did[path], **row) for path, row in zip(files, rows)]})
     tracked = list(c.committed(os.path.join(c.STATE, ref["name"]), ref["commit"]))
     tests = [os.path.relpath(p, ref["directory"]) for p in tracked if p.startswith(ref["directory"] + "/src/") and re.search(r"\.test\.tsx?$", p)]
     files = sample(ref["name"], tests)
     held = ReferenceCopy(ref, work, verified)
-    add(Project(ref["name"], held.home, tracked), "sha256", ref["commit"], len(tests), ref["directory"], files, lambda extra: run_vitest(ref, held.home, files, work, extra))
-    held.require_unchanged()
+    add(Project(ref["name"], held.home, tracked), "sha256", ref["commit"], len(tests), ref["directory"], files, lambda extra, new, cases=None: run_vitest(ref, held.home, files, new, extra, cases), held.require_unchanged_and_forget, os.path.join(held.home, TRANSFORMED))
 
     before, home = provenance.generated_files(generated, commit), os.path.join(work, "generated")
     copy(generated, home, work)
@@ -625,10 +821,12 @@ def count_in(work, ref, generated, commit, verified):
     for path in tracked:
         with open(os.path.join(repo, path), encoding="utf-8") as f:
             texts[path] = f.read()
+
+    def unchanged():
+        for at in (home, generated):
+            provenance.require_same("the generated project", before, provenance.generated_files(at, commit))
     for chosen, files, eligible in (("sha256", sample("generated", tests), len(tests)), ("workload", related(texts), len(tests) - (ENTRY_TEST in tests))):
-        add(project, chosen, commit, eligible, "repo", files, lambda extra, files=files: run_node(repo, files, work, extra))
-    for at in (home, generated):
-        provenance.require_same("the generated project", before, provenance.generated_files(at, commit))
+        add(project, chosen, commit, eligible, "repo", files, lambda extra, new, cases=None, files=files: run_node(repo, files, new, extra, cases), unchanged)
     return out
 
 
@@ -637,19 +835,27 @@ def count_in(work, ref, generated, commit, verified):
 def compared(selections):
     """The part that has to be the same on every machine: all but the number of Node.js's own modules and
     what a selection itself calls observed only."""
-    return [dict(s, files=[dict({k: x for k, x in f.items() if k not in s.get("observed_only", ())}, scripts={name: f["scripts"][name] for name in COMPARED}) for f in s["files"]]) for s in selections]
+    def rows(s):
+        return [dict({k: x for k, x in f.items() if k not in s.get("observed_only", ())}, scripts={name: f["scripts"][name] for name in COMPARED}) for f in s["files"]]
+    return [dict(s, files=rows(s), **({"no_case": dict(s["no_case"], files=rows(s["no_case"]))} if "no_case" in s else {})) for s in selections]
+
+
+def runs(s):
+    """[(what a selection's run is called, the run)]: with its cases, and without one."""
+    name = "%s, by %s" % (s["project"], s["chosen"])
+    return [(name, {k: x for k, x in s.items() if k != "no_case"}), (name + ", without a case", s.get("no_case") or {"files": []})]
 
 
 def differences(selections, expected):
     out, found = [], compared(selections)
     if not isinstance(expected, list) or [(s.get("project"), s.get("chosen")) for s in expected] != [(s["project"], s["chosen"]) for s in found]:
         return ["other selections are recorded"]
-    for got, want in zip(found, expected):
-        name = "%s, by %s" % (got["project"], got["chosen"])
+    for (name, got), (_, want) in [pair for s in zip(found, expected) for pair in zip(*map(runs, s))]:
+        before = len(out)
         out += ["%s: %s: found %s, expected %s" % (name, k, got.get(k), want.get(k)) for k in sorted(set(got) | set(want)) if k != "files" and got.get(k) != want.get(k)]
         rows = [{f["path"]: f for f in s["files"]} for s in (got, want)]
         out += ["%s: %s: found %s, expected %s" % (name, p, *(json.dumps({k: x for k, x in r.get(p, {}).items() if k != "path"}) for r in rows)) for p in sorted(set(rows[0]) | set(rows[1])) if rows[0].get(p) != rows[1].get(p)]
-        if not out and got != want:
+        if len(out) == before and got != want:
             out.append("%s: the test files are in another order" % name)
     return out
 
@@ -671,6 +877,24 @@ def percentiles(files):
         values = dict({name: [n[name] for n in counts] for name in counts[0]}, **{TOGETHER: [n["package"] + n["environment"] for n in counts]})
         return {name: {"p%d" % p: c.percentile(found, p) for p in PERCENTILES} for name, found in values.items()}
     return {what: of([f[what] for f in files]) for what in MEASURES if what in files[0]}
+
+
+def shared(selection):
+    """What the files of one run have in common, for each class and with packages and the simulated browser
+    added up: a script has one class, so nothing counts twice. LOADS adds up the different scripts of every
+    file, and EVALUATIONS how often they ran. What is more in the second ran again in the same process."""
+    def of(names):
+        times = [x for name in names for x in selection["loaded_by"][name]]
+        different = lambda least, most=SAMPLE: sum(scripts for n, scripts in times if least <= n <= most)
+        return {"scripts": different(1), "by_every_file": different(SAMPLE), "by_half": different((SAMPLE + 1) // 2), "by_one_file": different(1, 1), "loads": sum(n * scripts for n, scripts in times),
+                "evaluations": sum(f["evaluations"][name] for f in selection["files"] for name in names)}
+    return dict({name: of([name]) for name in COMPARED}, **{TOGETHER: of(["package", "environment"])})
+
+
+def added(files, without):
+    """What the cases add to each file: with them, minus without one. It can be less than nothing, because
+    what a runner does for a case that it skips is not a part of what it does for one that runs."""
+    return [dict({"path": f["path"]}, **{what: {name: n - bare[what][name] for name, n in f[what].items()} for what in MEASURES}) for f, bare in zip(files, without)]
 
 
 def light_files(files):
@@ -706,6 +930,10 @@ def together(verdicts):
 def part_c(selections):
     """The counts with what follows from them."""
     found = [dict({k: x for k, x in s.items() if k != "files"}, light_files=light_files(s["files"]), percentiles=percentiles(s["files"]), files=s["files"]) for s in selections]
+    if paired(selections):
+        for s in found:
+            bare, more = s["no_case"], added(s["files"], s["no_case"]["files"])
+            s.update(shared=shared(s), no_case=dict(bare, shared=shared(bare), percentiles=percentiles(bare["files"])), added_by_cases={"percentiles": percentiles(more), "files": more})
     primary, generated = found[0], found[1]
     limits = []
     for measure, get, limit, passes, of in LINES:
@@ -718,6 +946,17 @@ def part_c(selections):
 
 def sized(selections):
     return "loaded_units" in selections[0]["files"][0]
+
+
+def paired(selections):
+    """Whether each selection also ran without a case, as every newer one did."""
+    return "no_case" in selections[0]
+
+
+def raw(selections):
+    """What part C was worked out from."""
+    out = [{k: x for k, x in s.items() if k not in ("light_files", "percentiles", "shared", "added_by_cases")} for s in selections]
+    return [dict(s, no_case={k: x for k, x in s["no_case"].items() if k not in ("percentiles", "shared")}) if "no_case" in s else s for s in out]
 
 
 def unmet(part):
@@ -742,6 +981,12 @@ SELECTION = {"project": re.compile("|".join(PROJECTS)), "chosen": re.compile("sh
 # As above, with the sizes.
 SIZED = dict(SELECTION, observed_only=[re.compile("|".join(SIZES))], percentiles=dict(SELECTION["percentiles"], **{what: SHOWN_TIMES for what in SIZES}), files=[dict(SELECTION["files"][0], **{what: TIMES for what in SIZES})])
 
+# As it is counted, before anything is worked out from it. Without a case: how many a file has is only known
+# from Vitest. TOGETHER_SPEC is what one run says about all its files.
+TOGETHER_SPEC = {"loaded_by": {name: [[v.WHOLE]] for name in COMPARED}, "transformations": {"by": re.compile("node|vitest"), "count": v.WHOLE, "scripts": v.WHOLE, "loads": v.WHOLE, "by_file": v.Maybe([v.WHOLE])}}
+PAIRED = dict({k: x for k, x in SIZED.items() if k not in ("light_files", "percentiles")}, **TOGETHER_SPEC, no_case=dict(TOGETHER_SPEC, observed_only=SIZED["observed_only"], files=[
+    dict({k: x for k, x in SIZED["files"][0].items() if k not in ("passed", "not_run", "outcomes_sha256")}, cases_run=v.WHOLE, cases_found=v.Maybe(v.WHOLE))]))
+
 
 def contradiction(f):
     """Whether the counts of one test file contradict each other."""
@@ -751,13 +996,70 @@ def contradiction(f):
     return "loaded_units" in f and any(f["executed_units"][name] > f["loaded_units"][name] or not f["scripts"][name] and f["loaded_units"][name] or not f["executed_units"][name] and f["functions_run"][name] for name in COMPARED)
 
 
-def problem(part, commits, expected_sha256, with_sizes=True):
+def loads_of(scripts, times):
+    """How often files loaded the first SCRIPTS of TIMES, [(number of files, how many scripts so many loaded)].
+    A result can name any number of them, so they are never listed one by one."""
+    loads = 0
+    for n, there in times:
+        taken = min(scripts, there)
+        loads, scripts = loads + n * taken, scripts - taken
+    return loads
+
+
+def together_problem(run, transformed_by):
+    """Why what one run says about all its files does not agree with their rows, or None."""
+    for name, times in run["loaded_by"].items():
+        each = [f["scripts"][name] for f in run["files"]]
+        if any(len(x) != 2 or not 1 <= x[0] <= SAMPLE or not x[1] for x in times) or [x[0] for x in times] != sorted({x[0] for x in times}) or sum(n * scripts for n, scripts in times) != sum(each):
+            return "the scripts that test files share do not add up"
+        # Any K files load a script at most K times, and at most as often as all files do. With equal sums this
+        # is all that it takes for some files to exist that load the scripts like that (Gale and Ryser).
+        each.sort(reverse=True)
+        if any(sum(each[:k]) > sum(min(k, n) * scripts for n, scripts in times) for k in range(1, SAMPLE)):
+            return "no test files can share scripts like that"
+    # Every file has the class only for itself: for another, a test file is something else.
+    if run["loaded_by"]["test"] != [[1, SAMPLE]]:
+        return "a test file is loaded by another one as its own"
+    about = run["transformations"]
+    if about["by"] != transformed_by or (about["by_file"] is None) != (transformed_by == "vitest") or not 1 <= about["scripts"] <= min(about["count"], about["loads"]):
+        return "the transformations contradict each other"
+    if about["by_file"] is not None and (len(about["by_file"]) != SAMPLE or not all(about["by_file"]) or sum(about["by_file"]) != about["count"] or about["loads"] > about["count"]):
+        return "the transformations of the test files do not add up"
+    # Node.js removes no types below node_modules. Vitest can be told to transform any package.
+    names = [name for name in COMPARED if transformed_by == "vitest" or name != "package"]
+    times = sorted((n, scripts) for name in names for n, scripts in run["loaded_by"][name])
+    if about["scripts"] > sum(scripts for _, scripts in times) or about["loads"] > sum(n * scripts for n, scripts in times):
+        return "more was transformed and loaded than was loaded"
+    # The scripts that the fewest files load, and those that the most do.
+    if not loads_of(about["scripts"], times) <= about["loads"] <= loads_of(about["scripts"], times[::-1]):
+        return "so many transformed scripts cannot have been loaded so often"
+    # In one file each counts once, and Node.js made it there. It may have removed types more often than that.
+    most = [min(about["scripts"], sum(f["scripts"][name] for name in names)) for f in run["files"]]
+    if about["loads"] > sum(map(min, most, about["by_file"] or most)):
+        return "the test files cannot have loaded so many transformed scripts"
+    return None
+
+
+def no_case_problem(s):
+    """Why the run without a case does not belong to the one with them, or None."""
+    bare, vitest = s["no_case"], PROJECTS[s["project"]]["transformed_by"] == "vitest"
+    if [f["path"] for f in bare["files"]] != [f["path"] for f in s["files"]] or bare["observed_only"] != s["observed_only"]:
+        return "without a case other test files ran"
+    if any(f["cases_run"] for f in bare["files"]) or any(f["cases_found"] != (full["passed"] + full["not_run"] if vitest else None) for f, full in zip(bare["files"], s["files"])):
+        return "a case ran, or other cases were found without running them"
+    if any(contradiction(f) for f in bare["files"]):
+        return "the counts of a test file without a case contradict each other"
+    return next((wrong for wrong in (together_problem(run, PROJECTS[s["project"]]["transformed_by"]) for run in (s, bare)) if wrong), None)
+
+
+def problem(part, commits, expected_sha256, with_sizes=True, with_pairs=True):
     """Why part C of a result is not whole or contradicts itself, or None. COMMITS are the projects' and
-    EXPECTED_SHA256 the digest of the expected counts, both as the result records them. WITH_SIZES: whether
-    its schema has them."""
+    EXPECTED_SHA256 the digest of the expected counts, both as the result records them. WITH_SIZES and
+    WITH_PAIRS: whether its schema has sizes, and the run without a case with what files share."""
     if not isinstance(part, dict) or not isinstance(part.get("selections"), list):
         return "part C is missing"
-    wrong = v.mismatch(part["selections"], [SIZED if with_sizes else SELECTION], "part_c.selections")
+    # What is worked out is compared as a whole, further down.
+    wrong = v.mismatch(raw(part["selections"]), [PAIRED], "part_c.selections") if with_pairs else v.mismatch(part["selections"], [SIZED if with_sizes else SELECTION], "part_c.selections")
     if wrong:
         return wrong
     if [(s["project"], s["chosen"]) for s in part["selections"]] != list(SELECTIONS):
@@ -774,11 +1076,14 @@ def problem(part, commits, expected_sha256, with_sizes=True):
             return "part C does not say what is only observed"
         if any(contradiction(f) for f in s["files"]):
             return "the counts of a test file contradict each other"
-    raw = [{k: x for k, x in s.items() if k not in ("light_files", "percentiles")} for s in part["selections"]]
+        wrong = no_case_problem(s) if with_pairs else None
+        if wrong:
+            return wrong
+    counted = raw(part["selections"])
     # As text, because for Python 0 equals False and 1.0 equals 1.
-    if part.get("enforced") is not ENFORCED or json.dumps(part, sort_keys=True) != json.dumps(part_c(raw), sort_keys=True):
+    if part.get("enforced") is not ENFORCED or json.dumps(part, sort_keys=True) != json.dumps(part_c(counted), sort_keys=True):
         return "part C does not follow from the counts"
-    if expected_sha256 == c.sha256_file(os.path.join(c.HERE, "expected", "scripts.json")) and differences(raw, c.load("expected", "scripts.json").get("selections")):
+    if expected_sha256 == c.sha256_file(os.path.join(c.HERE, "expected", "scripts.json")) and differences(counted, c.load("expected", "scripts.json").get("selections")):
         return "the counts are not the recorded ones"
     return None
 
@@ -797,11 +1102,11 @@ def markdown(part):
     out += ["Scripts loaded by one test file, 10th / 25th / 50th / 75th / 90th percentile of %d files. Each script counts once, however often it is evaluated." % SAMPLE, "",
             "| | %s |" % " | ".join("%s, %s" % (s["project"], "the workload's own" if s["chosen"] == "workload" else "by SHA-256") for s in part["selections"]), "|---|%s" % ("---|" * len(part["selections"]))]
     labels = (("Own modules", "own"), ("Packages, with the simulated browser", TOGETHER), ("The simulated browser alone", "environment"), ("Test files", "test"), ("Test support", "test_support"), ("Test runner", "runner"), ("Built into Node.js", "built_in"))
-    line = lambda s, what, name: " / ".join("{:,}".format(s["percentiles"][what][name]["p%d" % p]) for p in PERCENTILES)
     head = out[-2:]
 
-    def rows(what):
-        return ["| %s | %s |" % (label, " | ".join(line(s, what, name) for s in part["selections"])) for label, name in labels if name in part["selections"][0]["percentiles"][what] and (what, name) != ("scripts", "test")]
+    def rows(what, of=lambda s: s, form="{:,}"):
+        line = lambda s, name: " / ".join(form.format(n) if n else "0" for n in (of(s)["percentiles"][what][name]["p%d" % p] for p in PERCENTILES))
+        return ["| %s | %s |" % (label, " | ".join(line(s, name) for s in part["selections"])) for label, name in labels if name in part["selections"][0]["percentiles"][what] and (what, name) != ("scripts", "test")]
     out += rows("scripts")
     out += ["| Light tests, under %d own modules | %s |" % (LIGHT, " | ".join(share(s["light_files"], s["test_files"]) for s in part["selections"]))]
     again = [sum(n - f["scripts"][name] for f in s["files"] for name, n in f["evaluations"].items()) for s in part["selections"]]
@@ -813,4 +1118,27 @@ def markdown(part):
         for what, title in (("loaded_units", "Loaded size, in UTF-16 units of the scripts as V8 compiled them, without a source map comment at their end. The projects were in a directory whose path has %d characters." % part["root_units"]),
                             ("executed_units", "Executed size: the part of that in functions or blocks that ran at least once. " + only), ("functions_run", "Different functions that ran. The top of a script is not one. " + only)):
             out += [title, ""] + head + rows(what) + [""]
+    if paired(part["selections"]):
+        out += together_markdown(part["selections"], head, rows, labels, only)
     return "\n".join(out)
+
+
+def together_markdown(selections, head, rows, labels, only):
+    """The runs without a case and what files share. No line of part C is about them."""
+    out = ["**Only to show where the counts come from: no limit applies to anything from here on.**", "",
+           "Initialization: the same test files in another run, with nothing left of the first, in which no case ran. Then what the cases add, which is the run with them minus this one, for each file.", ""]
+    for what, title in (("scripts", "Scripts"), ("loaded_units", "Loaded size"), ("executed_units", "Executed size"), ("functions_run", "Functions that ran")):
+        for of, form, said in ((lambda s: s["no_case"], "{:,}", "without a case"), (lambda s: s["added_by_cases"], "{:+,}", "added by the cases")):
+            out += ["%s, %s.%s" % (title, said, " " + only if what in SIZES[1:] else ""), ""] + head + rows(what, of, form) + [""]
+    each = [(s, run, name) for s in selections for run, name in ((s, "with cases"), (s["no_case"], "without a case"))]
+    head = ["| | %s |" % " | ".join("%s, %s, %s" % (s["project"], "the workload's own" if s["chosen"] == "workload" else "by SHA-256", name) for s, _, name in each), "|---|%s" % ("---|" * len(each))]
+    out += ["Shared by the %d test files of a selection: different scripts in all / loaded by every file / by at least half / by one alone. In brackets how often each was evaluated on average, in all files together: evaluations divided by different scripts." % SAMPLE, ""] + head
+
+    def show(about):
+        return "none" if not about["scripts"] else "%s (%.1f)" % (" / ".join("{:,}".format(about[k]) for k in ("scripts", "by_every_file", "by_half", "by_one_file")), about["evaluations"] / about["scripts"])
+    out += ["| %s | %s |" % (label, " | ".join(show(run["shared"][name]) for _, run, name_ in each)) for label, name in labels if name != "built_in"]
+    again = [sum(run["shared"][name]["evaluations"] - run["shared"][name]["loads"] for name in COMPARED) for _, run, _ in each]
+    out += ["| Of all evaluations, again in the same process | %s |" % " | ".join("{:,}".format(n) for n in again), ""]
+    out += ["Transformations. Node.js removes types again in each process. Vitest transforms a module once for each of Vite's environments that asks for it, in one process for all test files. V8 counted the calls.", ""] + head
+    out += ["| %s | %s |" % (label, " | ".join("{:,}".format(run["transformations"][k]) for _, run, _ in each)) for label, k in (("Transformations", "count"), ("Different scripts that were transformed and loaded", "scripts"), ("How often a test file loaded one", "loads"))]
+    return out + [""]
