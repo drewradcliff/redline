@@ -25,6 +25,7 @@ export function filesBelow(top, ...endings) {
   return all.map((entry) => relative(top, join(entry.parentPath, entry.name))).filter((path) => endings.some((ending) => path.endsWith(ending))).sort();
 }
 
+const REPORTER = new URL("./project_checks_reporter.mjs", import.meta.url).href;
 const read = (...parts) => readFileSync(join(...parts), "utf8");
 /** The modules of packages that can run. The others have only types, and are never loaded. */
 export const packageModules = (project) => filesBelow(join(project, "node_modules"), ".js", ".mjs", ".cjs");
@@ -86,27 +87,38 @@ export function functionsThatRan(script) {
   return script.functions.slice(1).filter((one) => one.ranges[0].count > 0 && one.functionName !== "<static_initializer>");
 }
 
-/** Refuses a package module of which no function ran in the whole suite. */
+/** The test file that a process ran, or null for one that ran none, such as the one that starts the others.
+ *  WANTED has the URLs of the project's own test files. */
+function testOf(result, wanted) {
+  const tests = result.map((script) => script.url).filter((url) => /\.test\.[cm]?[jt]sx?(?:[?#]|$)/.test(url));
+  if (tests.length > 1) throw new Refused("one process ran more than one test file, or one file twice");
+  if (tests.length === 1 && !wanted.has(tests[0])) throw new Refused("the coverage is of a test file that the project does not have");
+  return tests[0] ?? null;
+}
+
+/** Refuses a package module of which no function ran in the whole suite. Only what the processes of the test
+ *  files ran counts, and there has to be exactly one for each. */
 export function checkModules(project, coverage) {
   const root = `${pathToFileURL(realpathSync(join(project, "node_modules"))).href}/`;
-  const ran = new Map();
-  let tests = 0;
+  const tests = realpathSync(join(project, "repo", "test"));
+  const wanted = new Set(filesBelow(tests, ".test.ts").map((path) => pathToFileURL(join(tests, path)).href));
+  const [ran, seen] = [new Set(), new Set()];
   for (const name of readdirSync(coverage).filter((path) => path.endsWith(".json"))) {
     const { result } = JSON.parse(read(coverage, name));
-    if (result.some((script) => script.url.endsWith(".test.ts"))) tests += 1;
+    const test = testOf(result, wanted);
+    if (test === null) continue;
+    if (seen.has(test)) throw new Refused(`two processes ran ${test.slice(test.lastIndexOf("/") + 1)}`);
+    seen.add(test);
     for (const script of result) {
-      if (!script.url.startsWith(root)) continue;
-      const path = decodeURIComponent(script.url.slice(root.length));
-      ran.set(path, (ran.get(path) ?? 0) + functionsThatRan(script).length);
+      if (script.url.startsWith(root) && functionsThatRan(script).length > 0) ran.add(decodeURIComponent(script.url.slice(root.length)));
     }
   }
-  const wanted = filesBelow(join(project, "repo", "test"), ".test.ts").length;
-  if (tests === 0 || tests !== wanted) throw new Refused(`the coverage is of ${tests} test files, and the project has ${wanted}`);
+  if (wanted.size === 0 || seen.size !== wanted.size) throw new Refused(`the coverage is of ${seen.size} test files, and the project has ${wanted.size}`);
   const modules = packageModules(project).filter((path) => !onlyPassesOn(read(project, "node_modules", path)));
-  const idle = modules.filter((path) => !ran.get(path));
+  const idle = modules.filter((path) => !ran.has(path));
   if (idle.length > 0) throw new Refused(`${idle.length} package modules have no function that any test calls:\n  ${idle.slice(0, 5).join("\n  ")}`);
   if (modules.length === 0) throw new Refused("there is no package module to check");
-  return `a function of each of ${modules.length} package modules ran in ${tests} test files`;
+  return `a function of each of ${modules.length} package modules ran in ${seen.size} test files`;
 }
 
 // --- Behavior -----------------------------------------------------------------------------------------
@@ -153,18 +165,31 @@ export function sampleOf(project) {
   return [...new Set(found)].sort();
 }
 
-/** Whether every one of `files` passes. Nothing of the caller's is inherited. */
-function passes(home, files) {
+/** What became of every case of `files`: {cases, failed, problem}, with the names of all and of the failed
+ *  ones, and the first thing that is no failure of a case. Nothing of the caller's is inherited. */
+function outcomes(home, files) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "--test-reporter=tap", ...files], { cwd: join(home, "repo"), env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC" }, stdio: ["ignore", "pipe", "ignore"], timeout: 120_000 });
-    let said = "";
-    child.stdout.on("data", (some) => (said += some));
+    const child = spawn(process.execPath, ["--test", `--test-reporter=${REPORTER}`, ...files], { cwd: join(home, "repo"), env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC" }, stdio: ["ignore", "pipe", "ignore"], timeout: 120_000 });
+    let text = "";
+    child.stdout.on("data", (some) => (text += some));
     child.on("error", reject);
     child.on("close", (status, signal) => {
-      const count = (what) => Number(said.match(new RegExp(`^# ${what} (\\d+)$`, "m"))?.[1] ?? Number.NaN);
-      // A run that was cut off, or that found no test, says nothing about the change.
-      if (signal !== null || !(count("tests") > 0) || count("cancelled") !== 0) reject(new Refused("the tests did not run to their end"));
-      else resolve(status === 0 && count("fail") === 0);
+      let said;
+      try {
+        said = JSON.parse(text);
+      } catch {
+        said = null;
+      }
+      // A run that was cut off says nothing about the change.
+      if (signal !== null || said === null) return reject(new Refused("the tests did not run to their end"));
+      const problems = [...said.problems];
+      const failed = said.cases.filter((one) => one.failed).map((one) => one.name).sort();
+      // Every file's own process says how many cases it had.
+      const each = said.files.map(({ path, counts }) => `${path} ${counts.tests}`).sort();
+      const want = files.map((path) => `${path} ${said.cases.filter((one) => one.name.startsWith(`${path} > `)).length}`).sort();
+      if (JSON.stringify(each) !== JSON.stringify(want) || each.some((one) => one.endsWith(" 0"))) problems.push("a test file did not report every one of its cases");
+      if (status !== (failed.length > 0 ? 1 : 0)) problems.push(`Node.js exited with ${status}, and ${failed.length} cases failed`);
+      resolve({ cases: said.cases.map((one) => one.name).sort(), failed, problem: problems[0] ?? null });
     });
   });
 }
@@ -176,34 +201,43 @@ function copyOf(project, home) {
   for (const name of new Set(packageModules(project).map((path) => path.split("/")[0]))) cpSync(join(project, "node_modules", name), join(home, "node_modules", name), { recursive: true });
 }
 
-/** Refuses the project unless every one of `changes`, made alone in a copy, makes a test fail. The
- *  tests have to pass before and after, so that no failure has another reason. */
+/** Refuses the project unless every one of `changes`, made alone in a copy, makes a case fail. The same
+ *  cases have to run as before: a module that can no longer be loaded has no wrong result. All have to
+ *  pass before and after, so that no failure has another reason. */
 export async function checkBehavior(project, work, changes = CHANGES, files = sampleOf(project)) {
   // Without a file, Node.js would look for tests by itself.
   if (files.length === 0 || changes.length === 0) throw new Refused("there is no test to run, or nothing to change");
   const missed = [];
+  let total = 0;
   const waiting = changes.values();
   // Each works in a copy of its own, and takes the next change when it is done with one.
   const worker = async (n) => {
     const home = join(work, `copy-${n}`);
     copyOf(project, home);
-    if (!(await passes(home, files))) throw new Refused("the tests do not pass before anything is changed");
+    const before = await outcomes(home, files);
+    if (before.problem !== null || before.failed.length > 0) throw new Refused(`the tests do not pass before anything is changed: ${before.problem ?? before.failed[0]}`);
+    total = before.cases.length;
+    const asBefore = (now) => JSON.stringify(now.cases) === JSON.stringify(before.cases);
     for (const { kind, file, from, to } of waiting) {
       const path = join(home, "node_modules", file);
       const text = existsSync(path) ? readFileSync(path, "utf8") : "";
       if (text.split(from).length !== 2) throw new Refused(`${kind}: what has to be changed is not in ${file} exactly once`);
       writeFileSync(path, text.replace(from, () => to));
-      if (await passes(home, files)) missed.push(`${kind}: ${file}`);
+      const now = await outcomes(home, files);
       writeFileSync(path, text);
+      if (now.problem !== null) throw new Refused(`${kind}: the change to ${file} breaks the tests themselves: ${now.problem}`);
+      if (!asBefore(now)) throw new Refused(`${kind}: with the change to ${file} the tests have other cases`);
+      if (now.failed.length === 0) missed.push(`${kind}: ${file}`);
     }
-    if (!(await passes(home, files))) throw new Refused("the tests do not pass after every change was taken back");
+    const after = await outcomes(home, files);
+    if (after.problem !== null || after.failed.length > 0 || !asBefore(after)) throw new Refused("the tests do not pass after every change was taken back");
   };
   // The first to fail is reported once all have ended, so that none still writes to its copy.
   const ends = await Promise.allSettled(Array.from({ length: Math.min(COPIES, changes.length) }, (_, n) => worker(n)));
   const failed = ends.find((end) => end.status === "rejected");
   if (failed) throw failed.reason;
   if (missed.length > 0) throw new Refused(`${missed.length} wrong results are not noticed by any test:\n  ${missed.sort().join("\n  ")}`);
-  return `${changes.length} wrong results, each noticed by ${files.length} test files`;
+  return `${changes.length} wrong results, each noticed by one or more of the ${total} cases in a sample of ${files.length} test files`;
 }
 
 // --- Copies -------------------------------------------------------------------------------------------

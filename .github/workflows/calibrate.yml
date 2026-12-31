@@ -20,6 +20,7 @@ on:
       - src/fixture.blood
       - scripts/project.sh
       - scripts/project_isolation.sh
+      - scripts/project_checks*
       - scripts/typescript.sh
       - Makefile
       - scripts/tools.sh

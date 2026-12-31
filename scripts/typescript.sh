@@ -113,7 +113,7 @@ bundle() {
   isolated "$node" -p 'crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex")' "$tmp/app.mjs"
 }
 [ "$(grep -E '^# (tests|pass|fail|cancelled|skipped) ' "$tmp/tests" | tr '\n' ' ')" = '# tests 34 # pass 30 # fail 4 # cancelled 0 # skipped 0 ' ] || { cat "$tmp/tests" >&2; fail "not the expected failing tests"; }
-grep -q '^    not ok 2 - costs what it and its links cost$' "$tmp/tests" || fail "another test noticed the defect"
+grep -q '^    not ok 3 - costs what it and its links cost$' "$tmp/tests" || fail "another test noticed the defect"
 broken_bundle=$(bundle)
 edit 's/tagWeight = 0)/tagWeight = 1)/'
 [ "$(blob)" = "$(value corrected_blob)" ] || fail "not the workload's corrected file"

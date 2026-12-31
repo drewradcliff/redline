@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { alike, checkBehavior, checkCopies, checkImports, checkModules, functionsThatRan, onlyPassesOn, sampleOf } from "./project_checks.mjs";
 
 const { ESBUILD } = process.env;
@@ -101,6 +102,36 @@ describe("modules", () => {
     assert.throws(() => checkModules(home, join(top, "empty")), /the coverage is of 0 test files/);
   });
 
+  /** Coverage of made-up processes, each given as the files of the project that it loaded. */
+  function processes(home, ...each) {
+    const out = mkdtempSync(join(top, "made-up-"));
+    const functions = [{ functionName: "", ranges: [{ startOffset: 0, endOffset: 99, count: 1 }] }, { functionName: "sum", ranges: [{ startOffset: 0, endOffset: 9, count: 1 }] }];
+    each.forEach((paths, n) => writeFileSync(join(out, `coverage-${n}.json`), JSON.stringify({ result: paths.map((path) => ({ url: pathToFileURL(join(home, path)).href, functions })) })));
+    return out;
+  }
+  const [A, B, SUM] = ["repo/test/a.test.ts", "repo/test/deep/b.test.ts", "node_modules/sum-kit/sum.js"];
+
+  it("needs one process for each test file, and no other test file", () => {
+    const home = project({ [B]: TEST });
+    assert.match(checkModules(home, processes(home, [A, SUM], [B], [])), /in 2 test files$/);
+    const WRONG = [
+      [[[A, SUM], [A, SUM]], /two processes ran a\.test\.ts/],
+      [[[A, SUM], [A, SUM], [B]], /two processes ran a\.test\.ts/],
+      [[[A, SUM]], /of 1 test files, and the project has 2/],
+      [[[A, B, SUM]], /one process ran more than one test file/],
+      [[[A, A, SUM], [B]], /one process ran more than one test file/],
+      [[[A, SUM], [B], ["repo/test/c.test.ts"]], /a test file that the project does not have/],
+      [[[A, SUM], ["elsewhere/test/deep/b.test.ts"]], /a test file that the project does not have/],
+      [[[A, SUM], ["node_modules/sum-kit/b.test.js"]], /a test file that the project does not have/],
+    ];
+    for (const [each, message] of WRONG) assert.throws(() => checkModules(home, processes(home, ...each)), message);
+  });
+
+  it("does not count what ran in a process without a test file", () => {
+    const home = project();
+    assert.throws(() => checkModules(home, processes(home, [A], [SUM])), /1 package modules have no function that any test calls:\n {2}sum-kit\/sum\.js$/);
+  });
+
   it("does not take the top of a script or the static part of a class for a function", () => {
     const one = (functionName, count) => ({ functionName, ranges: [{ startOffset: 0, endOffset: 9, count }] });
     assert.deepEqual(functionsThatRan({ functions: [one("", 1), one("<static_initializer>", 1), one("a", 0), one("", 2), one("b", 1)] }).map((f) => f.functionName), ["", "b"]);
@@ -116,9 +147,9 @@ describe("behavior", () => {
   const change = (from, to, file = "sum-kit/sum.js") => ({ kind: "sums", file, from, to });
   const check = (home, ...changes) => checkBehavior(home, mkdtempSync(join(top, "work-")), changes, ["test/a.test.ts"]);
 
-  it("passes when a test notices every change, and leaves the project as it was", async () => {
+  it("passes when a case notices every change, and leaves the project as it was", async () => {
     const home = project();
-    assert.equal(await check(home, change("a + b", "a - b"), change("a + b", "a"), change("sum =", "total =")), "3 wrong results, each noticed by 1 test files");
+    assert.equal(await check(home, change("a + b", "a - b"), change("a + b", "a"), change("a + b", "a.b.c")), "3 wrong results, each noticed by one or more of the 1 cases in a sample of 1 test files");
     assert.match(checkCopies(home), /^no two of 2/);
     const done = spawnSync(process.execPath, ["--test", "test/a.test.ts"], { cwd: join(home, "repo"), env: { PATH: "/usr/bin:/bin" } });
     assert.equal(done.status, 0);
@@ -126,6 +157,49 @@ describe("behavior", () => {
 
   it("refuses a change that no test notices", async () => {
     await assert.rejects(check(project(), change("a + b", "a - b"), change("a + b", "b + a")), /1 wrong results are not noticed by any test:\n {2}sums: sum-kit\/sum\.js$/);
+  });
+
+  // The tests of a project whose module decides how they are run.
+  const by = (body) => ({ "repo/test/a.test.ts": `import assert from "node:assert/strict";\nimport { after, describe, it } from "node:test";\nimport { sum } from "sum-kit";\n${body}` });
+  const NOTICES = 'it("adds", () => assert.equal(sum(1, 2), 3));\n';
+
+  it("does not take for a noticed result what keeps the tests from running as before", async () => {
+    const BROKEN = {
+      "an export that is gone": [{}, "sum =", "total =", /breaks the tests themselves: test\/a\.test\.ts did not load/],
+      "a module that cannot be read": [{}, "a + b", "a +", /did not load/],
+      "a module that throws when it is loaded": [{}, "export const sum = (a, b) => a + b;", "throw new Error();", /did not load/],
+      "a process that ends in a case": [{}, "a + b", "process.exit(1)", /breaks the tests themselves/],
+      "a process that ends in a case as if all were well": [{}, "a + b", "process.exit(0)", /breaks the tests themselves|other cases/],
+      "an error after the last case": [{}, "a + b", "(setImmediate(() => { throw new Error(); }), a + b)", /breaks the tests themselves/],
+      "a status of its own": [{}, "a + b", "((process.exitCode = 3), a + b)", /breaks the tests themselves/],
+      "other cases": [by(`${NOTICES}for (let i = 0; i < sum(1, 1); i++) it(\`has \${i}\`, () => {});\n`), "a + b", "a - b", /the tests have other cases/],
+      "a case with another name": [by(`${NOTICES}it(\`has \${sum(1, 1)}\`, () => {});\n`), "a + b", "a - b", /the tests have other cases/],
+      "a case that is left out": [by(`${NOTICES}it("is there", { skip: sum(1, 1) !== 2 }, () => {});\n`), "a + b", "a - b", /is there: left out/],
+      "a case that is still to do": [by(`${NOTICES}it("is there", { todo: sum(1, 1) !== 2 }, () => {});\n`), "a + b", "a - b", /is there: left out/],
+      "a hook that fails": [by('describe("all", () => { after(() => assert.equal(sum(1, 2), 3)); it("is there", () => {}); });\n'), "a + b", "a - b", /all: hookFailed/],
+      "a group that fails by itself": [by('it("is there", () => {});\ndescribe("all", () => { it("too", () => {}); assert.equal(sum(1, 2), 3); });\n'), "a + b", "a - b", /breaks the tests themselves|other cases/],
+      "a case that is cancelled": [by('it("adds", { signal: sum(1, 2) === 3 ? undefined : AbortSignal.abort() }, () => {});\n'), "a + b", "a - b", /breaks the tests themselves/],
+      "a case that takes too long": [by('it("adds", { timeout: 200 }, () => sum(1, 2) === 3 ? undefined : new Promise((done) => setTimeout(done, 2000)));\n'), "a + b", "a - b", /adds: testTimeoutFailure/],
+    };
+    // Some at a time: each starts several processes.
+    const each = Object.entries(BROKEN).entries();
+    const worker = async () => {
+      for (const [n, [what, [files, from, to, message]]] of each) {
+        const home = join(top, `project-${n}`);
+        for (const [path, text] of Object.entries({ ...SOUND, ...files })) {
+          mkdirSync(dirname(join(home, path)), { recursive: true });
+          writeFileSync(join(home, path), text);
+        }
+        await assert.rejects(check(home, change(from, to)), message, what);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  });
+
+  it("refuses tests that leave a case out, or have none, before anything is changed", async () => {
+    for (const body of [`${NOTICES}it.skip("is there", () => {});\n`, `${NOTICES}it.todo("is there");\n`, "sum(1, 2);\n", 'describe("all", () => {});\nsum(1, 2);\n']) {
+      await assert.rejects(check(project(by(body)), change("a + b", "a - b")), /do not pass before anything is changed/, body);
+    }
   });
 
   it("refuses a change that is nowhere, or in two places", async () => {

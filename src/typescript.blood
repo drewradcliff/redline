@@ -24,7 +24,7 @@ pub const STEPS: [redline.worktree.Step; 13] = [
     redline.worktree.Step { id: "remove-worktree", category: .WorktreeRemove },
 ]
 
-/// The module the agent edits. 22 files import it, 16 of them as a value, and 246 of the project's test files load it.
+/// The module the agent edits. 22 source files import it, 16 of them as a value, and 246 of the project's test files load it.
 pub const PATH: str = "src/shared/album/imported-album.ts"
 /// The module's own test file.
 pub const TEST: str = "test/shared/album/imported-album.test.ts"
