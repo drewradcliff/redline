@@ -91,7 +91,7 @@ check-project: build
 # environment too, and shows that the project's own tests notice the defect it leaves.
 .PHONY: check-typescript
 check-typescript: build
-	.toolchain/node-24.24.0/bin/node --test scripts/workload_failure_test.mjs
+	env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC .toolchain/node-24.24.0/bin/node --test scripts/workload_failure_test.mjs
 	./scripts/typescript.sh build/redline build/generate-project
 
 # Physical-machine validation of the TypeScript workload: see docs/validation.md. MACHINE is a
