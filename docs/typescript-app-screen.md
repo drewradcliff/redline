@@ -1,6 +1,8 @@
 # Choosing a TypeScript application
 
-**Try Excalidraw's canvas renderer first.** This [selection proposal](design-real-typescript.md#review-gates-one-pr-at-a-time) rests on source inspection alone. The generated workload still controls project size and edit fan-out. This one would follow a real change through a React application, its tests and its production bundle. It answers a question about that task alone. Neither package counts nor Part C limits entered the ranking.
+**[Mac feasibility review](excalidraw-replay.md)** stopped at the asset rights check before installation. The original predictions below remain untested.
+
+**Original recommendation.** Try Excalidraw's canvas renderer first. This [selection proposal](design-real-typescript.md#review-gates-one-pr-at-a-time) rests on source inspection alone. The generated workload still controls project size and edit fan-out. This one would follow a real change through a React application, its tests and its production bundle. It answers a question about that task alone. Neither package counts nor Part C limits entered the ranking.
 
 ## In order of preference
 
