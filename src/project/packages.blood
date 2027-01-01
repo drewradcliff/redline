@@ -1,5 +1,5 @@
 /// The packages the project depends on, as they would be in `node_modules`: mostly declarations, a
-/// few with TypeScript source, and eight small libraries with code that the project or its tests call.
+/// few with TypeScript source, and nine small libraries with code that the project or its tests call.
 namespace redline.project.packages
 
 /// How code refers to a package.
@@ -231,7 +231,7 @@ pub fn source(k: u64, first: u64, modules: u64, on: Vec<u64>, seed: u64) -> Vec<
         let paths: Vec<str> = ["./${redline.project.code.name_of(o).file}.ts" for o in others]
         let m = redline.project.code.module(first + j, .Library, redline.project.code.length_of(twentieths[j] * 20 / modules, 262), seed, others, [])
         index.push("export * from \"./${m.name.file}.ts\";\n")
-        out.push(File { path: "${me.name}/src/${m.name.file}.ts", text: redline.project.code.text_of(m, others, paths, []) })
+        out.push(File { path: "${me.name}/src/${m.name.file}.ts", text: redline.project.code.text_of(m, others, [false for _ in others], paths, []) })
     }
     out.push(File { path: "${me.name}/src/index.ts", text: index })
     out
@@ -243,7 +243,7 @@ priv fn manifest(name: str, entry: str) -> str {
 
 /// The libraries that the project and its tests call. They have code as well as declarations, and each
 /// module of that code is there for something that a test can see: `make check-project` requires it.
-pub const KITS: [str; 8] = ["data-kit", "flow-kit", "page-kit", "screen-kit", "store-kit", "test-kit", "text-kit", "view-kit"]
+pub const KITS: [str; 9] = ["data-kit", "flow-kit", "page-kit", "route-kit", "screen-kit", "store-kit", "test-kit", "text-kit", "view-kit"]
 
 pub fn kits() -> Vec<File> {
     let out: Vec<File> = []
@@ -254,6 +254,7 @@ pub fn kits() -> Vec<File> {
     out.push(File { path: "data-kit/index.d.ts", text: data_types() })
     out.append_move(files_of("flow-kit", redline.project.kits.flow.FILES))
     out.append_move(files_of("page-kit", redline.project.kits.page.FILES))
+    out.append_move(files_of("route-kit", redline.project.kits.route.FILES))
     out.append_move(files_of("screen-kit", redline.project.kits.screen.FILES))
     out.append_move(files_of("store-kit", redline.project.kits.store.FILES))
     out.append_move(files_of("test-kit", redline.project.kits.r#test.FILES))
@@ -435,7 +436,7 @@ priv const VIEW_REST: str = """
 
     export declare function view<P extends object>(component: Component<P>, props: NoInfer<P>, ...children: Content[]): View;
     export declare const label: Component<ViewProps>;
-    export declare const disclosure: Component<ViewProps>;
+    export declare const disclosure: Component<ViewProps & { readonly open?: boolean }>;
     export declare const facts: Component<ViewProps & { readonly of: Readonly<Record<string, string>> }>;
     export declare const message: Component<{ readonly text: string; readonly urgent?: boolean }>;
     export declare const plainList: Component<{ readonly texts: readonly string[] }>;

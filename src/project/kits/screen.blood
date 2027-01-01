@@ -52,7 +52,7 @@ pub const FILES: [(str, str); 18] = [
         import { textOf } from "./text-of.js";
 
         /** Elements that are called what is written in them. */
-        const NAMED_BY_CONTENT = "a, button, h1, h2, h3, option, summary";
+        const NAMED_BY_CONTENT = "a, button, h1, h2, h3, h4, option, summary";
 
         /** What an element is called: what it says itself, what its label says, or what is in it. */
         export function accessibleName(element) {
@@ -74,7 +74,7 @@ pub const FILES: [(str, str); 18] = [
           ["details", "group"],
           ["dt", "term"],
           ["form", "form"],
-          ["h1, h2, h3", "heading"],
+          ["h1, h2, h3, h4", "heading"],
           ["input[type=checkbox]", "checkbox"],
           ["input:not([type]), textarea", "textbox"],
           ["li", "listitem"],

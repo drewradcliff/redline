@@ -52,14 +52,14 @@ class Coverage(unittest.TestCase):
         return order, dict(found, **{costs.ENTRY_TEST: {"loads": True, "functions": []}})
 
     def test_only_the_recorded_coverage_is_accepted(self):
-        self.assertEqual(sorted(costs.CALLERS), [1, 2, 3, 8])
+        self.assertEqual(sorted(costs.CALLERS), [1, 2, 3, 4, 5, 11])
         costs.require_expected_coverage(*self.expected())
 
         def swap(order, a, b):
             order[a - 1], order[b - 1] = order[b - 1], order[a - 1]
         entry, first = costs.ENTRY_TEST, costs.CALLERS[1]
         wrong = {
-            "a test file is missing": ("every test file", lambda o, f: f.pop("test/4.test.ts")),
+            "a test file is missing": ("every test file", lambda o, f: f.pop("test/20.test.ts")),
             "the entry test is missing": ("every test file", lambda o, f: f.pop(entry)),
             "another test file": ("every test file", lambda o, f: f.update({"test/x.test.ts": {"loads": False, "functions": []}})),
             "one is selected twice": ("every test file", lambda o, f: o.append(o[-1])),
@@ -68,8 +68,8 @@ class Coverage(unittest.TestCase):
             "one more loads it": ("exactly the first 245", lambda o, f: f["test/246.test.ts"].update(loads=True)),
             "as many load it, but others": ("exactly the first 245", lambda o, f: swap(o, 245, 246)),
             "one calls nothing": ("not the recorded test files", lambda o, f: f[first].update(functions=[])),
-            "one more calls it": ("not the recorded test files", lambda o, f: f["test/4.test.ts"].update(functions=["costOf"])),
-            "a caller is at another position": ("not the recorded test files", lambda o, f: swap(o, 8, 9)),
+            "one more calls it": ("not the recorded test files", lambda o, f: f["test/20.test.ts"].update(functions=["costOf"])),
+            "a caller is at another position": ("not the recorded test files", lambda o, f: swap(o, 11, 12)),
             "two callers changed places": ("not the recorded test files", lambda o, f: swap(o, 1, 2)),
             "the entry test does not load it": ("the entry test", lambda o, f: f[entry].update(loads=False)),
             "the entry test calls it": ("the entry test", lambda o, f: f[entry].update(functions=["costOf"])),

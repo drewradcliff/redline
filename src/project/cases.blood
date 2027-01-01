@@ -2,11 +2,33 @@
 /// values, not only that nothing is thrown.
 namespace redline.project.cases
 
-/// The test file for `m`. `path` is where the module is, as the test imports it. `other` is a module
-/// it refers to, with its path, and `bases` are what the first three it refers to add to a cost.
-pub fn text_of(m: redline.project.code.Module, path: str, other: Option<(redline.project.code.Name, str)>, base: u64, bases: Vec<u64>, want: u64) -> str {
+/// A module at the end of a link: where it is, as the test imports it, and the status of an item with an
+/// even ID.
+pub struct End { pub name: redline.project.code.Name, pub path: str, pub status: str }
+
+/// A module that another refers to, and one that people can go on to from there.
+pub struct Target { pub at: End, pub next: Option<End> }
+
+/// The test file for `m`. `path` is where the module is, as the test imports it. `targets` are the first
+/// and the last module it refers to, and `bases` are what the first three add to a cost.
+pub fn text_of(m: redline.project.code.Module, path: str, targets: Vec<Target>, base: u64, bases: Vec<u64>, want: u64) -> str {
     let ty = m.name.ty.clone()
+    let other: Option<(redline.project.code.Name, str)> = if targets.is_empty() { .None } else { .Some((targets[0].at.name.clone(), targets[0].at.path.clone())) }
+    let names: Vec<str> = ["costOf$ty", "create$ty", "titleOf$ty"]
+    // What the items that it makes come from, each module once.
+    let made: Vec<(str, str)> = []
+    if other is .Some(o) { made.push((o.0.ty.clone(), o.1.clone())) }
     let body = first_cases(m, other, base, bases)
+    if redline.project.code.has_pages(m) {
+        let purpose = ""
+        for s in m.sections { if purpose.is_empty() && s.kind == .Card { purpose = s.purpose.clone() } }
+        body.push(link_cases(m, purpose, targets))
+        names.push("$ty${purpose}Card")
+        names.push("pageOf$ty")
+        let last = targets[targets.len() - 1]
+        if targets.len() > 1 { made.push((last.at.name.ty.clone(), last.at.path.clone())) }
+        if last.next is .Some(e) { if !(made.any { one => one.0 == e.name.ty }) { made.push((e.name.ty.clone(), e.path.clone())) } }
+    }
     let round: u64 = 0
     // Every operation is tested once, then again with other items while the file is short.
     while !m.sections.is_empty() && round < 4 {
@@ -17,17 +39,17 @@ pub fn text_of(m: redline.project.code.Module, path: str, other: Option<(redline
         }
         round += 1
     }
-    let names: Vec<str> = ["costOf$ty", "create$ty", "titleOf$ty"]
     for s in m.sections { names.push(subject(m, s)) }
     names.sort()
     let out = ""
     // Only a test that shows something needs a page. The others stay as light as they are.
     if body.contains("show(") || body.contains("document.") { out.push("import \"$SETUP\";\n") }
+    out.push(import_of(body, ["findPage"], "route-kit"))
     out.push(import_of(body, ["choose", "click", "press", "show", "type"], "screen-kit"))
     out.push(import_of(body, ["redo", "undo"], "store-kit"))
     out.push("import { describe, expect, it } from \"test-kit\";\n")
     out.push(import_of(body, ["view"], "view-kit"))
-    if other is .Some(o) { out.push("import { create${o.0.ty} } from \"${o.1}\";\n") }
+    for (made_ty, from) in made { out.push("import { create$made_ty } from \"$from\";\n") }
     out.push("import {\n")
     for n in names { out.push("  $n,\n") }
     out.push("} from \"$path\";\n\ndescribe(\"${m.name.file.replace("-", " ")}\", () => {\n")
@@ -115,6 +137,107 @@ priv fn first_cases(m: redline.project.code.Module, other: Option<(redline.proje
             """)
     }
     out
+}
+
+/// What a person does with the links of an item: goes to the last one, on from there where that is possible,
+/// back, forward and another way. Then what happens when an address leads nowhere, or no longer does.
+/// `purpose` is that of a card.
+priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Target>) -> str {
+    let ty = m.name.ty.clone()
+    let me = m.name.file.clone()
+    let last = targets[targets.len() - 1]
+    let (two, id): (bool, u64) = if targets.len() > 1 { (true, 6) } else { (false, 8) }
+    let (to, to_ty, to_local) = (last.at.name.file.clone(), last.at.name.ty.clone(), last.at.name.local.clone())
+    let links: Vec<str> = []
+    let titles: Vec<str> = []
+    let visited: Vec<str> = ["\"/$to/$id\""]
+    if two {
+        let first = targets[0].at.name.clone()
+        links.push("${first.local}: create${first.ty}(8)")
+        titles.push("\"${first.file}-8\"")
+    }
+    titles.push("\"$to-$id\"")
+    let (further, onward, beyond, beyond_title) = ("", "", "", "")
+    match last.next {
+        .Some(e) => {
+            let next = e.name.file.clone()
+            links.push("$to_local: create$to_ty($id, { links: { ${e.name.local}: create${e.name.ty}(4) } })")
+            further = "$next-4"
+            beyond = ", \"/$next/4\""
+            beyond_title = ", \"$next-4\""
+            visited.push("\"/$next/4\"")
+            visited.push("\"/$to/$id\"")
+            onward = """
+
+                    page.role("link", "$next-4").focus();
+                    press("Enter");
+                    expect(page.role("article", "$next-4").textContent).toBe("$next-4${e.status}");
+                    click(page.role("button", "Back"));
+                    expect(page.texts("link")).toEqual(["$next-4"]);
+                """
+        },
+        .None => links.push("$to_local: create$to_ty($id)"),
+    }
+    visited.push("\"/$me/9\"")
+    visited.push("\"/$to/$id\"")
+    let other_way = ""
+    if two {
+        let first = targets[0].at.name.file.clone()
+        visited.push("\"/$me/9\"")
+        visited.push("\"/$first/8\"")
+        other_way = """
+
+                click(page.role("button", "Back"));
+                click(page.role("link", "$first-8"));
+                expect(page.texts("heading")).toEqual(["$me-9", "$first-8"]);
+                expect(page.role("button", "Forward").matches(":disabled")).toBe(true);
+            """
+    }
+    let all = std.text.join(titles, ", ")
+    let item = "create$ty(9, { links: { ${std.text.join(links, ", ")} } })"
+    let (words, mine) = (to.replace("-", " "), me.replace("-", " "))
+    """
+
+          it("leads to what it is linked to, and back", () => {
+            const visited: string[] = [];
+            const item = $item;
+            const page = show(view($ty${purpose}Card, { item, onOpen: () => visited.push("itself"), onVisit: (address) => visited.push(address) }));
+            click(page.text("Links (${titles.len()})"));
+            expect(page.texts("link")).toEqual([$all]);
+            expect(page.role("button", "Back").matches(":disabled")).toBe(true);
+            click(page.role("link", "$to-$id"));
+            expect(page.role("article", "$to-$id").textContent).toBe("$to-$id${last.at.status}$further");$onward
+            click(page.role("button", "Back"));
+            expect(page.texts("link")).toEqual([$all]);
+            click(page.role("button", "Forward"));
+            expect(page.texts("heading")).toEqual(["$me-9", "$to-$id"]);$other_way
+            expect(visited).toEqual([${std.text.join(visited, ", ")}]);
+          });
+
+          it("refuses an address that leads nowhere", () => {
+            const item = $item;
+            const addresses = ["/$to/$id"$beyond, "/$to/7", "/$me/$id", "/$to/0$id", "/$to/%3$id", "/$to/$id/edit", "$to/$id"];
+            const found = addresses.map((address) => findPage(pageOf$ty(item), address));
+            expect(found.map((one) => (one.ok ? one.value.title : one.error.message))).toEqual([
+              "$to-$id"$beyond_title,
+              "there is no $words 7 here",
+              "there is no $mine $id here",
+              ...addresses.slice(-4).map((address) => `$${address} is not an address`),
+            ]);
+            const page = show(view($ty${purpose}Card, { item, at: "/$to/7" }));
+            expect(page.texts("alert")).toEqual(["there is no $words 7 here"]);
+            click(page.role("button", "Back"));
+            click(page.role("link", "$to-$id"));
+            expect(page.texts("alert")).toHaveLength(0);
+            page.update(view($ty${purpose}Card, { item: create$ty(9, { links: { $to_local: create$to_ty(5) } }), at: "/$to/7" }));
+            expect(page.texts("alert")).toEqual(["there is no $words $id here"]);
+            click(page.role("button", "Back"));
+            expect(page.texts("link")).toEqual(["$to-5"]);
+            page.update(view($ty${purpose}Card, { item: create$ty(10, { links: { $to_local: create$to_ty(5) } }), at: "/$to/5" }));
+            expect(page.texts("heading")).toEqual(["$me-10", "$to-5"]);
+          });
+
+        """
 }
 
 /// How many of `count` numbers from `from` on are even.

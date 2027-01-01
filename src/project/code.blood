@@ -29,7 +29,8 @@ pub struct Module {
     pub linked: bool
     /// Whether it may show something: a package with source has no views.
     pub views: bool
-    /// The text, without its imports.
+    /// The text of the item itself, and that of the operations. What it is linked to stands between them.
+    pub item: str
     pub body: str
 }
 
@@ -120,10 +121,9 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
     }
     fields.sort()
     fields.dedup()
-    let m = Module { index: i, name, statuses, fields, sections: [], linked: !others.is_empty(), views: part != .Library, body: "" }
-    m.body = item(m, others, packages, base_of(i, seed))
-    let links = links_of(m, others)
-    let lines = std.text.count(m.body, "\n") + others.len() + packages.len()
+    let m = Module { index: i, name, statuses, fields, sections: [], linked: !others.is_empty(), views: part != .Library, item: "", body: "" }
+    m.item = item(m, others, packages, base_of(i, seed))
+    let lines = std.text.count(m.item, "\n") + others.len() + packages.len()
     let turn = rng.next() % 40
     while lines + 10 < want {
         let n = m.sections.len()
@@ -132,10 +132,8 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
         let round = n / 40
         let purpose = "${redline.project.names.PURPOSES[(turn + n * 7) % 40]}${if round == 0 { "" } else { "${round + 1}" }}"
         let s = Section { kind, purpose, n: 2 + rng.next() % 9 }
-        if m.linked && shows_links(kind) && !shows(m) {
-            m.body.push(links)
-            lines += std.text.count(links, "\n")
-        }
+        // One line for each link, and those around them: see `links_of`.
+        if m.linked && shows_links(kind) && !shows(m) { lines += others.len() + 6 }
         let text = section(m, s, mut rng)
         lines += std.text.count(text, "\n") + 1
         m.body.push(text)
@@ -195,11 +193,30 @@ priv fn shows_links(kind: Kind) -> bool { kind == .Card || kind == .Report || ki
 /// that it refers to at run time. Otherwise their types are enough.
 pub fn shows(m: Module) -> bool { m.linked && m.sections.any { s => shows_links(s.kind) } }
 
-priv fn links_of(m: Module, others: Vec<u64>) -> str {
+/// Whether the links of `m` can be opened, which needs a card to open them in. Then other modules can go on
+/// from its page to what it is linked to itself.
+pub fn has_pages(m: Module) -> bool { m.linked && m.sections.any { s => s.kind == .Card } }
+
+/// What `m` is linked to, for people: as pages where they can be opened, and otherwise as titles. `paged` says
+/// which of `others` have pages themselves.
+priv fn links_of(m: Module, others: Vec<u64>, paged: Vec<bool>) -> str {
+    if !shows(m) { return "" }
     let ty = m.name.ty.clone()
-    let out = "\n/** What it is linked to, as people see it. */\nexport function linksOf$ty(item: $ty): Link[] {\n  return linked(item.links, {\n"
-    for o in others { let n = name_of(o); out.push("    ${n.local}: titleOf${n.ty},\n") }
+    if !has_pages(m) {
+        let out = "\n/** What it is linked to, as people see it. */\nexport function linksOf$ty(item: $ty): Link[] {\n  return linked(item.links, {\n"
+        for o in others { let n = name_of(o); out.push("    ${n.local}: titleOf${n.ty},\n") }
+        out.push("  });\n}\n")
+        return out
+    }
+    let out = "\n/** Its page, from which people can go to what it is linked to. */\nexport function pageOf$ty(item: $ty): RecordPage {\n  return recordPage(\"${m.name.file}\", item, titleOf$ty(item), item.links, {\n"
+    for k in 0..others.len() {
+        let n = name_of(others[k])
+        out.push(if paged[k] { "    ${n.local}: pageOf${n.ty},\n" } else { "    ${n.local}: (${n.local}) => recordPage(\"${n.file}\", ${n.local}, titleOf${n.ty}(${n.local})),\n" })
+    }
     out.push("  });\n}\n")
+    if (m.sections.any { s => shows_links(s.kind) && s.kind != .Card }) {
+        out.push("\n/** What it is linked to, as people see it. */\nexport function linksOf$ty(item: $ty): readonly RecordPage[] {\n  return pageOf$ty(item).links();\n}\n")
+    }
     out
 }
 
@@ -471,18 +488,19 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
             let shown = std.text.join(["\"${words_of(FIELDS[f].name)}\": ${FIELDS[f].shown}" for f in facts_of(m)], ", ")
             let links = if m.linked { """
 
-                      links.length > 0 && view(disclosure, { title: `Links ($${links.length})` }, view(plainList, { texts: links.map((link) => link.title) })),
+                      links > 0 && view(disclosure, { title: `Links ($${links})`, open: at !== undefined }, view(recordBrowser, { home, at, onVisit })),
                 """ } else { "" }
-            let found = if m.linked { "\n  const links = linksOf$ty(item);" } else { "" }
+            let found = if m.linked { "\n  const home = pageOf$ty(item);\n  const links = home.links().length;" } else { "" }
+            let (browse, asked): (str, str) = if m.linked { (", BrowseProps", "at, onVisit, ") } else { ("", "") }
             """
 
-            export interface $ty${p}CardProps extends ItemViewProps<$ty> {
+            export interface $ty${p}CardProps extends ItemViewProps<$ty>$browse {
               readonly compact?: boolean;
               readonly onOpen?: (item: $ty) => void;
             }
 
             /** Shows one $words. A click opens it, and so does Enter. */
-            export const $ty${p}Card: Component<$ty${p}CardProps> = ({ compact = false, onOpen, ...rest }) => {
+            export const $ty${p}Card: Component<$ty${p}CardProps> = ({ compact = false, onOpen, $asked...rest }) => {
               const { item } = rest;$found
               return view(
                 itemCard<$ty>(),
@@ -573,12 +591,12 @@ pub fn first_of(m: Module, names: [str]) -> Option<str> {
     .None
 }
 
-/// One import of those `names` that the text of `m` uses. A type stands as `type Name`.
-priv fn import_of(m: Module, names: [str], package: str) -> str {
+/// One import of those `names` that `text` uses. A type stands as `type Name`.
+priv fn import_of(text: str, names: [str], package: str) -> str {
     let used: Vec<str> = []
     for n in names {
         let word = n.replace("type ", "")
-        if uses(m.body, word) || (n.starts_with("type ") && m.body.contains("): $word[] {")) { used.push(n.clone()) }
+        if uses(text, word) || (n.starts_with("type ") && ["): $word[] {", "): $word {", ", $word {"].any { w => text.contains(w) }) { used.push(n.clone()) }
     }
     if used.is_empty() { return "" }
     if (used.any { n => !n.starts_with("type ") }) { return "import { ${std.text.join(used, ", ")} } from \"$package\";\n" }
@@ -603,31 +621,34 @@ priv fn holds_word(text: str, part: str) -> bool {
     false
 }
 
-/// The import of what `m` uses from the packages it calls.
-priv fn kit_imports(m: Module) -> str {
-    let out = import_of(m, ["createSelector", "flag", "from", "linked", "list", "number", "object", "oneOf", "pipe", "record", "text", "tuple", "type Link", "type Options", "type Result"], "data-kit")
-    out.push(import_of(m, ["eachLimited", "retry"], "flow-kit"))
-    out.push(import_of(m, ["Emitter", "undoable"], "store-kit"))
-    out.push(import_of(m, ["few", "matches", "moment", "table", "wordsOf"], "text-kit"))
-    out.push(import_of(m, ["type Component", "type ItemViewProps", "choiceField", "disclosure", "facts", "flagField", "form", "itemButton", "itemCard", "label", "listOf", "message", "plainList", "textField", "useEffect", "useState", "view"], "view-kit"))
+/// The imports of what `text` uses from the packages it calls.
+priv fn kit_imports(text: str) -> str {
+    let out = import_of(text, ["createSelector", "flag", "from", "linked", "list", "number", "object", "oneOf", "pipe", "record", "text", "tuple", "type Link", "type Options", "type Result"], "data-kit")
+    out.push(import_of(text, ["eachLimited", "retry"], "flow-kit"))
+    out.push(import_of(text, ["type BrowseProps", "type RecordPage", "recordBrowser", "recordPage"], "route-kit"))
+    out.push(import_of(text, ["Emitter", "undoable"], "store-kit"))
+    out.push(import_of(text, ["few", "matches", "moment", "table", "wordsOf"], "text-kit"))
+    out.push(import_of(text, ["type Component", "type ItemViewProps", "choiceField", "disclosure", "facts", "flagField", "form", "itemButton", "itemCard", "label", "listOf", "message", "plainList", "textField", "useEffect", "useState", "view"], "view-kit"))
     out
 }
 
-/// The whole file. `paths` says where each module in `others` is, as this file imports it.
-pub fn text_of(m: Module, others: Vec<u64>, paths: Vec<str>, packages: Vec<redline.project.packages.Id>) -> str {
-    let out = kit_imports(m)
-    let titles = shows(m)
+/// The whole file. `paths` says where each module in `others` is, as this file imports it, and `paged` which
+/// of them have pages.
+pub fn text_of(m: Module, others: Vec<u64>, paged: Vec<bool>, paths: Vec<str>, packages: Vec<redline.project.packages.Id>) -> str {
+    let text = "${m.item}${links_of(m, others, paged)}${m.body}"
+    let out = kit_imports(text)
+    let (titles, pages) = (shows(m), has_pages(m))
     for p in packages { out.push("import type { ${p.ty}Event, ${p.ty}Options } from \"${p.name}\";\n") }
     for k in 0..others.len() {
         let n = name_of(others[k])
-        // The first three are called for a cost, and all of them for a title when links are shown. What is
-        // left is referred to by its type alone.
-        let title = if titles { "titleOf${n.ty}, " } else { "" }
+        // The first three are called for a cost, and all of them for a title or a page when links are shown.
+        // What is left is referred to by its type alone.
+        let title = if pages && paged[k] { "pageOf${n.ty}, " } else if titles { "titleOf${n.ty}, " } else { "" }
         out.push(if k < 3 { "import { costOf${n.ty}, create${n.ty}, ${title}type ${n.ty} } from \"${paths[k]}\";\n" }
             else if titles { "import { ${title}type ${n.ty} } from \"${paths[k]}\";\n" }
             else { "import type { ${n.ty} } from \"${paths[k]}\";\n" })
     }
-    out.push(if out.is_empty() { m.body[1..m.body.len()] } else { m.body[0..m.body.len()] })
+    out.push(if out.is_empty() { text[1..text.len()] } else { text[0..text.len()] })
     out
 }
 

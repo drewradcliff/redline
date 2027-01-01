@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { alike, checkBehavior, checkCopies, checkImports, checkModules, functionsThatRan, onlyPassesOn, sampleOf } from "./project_checks.mjs";
+import { alike, checkBehavior, checkCopies, checkImports, checkModules, functionsThatRan, onlyPassesOn, SAID, sampleOf } from "./project_checks.mjs";
 
 const { ESBUILD } = process.env;
 let top;
@@ -217,6 +217,13 @@ describe("behavior", () => {
 
   it("needs a test for every kind of operation", () => {
     assert.throws(() => sampleOf(project()), /no test says that something is described/);
+  });
+
+  it("needs a test about links that are named and cannot be opened", () => {
+    const saying = (...words) => words.map((one) => `  it("${one} it", () => {});\n`).join("");
+    const all = { "repo/test/b.test.ts": saying(...SAID, "keeps what") };
+    assert.throws(() => sampleOf(project(all)), /no test is about links that are only named/);
+    assert.deepEqual(sampleOf(project({ ...all, "repo/test/c.test.ts": saying("is printed", "keeps what") })), ["test/b.test.ts", "test/c.test.ts"]);
   });
 });
 

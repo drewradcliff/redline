@@ -46,23 +46,23 @@ priv const CORRECTION: (str, str) = ("tagWeight = 0)", "tagWeight = 1)")
 
 /// Exactly what the type check must print after the first edit.
 pub const DIAGNOSTICS: str = """
-    src/features/profile/daily-profile.ts(64,13): error TS2554: Expected 3 arguments, but got 2.
+    src/features/profile/daily-profile.ts(65,13): error TS2554: Expected 3 arguments, but got 2.
     src/features/record/filtered-record.ts(93,13): error TS2554: Expected 3 arguments, but got 2.
     src/services/document/external-document.ts(65,13): error TS2554: Expected 3 arguments, but got 2.
-    src/services/notice/featured-notice.ts(75,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/album/imported-album.ts(234,36): error TS2554: Expected 3 arguments, but got 2.
+    src/services/notice/featured-notice.ts(76,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/album/imported-album.ts(241,36): error TS2554: Expected 3 arguments, but got 2.
     src/shared/alert/cached-alert.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/alert/invited-alert.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/invited-alert.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
     src/shared/badge/grouped-badge.ts(61,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/badge/linked-badge.ts(77,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/linked-badge.ts(78,13): error TS2554: Expected 3 arguments, but got 2.
     src/shared/budget/archived-budget.ts(59,13): error TS2554: Expected 3 arguments, but got 2.
     src/shared/budget/assigned-budget.ts(83,13): error TS2554: Expected 3 arguments, but got 2.
     src/shared/calendar/local-calendar.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/campaign/grouped-campaign.ts(59,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/campaign/grouped-campaign.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
     src/shared/card/global-card.ts(62,13): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(36,12): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(37,12): error TS2554: Expected 3 arguments, but got 1.
-    test/shared/album/imported-album.test.ts(44,12): error TS2554: Expected 3 arguments, but got 1.
+    test/shared/album/imported-album.test.ts(42,12): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(43,12): error TS2554: Expected 3 arguments, but got 1.
+    test/shared/album/imported-album.test.ts(50,12): error TS2554: Expected 3 arguments, but got 1.
 
     """
 
@@ -78,7 +78,7 @@ pub const FAILURES: str = """
 
 /// The bundle of the corrected application, on every platform. With the mistake still there it is
 /// another one.
-pub const BUNDLE_SHA256: str = "a138462724e4c1c228729d1fc0d79032385eae432cdb627fc4b3f77f3a85d273"
+pub const BUNDLE_SHA256: str = "303c5e0220fc5c8d7b9474005d32b0650d97bb70970592a400cd524659b25495"
 
 /// The numbers of test files that `test-related` can run. Which one a finished workload will use is
 /// not decided.

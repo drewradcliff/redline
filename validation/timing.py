@@ -376,7 +376,7 @@ class Command:
 EDITS = (("(item: ImportedAlbum, depth = 1): number {", "(item: ImportedAlbum, depth = 1, tagWeight = 1): number {"), ("let cost = item.tags.length + ", "let cost = item.tags.length * tagWeight + "))
 # The edited module as the workload leaves it, as Git names it. The published validation sets have another: they
 # are about the first generated project.
-EDITED_BLOB = "de54c9670fb16b70169c49ca102ffe312a2198e3"
+EDITED_BLOB = "40cfe9c72189e81a66ed8fb8a3ed72071c71e99b"
 GENERATED_GIT, WORKTREE = os.path.join("repo", ".git"), os.path.join("worktrees", "w")
 
 

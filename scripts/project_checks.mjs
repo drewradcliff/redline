@@ -144,6 +144,12 @@ export const CHANGES = [
   { kind: "escape", file: "text-kit/markup/escape.js", from: '"<": "&lt;"', to: '"<": "<"' },
   { kind: "store", file: "store-kit/emitter.js", from: 'signal?.addEventListener("abort", stop, { once: true });', to: "" },
   { kind: "history", file: "store-kit/history/undo.js", from: "present: line.past.at(-1)", to: "present: line.present" },
+  { kind: "another way", file: "store-kit/history/timeline.js", from: "present: next, future: []", to: "present: next, future: [present]" },
+  { kind: "addresses", file: "route-kit/address/read.js", from: "String(id) === digits", to: 'digits !== ""' },
+  { kind: "records", file: "route-kit/records/find-page.js", from: "waiting.push(...page.links());", to: "if (page === home) waiting.push(...page.links());" },
+  { kind: "opening", file: "route-kit/views/record-links.js", from: "onFollow(address);", to: "onFollow(pages[0].address);" },
+  { kind: "going back", file: "route-kit/views/visit-buttons.js", from: "Back: undo(visits)", to: "Back: { ...visits, present: visits.past[0] ?? visits.present }" },
+  { kind: "another record", file: "route-kit/views/record-browser.js", from: "{ ...props, key: props.home.address }", to: "props" },
   { kind: "schedule", file: "flow-kit/each-limited.js", from: "Math.min(limit, items.length)", to: "items.length" },
   { kind: "retry", file: "flow-kit/retry.js", from: "n > times", to: "n > 1" },
 ];
@@ -152,7 +158,7 @@ export const CHANGES = [
 const COPIES = 4;
 
 /** What the tests say about each kind of operation. For each, one test file that says it is run. */
-const SAID = ["is described", "is checked", "is stored", "is changed", "can be taken back", "is loaded", "is shown while it is loaded", "is reported", "is printed", "is selected", "is shown for", "is listed", "is edited"];
+export const SAID = ["is described", "is checked", "is stored", "is changed", "can be taken back", "is loaded", "is shown while it is loaded", "is reported", "is printed", "is selected", "is shown for", "is listed", "is edited", "leads to", "refuses an address"];
 
 /** The first test file, in the order of paths, for every kind of operation. */
 export function sampleOf(project) {
@@ -162,7 +168,11 @@ export function sampleOf(project) {
     if (!one) throw new Refused(`no test says that something ${words}`);
     return `test/${one[0]}`;
   });
-  return [...new Set(found)].sort();
+  // A module that prints what it is linked to, and has no card to open a link in, gets the titles in another way.
+  const says = (text, words) => text.includes(`  it("${words} `);
+  const named = texts.find(([, text]) => says(text, "is printed") && says(text, "keeps what") && !says(text, "leads to"));
+  if (!named) throw new Refused("no test is about links that are only named");
+  return [...new Set([...found, `test/${named[0]}`])].sort();
 }
 
 /** What became of every case of `files`: {cases, failed, problem}, with the names of all and of the failed

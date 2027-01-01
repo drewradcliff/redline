@@ -69,7 +69,7 @@ ENTRY_TEST = "test/main.test.ts"
 # What the coverage of the generated project has to show: the first LOADING test files in Redline's order
 # load the edited module, as the entry test does, and only these call one of its functions.
 LOADING = 245
-CALLERS = {1: "test/shared/album/imported-album.test.ts", 2: "test/services/notice/featured-notice.test.ts", 3: "test/shared/alert/invited-alert.test.ts", 8: "test/shared/badge/linked-badge.test.ts"}
+CALLERS = {1: "test/shared/album/imported-album.test.ts", 2: "test/features/permit/linked-permit.test.ts", 3: "test/services/notice/featured-notice.test.ts", 4: "test/shared/alert/invited-alert.test.ts", 5: "test/shared/card/custom-card.test.ts", 11: "test/shared/badge/linked-badge.test.ts"}
 RUNS = 5
 SAMPLED_RUNS = 3
 BUNDLE_RUNS = 3
