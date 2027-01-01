@@ -289,10 +289,12 @@ More imports at run time change which tests load the edited module, so nothing k
 
 **400 stays in the mix sets.** It is out as a default, but without it the comparison of two machines would cover fewer sizes and pass more easily.
 
-It cannot finish on the ThinkPad today. At the trial's rate it needs about 617 s of CPU time on the M4, so at least 154 s on 4 CPUs of that speed, and longer on slower ones. Redline stops a command after 120 s.
+**By an estimate, 120 s are too short for it on the ThinkPad. Nothing has been run on that machine.** At the rate of the trial, which ran on the M4, it needs about 617 s of CPU time there. That would be at least 154 s on 4 CPUs of that speed, and longer on slower ones. Redline stopped every command after 120 s.
 
-- **The limit becomes 30 minutes for `test-related`, only when `REDLINE_DEV_TEST_FILES` is 400.** Every other command and size keeps 120 s, so that a hang is still found soon. A time limit is no part of any measured time.
-- **The result says so.** `configuration.command_timeout_ms` stays, and the limit of `test-related` is recorded next to it. The validation tool requires exactly the expected pair for each size, and refuses to compare sets whose limits differ.
+**[Built](validation.md#time-limits). Whether 30 minutes are enough on that machine is not known:**
+
+- **The limit is 30 minutes for `test-related`, only when `REDLINE_DEV_TEST_FILES` is 400.** Every other command and size keeps 120 s, so that a hang is still found soon. A time limit is no part of any measured time.
+- **The result says so.** `configuration.command_timeout_ms` stays, and `test_related_timeout_ms` is next to it. In new sets, the validation tool requires exactly the expected pair for each size, and refuses to compare sets whose limits differ.
 
 ### A pilot before the long sets
 
@@ -311,7 +313,7 @@ Each is a pull request of its own and waits for review.
 2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The first project had to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the first project would fail. Also built: [the tool for the CPU times](calibration.md#the-cpu-time-of-the-tests), tested with stand-ins only. **Still missing:** every time, which needs an approved session, and the separate diagnostics of memory and initialization. Part C calls its three lines about CPU time "missing evidence" until then.
 3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results called a reduced-power mode. [Built](validation.md#what-changed-with-each-schema), and tested with made-up files only.
 4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced. **[A candidate](#the-candidate) is built and stays a draft.** Open: the decision about its shortfall, `make calibrate` on an idle physical Mac for the two of the twelve limits that are about cost, [the session](#how-the-times-are-measured) for part C's three times, which includes approving [the cold cache](calibration.md#what-a-session-does), processes that leave their group on macOS [unseen](calibration.md#what-a-session-cannot-show), and the separate diagnostics of memory and initialization.
-5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.
+5. **The time limit for 400 files,** which is [built](validation.md#time-limits). **Still missing: the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.
 
 ## Not chosen
 

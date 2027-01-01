@@ -4,7 +4,7 @@
 /// group, and a terminal's Ctrl-C reaches Redline (which cleans up) instead of the child.
 namespace redline.exec
 
-/// The longest any single child may run.
+/// The longest a child may run, unless its [[Tool]] says otherwise.
 pub const DEFAULT_TIMEOUT_NS: u64 = 120_000_000_000
 
 /// A program that did not do its job. `reason` is a stable code; `detail` is for people, in Redline's

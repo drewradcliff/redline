@@ -2,7 +2,7 @@
 
 **Status: incomplete.** On one Mac the workload repeats well. Its tests cost far less than a real project's, which needs a decision. A physical Linux laptop is ready but has not been measured, and nor has any other second machine. **TypeScript stays experimental, and version 1 is not fixed.** See the [results](#results) and [what is left](#what-is-left).
 
-The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set, and Redline's own reading of power [became part of the evidence](#what-changed-with-each-schema) on 2026-12-31, also before one. [How to run it](#how-to-run-it) and the results were added later too.
+The protocol was committed before the first set was started, and its rules have not changed since. [How the conditions are checked](#how-the-conditions-are-checked) was added on 2026-12-28, after a review found that the tool accepted sets that broke them. [How the source is checked](#how-the-source-is-checked) was added on 2026-12-29, before any new set, and Redline's own reading of power [became part of the evidence](#what-changed-with-each-schema) on 2026-12-31, also before one. So did [the time limits](#time-limits), on the same day. [How to run it](#how-to-run-it) and the results were added later too.
 
 It asks three separate questions about the [TypeScript workload](design-typescript-workload.md). An answer to one says nothing about the others, and "no" is an acceptable answer to each.
 
@@ -78,18 +78,35 @@ The power source comes from the mains adapter's own entry, and from USB only whe
 
 #### What changed with each schema
 
-New sets are `redline.validation/4`, and hold only results of `redline.experimental.typescript/1`. In those, `power_mode` means the same on both systems. Before, Redline called Linux's governor the mode and named no source there.
+New sets are `redline.validation/5`, and hold only results of `redline.experimental.typescript/2`. Since `redline.experimental.typescript/1`, `power_mode` means the same on both systems. Before, Redline called Linux's governor the mode and named no source there.
 
-| Set | Results in it | Redline's own reading on Linux | Generated project |
-|---|---|---|---|
-| `redline.validation/1` | `redline.experimental.typescript/0` only | No place for Linux's settings, so none from Linux can be valid | The first, whose tests load little |
-| `redline.validation/2` | `redline.experimental.typescript/0` only | The governor as the mode, and no source | The first |
-| `redline.validation/3` | `redline.experimental.typescript/1` only | As above: normalized, and it has to agree | The first |
-| `redline.validation/4` | `redline.experimental.typescript/1` only | The same | The one that this source generates |
+| Set | Results in it | Redline's own reading on Linux | Generated project | [Time limits](#time-limits) |
+|---|---|---|---|---|
+| `redline.validation/1` | `redline.experimental.typescript/0` only | No place for Linux's settings, so none from Linux can be valid | The first, whose tests load little | One for every command. Its value is not checked |
+| `redline.validation/2` | `redline.experimental.typescript/0` only | The governor as the mode, and no source | The first | The same |
+| `redline.validation/3` | `redline.experimental.typescript/1` only | As above: normalized, and it has to agree | The first | The same |
+| `redline.validation/4` | `redline.experimental.typescript/1` only | The same | The one that this source generates | One for every command, which has to be 120 s |
+| `redline.validation/5` | `redline.experimental.typescript/2` only | The same | The one that this source generates | Two, and the second depends on the number of test files |
 
-The older three are read exactly as before, and nothing makes them anew. **The schema alone says which project a set is about**, and `validate.py` keeps the pins of the first one as history, apart from the present ones. A set with results of the other project is refused, whole or in part. No set passes under another schema than its own. An old and a new set are never compared, because their sources and workloads differ. The checks of sets from a Mac are the same in all four.
+The first three are read exactly as before. `redline.validation/4` is too, but for one new check: its one limit has to be 120 s. Nothing makes any of these four anew. **The schema alone says which project a set is about**, and `validate.py` keeps the pins of the first one as history, apart from the present ones. A set with results of the other project is refused, whole or in part. No set passes under another schema than its own. An old and a new set are never compared, because their sources and workloads differ. Apart from the project and the limits, the checks of sets from a Mac are the same in all five.
 
 The three sets of 2026-12-26 were checked again this way, unchanged, and pass.
+
+#### Time limits
+
+Redline stops a command that runs too long, and the step fails. Each result says in its `configuration` how long that is:
+
+| Test files | `command_timeout_ms`, for every command but the next | `test_related_timeout_ms`, for `test-related` |
+|---|---|---|
+| 1, 5, 15 or 60 | 120000 | 120000 |
+| 400 | 120000 | 1800000 |
+
+**A `redline.validation/5` set is refused unless every result in it has exactly the pair for its planned number of test files,** as whole numbers. That includes results of failed and interrupted runs, which had the same limits. Older sets have only the first field, and a second one is refused:
+
+- In `redline.validation/4` it has to be 120000, also in results of failed and interrupted runs.
+- In `redline.validation/1` to `/3` it may be any whole number, as before this check existed. All three published sets have 120000.
+
+Completed runs of one size in a set need the same limits, and so do two sets that are compared. A limit is no part of any measured time. [Why 400 files have their own](design-test-cost.md#400-files-and-the-thinkpad).
 
 ### How the source is checked
 

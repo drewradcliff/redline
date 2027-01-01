@@ -210,6 +210,7 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
     let bundler = redline.typescript.tool(root, "esbuild", redline.toolchain.program(directory, c.pins, "esbuild"))
     let timeout_ns = compiler.timeout_ns
     let setup = redline.typescript.Setup { root: root.clone(), project, task, compiler, node, bundler }
+    let test_related_timeout_ns = redline.typescript.related_node(setup).timeout_ns
     let (records, status, warnings) = repeat(c.warmup, c.iterations, "the failed step", { => redline.typescript.run(setup, "agent-0", { => interrupted(signals) }) })
     try { setup.project.verify_untouched()? } catch {
         redline.exec.Failed { detail, said, .. } => {
@@ -223,6 +224,7 @@ priv fn measure_typescript(c: TypeScript, ready: Ready, directory: str, tools: V
         status,
         started_at,
         config: configuration(c.iterations, c.warmup, timeout_ns),
+        test_related_timeout_ns,
         fixture,
         tests,
         bundle: redline.typescript_report.Bundle { entry: redline.typescript.ENTRY, sha256: c.expected.bundle_sha256.clone() },

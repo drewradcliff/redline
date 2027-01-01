@@ -84,6 +84,11 @@ pub const BUNDLE_SHA256: str = "f7a163478b80593e472b01e3f47d33c8a79497e5d2058345
 pub const SELECTIONS: [u64; 5] = [1, 5, 15, 60, 400]
 pub const DEFAULT_SELECTION: u64 = 60
 
+/// The one selection with which `test-related` may run longer than every other command: on a slow
+/// machine, its files need more than [[redline.exec.DEFAULT_TIMEOUT_NS]].
+pub const LONG_SELECTION: u64 = 400
+pub const LONG_TIMEOUT_NS: u64 = 1_800_000_000_000
+
 /// Type-checks the whole project, as `tsc -p .` does for an agent. No option limits how much it does
 /// at once. `--pretty false` is what it does anyway when its output is not a terminal.
 priv const CHECK: [str; 4] = ["-p", ".", "--pretty", "false"]
@@ -294,6 +299,13 @@ pub fn tool(root: str, name: str, program: str) -> redline.exec.Tool {
     }
 }
 
+/// What runs `test-related`: Node.js, with the time limit for the test files that the task selected.
+/// The result takes the limit from here too, so it cannot report another one than the step had.
+pub fn related_node(s: Setup) -> redline.exec.Tool {
+    let timeout_ns = if s.task.related.len() == LONG_SELECTION { LONG_TIMEOUT_NS } else { s.node.timeout_ns }
+    redline.exec.Tool { timeout_ns, ..s.node.clone() }
+}
+
 /// Runs one iteration in a worktree named `slot`, like [[redline.worktree.run]].
 pub fn run(s: Setup, slot: str, stop: () -> bool) -> redline.worktree.Iteration needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let tree = std.path.join(std.path.join(s.root, "worktrees"), slot)
@@ -332,10 +344,10 @@ priv fn perform(s: Setup, tree: str, id: str) -> u64 needs { std.sys.Fs, std.sys
     if id == "typecheck-broken" { return typecheck(s, tree, 2, s.task.expected.diagnostics)? }
     if id == "fix-type" { return edit(s, tree, [REPAIR], s.task.fixed)? }
     if id == "typecheck-fixed" { return typecheck(s, tree, 0, "")? }
-    if id == "test-one-broken" { return test_files(s, tree, [TEST], 1, s.task.one_broken)? }
+    if id == "test-one-broken" { return test_files(s.node, tree, [TEST], 1, s.task.one_broken)? }
     if id == "fix-logic" { return edit(s, tree, [CORRECTION], s.task.corrected)? }
-    if id == "test-one-fixed" { return test_files(s, tree, [TEST], 0, s.task.one_fixed)? }
-    if id == "test-related" { return test_files(s, tree, s.task.related, 0, s.task.all_related)? }
+    if id == "test-one-fixed" { return test_files(s.node, tree, [TEST], 0, s.task.one_fixed)? }
+    if id == "test-related" { return test_files(related_node(s), tree, s.task.related, 0, s.task.all_related)? }
     if id == "build" { return build(s, tree)? }
     if id == "review-diff" { return review(s, tree)? }
     let elapsed_ns = redline.worktree.remove(s.project.git, s.project.repo, tree)?
@@ -390,11 +402,11 @@ priv fn typecheck(s: Setup, tree: str, status: u8, want: str) -> u64 needs { std
     done.elapsed_ns
 }
 
-/// Node.js must exit with `status` and also report exactly the outcomes `want`, for every case.
-priv fn test_files(s: Setup, tree: str, paths: [str], status: u8, want: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
+/// `node` must exit with `status` and also report exactly the outcomes `want`, for every case.
+priv fn test_files(node: redline.exec.Tool, tree: str, paths: [str], status: u8, want: str) -> u64 needs { std.sys.Process, std.sys.Clock } fails { redline.exec.Failed } {
     let args: Vec<str> = [a.clone() for a in TEST_COMMAND]
     for path in paths { args.push(path.clone()) }
-    let done = s.node.run_expecting(tree, args, status)?
+    let done = node.run_expecting(tree, args, status)?
     let wrong = match redline.tap.outcomes(done.stdout) {
         .Err(why) => why,
         .Ok(got) => {
