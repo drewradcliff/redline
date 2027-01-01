@@ -98,7 +98,8 @@ testing() { grep -q 'tagWeight = 1)' "$1/worktrees/agent-0/$(value edited_file)"
 built() { [ -e "$1/builds/agent-0/app.mjs" ]; }
 interrupt created
 interrupt testing
-interrupt built
+# With one related test file, so that the wait for the bundle is not spent on the 60 default ones.
+(export REDLINE_DEV_TEST_FILES=1; interrupt built)
 echo "ok   an interrupt leaves nothing behind"
 
 # The same edits, made here with sed: the blob IDs show that they give the files the workload had.
