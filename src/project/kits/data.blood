@@ -1,0 +1,195 @@
+/// Checks, queries, links, pipelines and selectors.
+namespace redline.project.kits.data
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 16] = [
+    ("index.js", """
+        export { linked } from "./links.js";
+        export { pipe } from "./pipe.js";
+        export { from } from "./query/from.js";
+        export { list, tuple } from "./schema/list.js";
+        export { object } from "./schema/object.js";
+        export { oneOf } from "./schema/one-of.js";
+        export { flag, number, text } from "./schema/primitives.js";
+        export { isId, recordId } from "./schema/record-id.js";
+        export { record } from "./schema/record.js";
+        export { createSelector } from "./selector.js";
+
+        """),
+    ("links.js", """
+        /** What an item refers to, by name and with its title. A link that is not there is left out. */
+        export function linked(links, titles) {
+          return Object.entries(titles).flatMap(([name, titleOf]) => {
+            const item = links?.[name];
+            return item === undefined ? [] : [{ name, title: titleOf(item) }];
+          });
+        }
+
+        """),
+    ("pipe.js", """
+        export const pipe = (value, ...steps) => steps.reduce((at, step) => step(at), value);
+
+        """),
+    ("query/compare.js", """
+        /** The order of two rows by one key, for sorting. */
+        export const by = (key) => (a, b) => {
+          const [x, y] = [key(a), key(b)];
+          return x < y ? -1 : x > y ? 1 : 0;
+        };
+
+        """),
+    ("query/from.js", """
+        import { by } from "./compare.js";
+        import { groups } from "./groups.js";
+        import { pick } from "./pick.js";
+
+        /** Rows that can be asked for something. Each step gives new rows and leaves the old ones alone. */
+        export const from = (rows) => ({
+          where: (test) => from(rows.filter(test)),
+          select: (...keys) => from(rows.map((row) => pick(row, keys))),
+          extend: (add) => from(rows.map((row) => ({ ...row, ...add(row) }))),
+          sortBy: (key) => from(rows.toSorted(by(key))),
+          groupBy: (key) => from(groups(rows, key)),
+          toArray: () => [...rows],
+        });
+
+        """),
+    ("query/groups.js", """
+        /** The rows that have the same value for `key`, in the order in which each value was first seen. */
+        export const groups = (rows, key) => [...Map.groupBy(rows, (row) => row[key])].map(([value, group]) => ({ key: value, rows: group }));
+
+        """),
+    ("query/pick.js", """
+        /** Only the named fields of a row. */
+        export const pick = (row, keys) => Object.fromEntries(keys.map((key) => [key, row[key]]));
+
+        """),
+    ("schema/list.js", """
+        import { bad, ok, within } from "./result.js";
+        import { schema } from "./schema.js";
+
+        /** Checks each value with the schema that `of` gives for its position. */
+        function each(input, of) {
+          const out = [];
+          for (const [i, value] of input.entries()) {
+            const found = of(i).parse(value);
+            if (!found.ok) return within(i, found);
+            out.push(found.value);
+          }
+          return ok(out);
+        }
+
+        export const list = (item) => schema((input) => (Array.isArray(input) ? each(input, () => item) : bad("a list")));
+
+        /** A list of exactly these, in this order. */
+        export const tuple = (...items) => schema((input) => (Array.isArray(input) && input.length === items.length ? each(input, (i) => items[i]) : bad(`a list of $${items.length}`)));
+
+        """),
+    ("schema/object.js", """
+        import { bad, ok, within } from "./result.js";
+        import { schema } from "./schema.js";
+
+        /** Takes the fields it knows, and leaves out all others. */
+        export const object = (fields) =>
+          schema((input) => {
+            if (typeof input !== "object" || input === null) return bad("an object");
+            const out = {};
+            for (const [key, field] of Object.entries(fields)) {
+              const found = field.parse(input[key]);
+              if (!found.ok) return within(key, found);
+              if (found.value !== undefined) out[key] = found.value;
+            }
+            return ok(out);
+          });
+
+        """),
+    ("schema/one-of.js", """
+        import { bad, ok } from "./result.js";
+        import { schema } from "./schema.js";
+
+        export const oneOf = (...values) => schema((input) => (values.includes(input) ? ok(input) : bad(values.join(" or "))));
+
+        """),
+    ("schema/primitives.js", """
+        import { bad, ok } from "./result.js";
+        import { schema } from "./schema.js";
+
+        const of = (type) => () => schema((input) => (typeof input === type ? ok(input) : bad(`a $${type}`)));
+
+        export const text = of("string");
+        export const number = of("number");
+        export const flag = of("boolean");
+
+        """),
+    ("schema/record-id.js", """
+        import { bad, ok } from "./result.js";
+        import { schema } from "./schema.js";
+
+        /** Whether a number can name a record: it is still the same after it was written and read again. */
+        export const isId = (input) => Number.isSafeInteger(input) && input >= 0;
+
+        export const recordId = () => schema((input) => (isId(input) ? ok(input) : bad("an ID")));
+
+        """),
+    ("schema/record.js", """
+        import { bad, ok, within } from "./result.js";
+        import { schema } from "./schema.js";
+
+        /** An object with any names, whose values are all alike. */
+        export const record = (value) =>
+          schema((input) => {
+            if (typeof input !== "object" || input === null || Array.isArray(input)) return bad("an object");
+            const out = {};
+            for (const [key, one] of Object.entries(input)) {
+              const found = value.parse(one);
+              if (!found.ok) return within(key, found);
+              out[key] = found.value;
+            }
+            return ok(out);
+          });
+
+        """),
+    ("schema/result.js", """
+        /** An error about unknown data, and where in the data it is. */
+        export class Mismatch extends Error {
+          constructor(what, path = []) {
+            super(`$${path.length > 0 ? `$${path.join(".")}: ` : ""}expected $${what}`);
+            this.what = what;
+            this.path = path;
+          }
+        }
+
+        export const ok = (value) => ({ ok: true, value });
+        export const bad = (what) => ({ ok: false, error: new Mismatch(what) });
+
+        /** The same failure, as seen from what `key` is in. */
+        export const within = (key, { error }) => ({ ok: false, error: new Mismatch(error.what, [key, ...error.path]) });
+
+        """),
+    ("schema/schema.js", """
+        import { ok } from "./result.js";
+
+        /** A check that can be made into others. `parse` gives the value, or says what is wrong with it. */
+        export const schema = (parse) => ({
+          parse,
+          optional: () => schema((input) => (input === undefined ? ok(undefined) : parse(input))),
+          nullable: () => schema((input) => (input === null ? ok(null) : parse(input))),
+        });
+
+        """),
+    ("selector.js", """
+        /** A function of state that works its answer out again only when one of its inputs has changed. */
+        export const createSelector = (...parts) => {
+          const combine = parts.pop();
+          let last;
+          let answer;
+          return (state) => {
+            const inputs = parts.map((part) => part(state));
+            if (last === undefined || inputs.some((input, i) => input !== last[i])) answer = combine(...inputs);
+            last = inputs;
+            return answer;
+          };
+        };
+
+        """),
+]

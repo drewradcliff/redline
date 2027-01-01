@@ -1,0 +1,215 @@
+/// Records that are linked to each other: an address for each, and a view that opens what a person
+/// follows, with a way back.
+namespace redline.project.kits.route
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 12] = [
+    ("address/read.js", """
+        import { isId } from "data-kit";
+        import { isKind } from "./rules.js";
+
+        /** The kind and the ID that an address names, or null. It reads only what `addressOf` writes, so that
+         *  a record never has a second address. */
+        export function readAddress(address) {
+          const [, kind, digits] = /^\\/([^/]+)\\/(\\d+)$$/.exec(address) ?? [];
+          if (kind === undefined || !isKind(kind)) return null;
+          const id = Number(digits);
+          return isId(id) && String(id) === digits ? { kind, id } : null;
+        }
+
+        """),
+    ("address/rules.js", """
+        /** Small letters and digits, in words with a hyphen between them. None of it means anything in an address. */
+        export const isKind = (kind) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$$/.test(kind);
+
+        """),
+    ("address/write.js", """
+        import { isId } from "data-kit";
+        import { isKind } from "./rules.js";
+
+        /** Where a record is found: `/open-invoice/41`. */
+        export function addressOf(kind, id) {
+          if (!isKind(kind) || !isId(id)) throw new RangeError(`no address can name $${kind} $${id}`);
+          return `/$${kind}/$${id}`;
+        }
+
+        """),
+    ("index.d.ts", """
+        /** Records that are linked to each other, and a view that opens them. */
+        import type { Result } from "data-kit";
+        import type { Component } from "view-kit";
+
+        /** What is shown of one record, and the pages of what it is linked to. */
+        export interface RecordPage {
+          /** Such as `/open-invoice/41`. */
+          readonly address: string;
+          readonly title: string;
+          readonly status: string;
+          links(): readonly RecordPage[];
+        }
+        /** A record of `kind` as a page. `pages` says how each of its links becomes one. */
+        export declare function recordPage(kind: string, item: { readonly id: number; readonly status: string }, title: string): RecordPage;
+        export declare function recordPage<L extends object>(
+          kind: string,
+          item: { readonly id: number; readonly status: string },
+          title: string,
+          links: L | undefined,
+          pages: { readonly [K in keyof L]-?: (item: NonNullable<L[K]>) => RecordPage },
+        ): RecordPage;
+        /** The page at `address`, if links lead there from `home`. */
+        export declare function findPage(home: RecordPage, address: string): Result<RecordPage>;
+
+        export interface BrowseProps {
+          /** The address to open first. */
+          readonly at?: string;
+          /** Is told every address that a person goes to. */
+          readonly onVisit?: (address: string) => void;
+        }
+        /** Shows what `home` is linked to when a person asks for it, opens what they follow, and goes back and
+         *  forward. Shows nothing while there is no link and no address was asked for. */
+        export declare const linkedRecords: Component<BrowseProps & { readonly home: RecordPage }>;
+
+        """),
+    ("index.js", """
+        export { findPage } from "./records/find-page.js";
+        export { recordPage } from "./records/record-page.js";
+        export { linkedRecords } from "./views/linked-records.js";
+
+        """),
+    ("records/find-page.js", """
+        import { readAddress } from "../address/read.js";
+
+        const refused = (why) => ({ ok: false, error: new Error(why) });
+
+        /** Follows the links from `home`, the nearest first, until one leads to `address`. */
+        export function findPage(home, address) {
+          const wanted = readAddress(address);
+          if (wanted === null) return refused(`$${address} is not an address`);
+          const seen = new Set();
+          const waiting = [home];
+          for (const page of waiting) {
+            if (page.address === address) return { ok: true, value: page };
+            // Links can form a circle.
+            if (seen.has(page.address)) continue;
+            seen.add(page.address);
+            waiting.push(...page.links());
+          }
+          return refused(`there is no $${wanted.kind.replaceAll("-", " ")} $${wanted.id} here`);
+        }
+
+        """),
+    ("records/record-page.js", """
+        import { addressOf } from "../address/write.js";
+
+        /** The pages of its links are only made when somebody asks for them, because links can form a circle,
+         *  and then kept. */
+        export function recordPage(kind, item, title, links = {}, pages = {}) {
+          let made;
+          const make = () =>
+            Object.entries(pages).flatMap(([name, pageOf]) => {
+              const linked = links[name];
+              return linked === undefined ? [] : [pageOf(linked)];
+            });
+          return { address: addressOf(kind, item.id), title, status: item.status, links: () => (made ??= make()) };
+        }
+
+        """),
+    ("visits.js", """
+        import { undoable } from "store-kit";
+
+        /** Where a person has been. Nothing but the first address yet. */
+        export const startAt = (address) => ({ past: [], present: address, future: [] });
+
+        /** Goes to an address. After going back, that is another way, and the one before is forgotten. */
+        export const visit = undoable((_, address) => address, "", 50);
+
+        """),
+    ("views/linked-records.js", """
+        import { disclosure, message, useState, view } from "view-kit";
+        import { findPage } from "../records/find-page.js";
+        import { startAt, visit } from "../visits.js";
+        import { openRecord } from "./open-record.js";
+        import { recordLinks } from "./record-links.js";
+        import { visitButtons } from "./visit-buttons.js";
+
+        /** Only the address is remembered. What is there is looked up each time, as it may have changed or gone. */
+        const records = ({ home, at, onVisit }) => {
+          const first = startAt(home.address);
+          const [visits, setVisits] = useState(at === undefined ? first : visit(first, at));
+          const go = (next) => {
+            setVisits(next);
+            onVisit?.(next.present);
+          };
+          const onFollow = (address) => go(visit(visits, address));
+          const pages = home.links();
+          const found = findPage(home, visits.present);
+          // Who has gone somewhere needs the way back, also when the last link is gone.
+          const moved = visits.past.length + visits.future.length > 0;
+          return view(
+            "div",
+            {},
+            (pages.length > 0 || moved) &&
+              view(
+                disclosure,
+                { title: `Links ($${pages.length})`, open: at !== undefined },
+                view(visitButtons, { visits, onGo: go }),
+                !found.ok && view(message, { text: found.error.message, urgent: true }),
+                found.ok && found.value !== home && view(openRecord, { page: found.value, onFollow }),
+                found.value === home && view(recordLinks, { pages, onFollow }),
+              ),
+          );
+        };
+
+        /** Another record starts again from its own links. */
+        export const linkedRecords = (props) => view(records, { ...props, key: props.home.address });
+
+        """),
+    ("views/open-record.js", """
+        import { label, view } from "view-kit";
+        import { recordLinks } from "./record-links.js";
+
+        /** The record that a person has opened. */
+        export const openRecord = ({ page, onFollow }) =>
+          view(
+            "article",
+            { "aria-label": page.title },
+            view("h4", {}, page.title),
+            view(label, { title: page.status }),
+            view(recordLinks, { pages: page.links(), onFollow }),
+          );
+
+        """),
+    ("views/record-links.js", """
+        import { view } from "view-kit";
+
+        /** Links to other records. A click opens one here, and does not leave the page. */
+        export const recordLinks = ({ pages, onFollow }) =>
+          view(
+            "ul",
+            {},
+            pages.map(({ address, title }) => {
+              const onClick = ({ source }) => {
+                source.preventDefault();
+                onFollow(address);
+              };
+              return view("li", { key: address }, view("a", { href: address, onClick }, title));
+            }),
+          );
+
+        """),
+    ("views/visit-buttons.js", """
+        import { redo, undo } from "store-kit";
+        import { view } from "view-kit";
+
+        /** Back and forward. Where there is nowhere to go, the history stays as it is. */
+        export const visitButtons = ({ visits, onGo }) =>
+          view(
+            "p",
+            {},
+            Object.entries({ Back: undo(visits), Forward: redo(visits) }).map(([title, next]) =>
+              view("button", { key: title, type: "button", disabled: next === visits, onClick: () => onGo(next) }, title),
+            ),
+          );
+
+        """),
+]

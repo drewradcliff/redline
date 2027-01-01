@@ -36,6 +36,50 @@ class Coverage(unittest.TestCase):
             self.assertIsNone(costs.called(self.report(("node:internal/x", [])), tree)[0])
             self.assertIsNone(costs.called(self.report((test, []), (root + "test/b.test.ts", [])), tree)[0])
 
+    def test_the_whole_suite_has_to_pass(self):
+        def report(**changed):
+            return "".join("# %s %d\n" % one for one in dict({"tests": 9, "suites": 2, "pass": 9, "fail": 0, "cancelled": 0, "skipped": 0, "todo": 0}, **changed).items())
+        costs.require_all_passed(0, report(), 9)
+        wrong = [(1, report()), (0, report(tests=10)), (0, report(tests=8, **{"pass": 8})), (0, "")]
+        wrong += [(0, report(**{k: 1})) for k in ("fail", "cancelled", "skipped", "todo")] + [(0, report(**{"pass": 8, k: 1})) for k in ("fail", "skipped")]
+        for status, text in wrong:
+            with self.subTest(status=status, text=text), self.assertRaisesRegex(v.Stop, "do not all pass"):
+                costs.require_all_passed(status, text, 9)
+
+    def expected(self):
+        order = [costs.CALLERS.get(n, "test/%d.test.ts" % n) for n in range(1, 401)]
+        found = {p: {"loads": n < 296, "functions": ["costOf"] if p in costs.CALLERS.values() else []} for n, p in enumerate(order)}
+        return order, dict(found, **{costs.ENTRY_TEST: {"loads": True, "functions": []}})
+
+    def test_only_the_recorded_coverage_is_accepted(self):
+        self.assertEqual(sorted(costs.CALLERS), [1, 2, 3, 4, 5, 14])
+        costs.require_expected_coverage(*self.expected())
+
+        def swap(order, a, b):
+            order[a - 1], order[b - 1] = order[b - 1], order[a - 1]
+        entry, first = costs.ENTRY_TEST, costs.CALLERS[1]
+        wrong = {
+            "a test file is missing": ("every test file", lambda o, f: f.pop("test/20.test.ts")),
+            "the entry test is missing": ("every test file", lambda o, f: f.pop(entry)),
+            "another test file": ("every test file", lambda o, f: f.update({"test/x.test.ts": {"loads": False, "functions": []}})),
+            "one is selected twice": ("every test file", lambda o, f: o.append(o[-1])),
+            "the last of them does not load it": ("exactly the first 296", lambda o, f: f["test/296.test.ts"].update(loads=False)),
+            "one in between does not load it": ("exactly the first 296", lambda o, f: f["test/100.test.ts"].update(loads=False)),
+            "one more loads it": ("exactly the first 296", lambda o, f: f["test/297.test.ts"].update(loads=True)),
+            "as many load it, but others": ("exactly the first 296", lambda o, f: swap(o, 296, 297)),
+            "one calls nothing": ("not the recorded test files", lambda o, f: f[first].update(functions=[])),
+            "one more calls it": ("not the recorded test files", lambda o, f: f["test/20.test.ts"].update(functions=["costOf"])),
+            "a caller is at another position": ("not the recorded test files", lambda o, f: swap(o, 14, 15)),
+            "two callers changed places": ("not the recorded test files", lambda o, f: swap(o, 1, 2)),
+            "the entry test does not load it": ("the entry test", lambda o, f: f[entry].update(loads=False)),
+            "the entry test calls it": ("the entry test", lambda o, f: f[entry].update(functions=["costOf"])),
+        }
+        for what, (message, change) in wrong.items():
+            order, found = self.expected()
+            change(order, found)
+            with self.subTest(what), self.assertRaisesRegex(v.Stop, message):
+                costs.require_expected_coverage(order, found)
+
 
 class Graph(unittest.TestCase):
     def test_direct_and_indirect_tests_with_a_cycle(self):

@@ -1,0 +1,89 @@
+/// State that changes: listeners, and a reducer that can take steps back.
+namespace redline.project.kits.store
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 6] = [
+    ("emitter.js", """
+        /** Tells everyone who wants to know. */
+        export class Emitter {
+          #listeners = new Set();
+
+          /** Calls `listener` from now on, until the function that this gives is called or `signal` is aborted. */
+          on(listener, signal) {
+            // Its own function, so that the same listener can be there twice.
+            const one = (...values) => listener(...values);
+            const stop = () => void this.#listeners.delete(one);
+            if (signal?.aborted) return stop;
+            this.#listeners.add(one);
+            signal?.addEventListener("abort", stop, { once: true });
+            return stop;
+          }
+
+          /** Those who come or go meanwhile make no difference to this time. */
+          emit(...values) {
+            for (const listener of [...this.#listeners]) listener(...values);
+          }
+        }
+
+        """),
+    ("history/timeline.js", """
+        /** What there was, what there is, and what was taken back. */
+        export const timeline = (present) => ({ past: [], present, future: [] });
+
+        /** Goes on to another present, and remembers at most `most` earlier ones. */
+        export const forward = ({ past, present }, next, most) => ({ past: [...past, present].slice(-most), present: next, future: [] });
+
+        """),
+    ("history/undo.js", """
+        /** One step back, or the same when there is none. */
+        export function undo(line) {
+          if (line.past.length === 0) return line;
+          return { past: line.past.slice(0, -1), present: line.past.at(-1), future: [line.present, ...line.future] };
+        }
+
+        /** Takes one `undo` back. */
+        export function redo(line) {
+          if (line.future.length === 0) return line;
+          return { past: [...line.past, line.present], present: line.future[0], future: line.future.slice(1) };
+        }
+
+        """),
+    ("history/undoable.js", """
+        import { forward, timeline } from "./timeline.js";
+
+        /** A reducer that remembers. An action that changes nothing is no step to take back. */
+        export const undoable =
+          (reduce, first, most) =>
+          (line = timeline(first), action) => {
+            const next = reduce(line.present, action);
+            return next === line.present ? line : forward(line, next, most);
+          };
+
+        """),
+    ("index.d.ts", """
+        /** State that changes, and who has to know. */
+
+        export declare class Emitter<A extends readonly unknown[]> {
+          /** Calls `listener` until the function that this gives is called, or `signal` is aborted. */
+          on(listener: (...values: A) => void, signal?: AbortSignal): () => void;
+          emit(...values: A): void;
+        }
+
+        export interface Timeline<S> {
+          readonly past: readonly S[];
+          readonly present: S;
+          readonly future: readonly S[];
+        }
+        /** The same reducer with a memory of at most `most` steps. */
+        export declare function undoable<S, A>(reduce: (state: S, action: A) => S, first: S, most: number): (line: Timeline<S> | undefined, action: A) => Timeline<S>;
+        export declare function undo<S>(line: Timeline<S>): Timeline<S>;
+        export declare function redo<S>(line: Timeline<S>): Timeline<S>;
+
+        """),
+    ("index.js", """
+        export { Emitter } from "./emitter.js";
+        export { redo, undo } from "./history/undo.js";
+        export { undoable } from "./history/undoable.js";
+
+        """),
+]

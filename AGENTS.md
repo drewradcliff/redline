@@ -13,8 +13,8 @@ make repair-tools  # only when `redline doctor` says a tool's files were changed
 make test      # after each change
 make verify    # before finishing: check, lint, tests, build, end-to-end
 make check-typescript  # after changing src/typescript.blood or src/tap.blood: the workload with the pinned tools
-make check-project  # after changing src/project: types, tests and bundling of the generated project
-make calibrate      # after changing src/project: compares it with two real projects (downloads them once)
+make check-project  # after changing src/project: types, tests, bundling, and that all of its packages' code is used
+make calibrate      # after changing src/project: compares it with two real projects (downloads them once). It stops if the counts are not the recorded ones
 make count-scripts  # after changing what the tests load, calibration/loaded_scripts.py or its two .cjs programs: the counts, sizes and transformations alone, untimed
 make installed-baselines  # only to make or repeat the pins of the references' installed packages (downloads them twice)
 make held-out test-held-out  # after changing calibration/held_out.py or its pins: the held-out reference (downloads it once)
@@ -47,6 +47,7 @@ Redline is written in [Blood](https://blood-lang.org), which is pre-alpha and ch
 10. Never tune the generator to the held-out reference, Tailwind CSS. Until the generator meets part C of `docs/design-test-cost.md`, do not collect or look at what its tests cost: time, memory, coverage, initialization or module counts.
 11. Acceptance data comes only from the protocol in `docs/validation.md`, on an idle physical machine. Declare a change to it before measuring, publish every set, and never repeat a complete one because of its result.
 12. Repeat `make calibrate-errors` whenever a reference's commit or the TypeScript version changes.
+13. Record new counts of the generated project (`python3 calibration/calibrate.py accept-generated`) only for a deliberate, reviewed change of the generator, after checking the pinned tools and the build. The references' records have to stay exactly as they are.
 
 ## Safety rules
 

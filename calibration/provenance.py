@@ -28,7 +28,7 @@ COUNTING_UNSIZED = tuple(path for path in COUNTING if path not in ("calibration/
 # Every file of this repository that decides what is measured and how, for each kind of result.
 # "counts" are the counts alone, which are compared and shown but not written.
 MEASURING = {"calibration": PROGRAMS + CONFIGURATION + ("calibration/expected/generated.json",) + COUNTING, "known-errors": PROGRAMS + CONFIGURATION + ("calibration/known_errors.py",),
-             "counts": PROGRAMS + CONFIGURATION[:2] + COUNTING, "part-c-times": PROGRAMS + CONFIGURATION[:2] + COUNTING + ("validation/timing.py",)}
+             "counts": PROGRAMS + CONFIGURATION[:2] + ("calibration/expected/generated.json",) + COUNTING, "part-c-times": PROGRAMS + CONFIGURATION[:2] + COUNTING + ("validation/timing.py",)}
 # The rest is Redline itself.
 REDLINE = ("src", "package.blood", "Makefile", "scripts")
 BUILT_FROM = ("src", "package.blood", "Makefile")

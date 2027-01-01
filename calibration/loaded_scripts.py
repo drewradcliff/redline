@@ -59,8 +59,8 @@ TRANSFORMED = "node_modules/.vitest-cache"
 # published as it was observed and never compared, because it was not the same in every run of the same files.
 PROJECTS = {
     "element-web": {"runner": re.compile(r"vitest|@vitest/[^/]+|vite"), "environment": ("happy-dom", "jsdom"), "built": BUILT, "without_test": 1, "transformed_by": "vitest", "observed_only": ("executed_units", "functions_run")},
-    # Node.js's own runner is built in, and nothing simulates a browser yet.
-    "generated": {"runner": re.compile("(?!)"), "environment": (), "built": (), "without_test": 0, "transformed_by": "node", "observed_only": ()},
+    # Node.js's own runner is built in. One of the generated packages simulates the page.
+    "generated": {"runner": re.compile("(?!)"), "environment": ("page-kit",), "built": (), "without_test": 0, "transformed_by": "node", "observed_only": ()},
 }
 # (project, how its test files are chosen), in the order of a result. The first two are compared.
 SELECTIONS = (("element-web", "sha256"), ("generated", "sha256"), ("generated", "workload"))
@@ -89,6 +89,10 @@ NOTHING = "it has no test"
 SUMMARY = ("tests", "failed", "passed", "cancelled", "skipped", "todo", "topLevel", "suites")
 # Where Node.js removes types, and the functions that every text goes through there.
 TYPES, REMOVES = "node:internal/modules/typescript", ("stripTypeScriptModuleTypes", "processTypeScriptCode", "parseTypeScript")
+# V8's coverage can miss calls of a function that V8 has optimized. In processes that removed types from more
+# than about 400 modules, two of these three functions had fewer calls than the third, which had one for each
+# module. With these arguments all three agree again. An unknown one stops Node.js.
+EXACT_CALLS = ["--no-opt", "--no-maglev"]
 TYPESCRIPT = re.compile(r"\.[cm]?ts$")
 # Where Vite transforms a module, which it does only when it does not have the result already.
 VITE, TRANSFORMS = re.compile(r"(.*/)?node_modules/vite/dist/node/chunks/node\.js"), "loadAndTransform"
@@ -606,7 +610,7 @@ def related(files):
             break
         distance.update(dict.fromkeys(reached, step))
         step += 1
-    tests = [path for path in files if path.startswith("test/") and path != ENTRY_TEST]
+    tests = [path for path in files if path.startswith("test/") and path.endswith(".test.ts") and path != ENTRY_TEST]
     chosen = sorted(tests, key=lambda path: (0 if path == EDITED_TEST else distance.get(path, step), path))[:SAMPLE]
     require(h.paths_sha256(chosen) == v.SELECTIONS[SAMPLE][2], "the workload's test files are not the recorded ones")
     return chosen
@@ -745,11 +749,13 @@ def run_vitest(ref, home, files, work, extra, cases=None, start=None):
 
 
 def run_node(repo, files, work, extra, cases=None, start=None):
-    """The same for Node.js's runner. It says nothing about a case whose name does not match, so nobody knows
+    """The same for Node.js's runner, which passes EXACT_CALLS on to the process of each test file. Only the
+    coverage that is never timed gets them. The runner says nothing about a case whose name does not match, so nobody knows
     how many there were. And it reports each file as one test that passed, with the file's path as its name,
     just as it would report a case of that name. Only the summary of the file's own process tells them apart."""
     report = os.path.join(work, "outcomes.json")
-    status, text = (start or h.start)([h.NODE, "--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + ["--test-name-pattern=/%s/" % NO_CASE] * (cases is not None) + files, repo, work, extra=extra)
+    exact = EXACT_CALLS if start is None and "NODE_V8_COVERAGE" in extra else []
+    status, text = (start or h.start)([h.NODE] + exact + ["--test", "--test-reporter=file://" + urllib.parse.quote(NODE_REPORTER), "--test-reporter-destination=" + report] + ["--test-name-pattern=/%s/" % NO_CASE] * (cases is not None) + files, repo, work, extra=extra)
     said = read_report("generated", status, text, report)
     # Vitest's reporter has none, because it says what became of every case.
     summaries = said.pop("summaries")
@@ -1026,8 +1032,9 @@ def together_problem(run, transformed_by):
         return "the transformations contradict each other"
     if about["by_file"] is not None and (len(about["by_file"]) != SAMPLE or not all(about["by_file"]) or sum(about["by_file"]) != about["count"] or about["loads"] > about["count"]):
         return "the transformations of the test files do not add up"
-    # Node.js removes no types below node_modules. Vitest can be told to transform any package.
-    names = [name for name in COMPARED if transformed_by == "vitest" or name != "package"]
+    # Node.js removes no types below node_modules, where the simulated page is too. Vitest can be told to
+    # transform any package.
+    names = [name for name in COMPARED if transformed_by == "vitest" or name not in ("package", "environment")]
     times = sorted((n, scripts) for name in names for n, scripts in run["loaded_by"][name])
     if about["scripts"] > sum(scripts for _, scripts in times) or about["loads"] > sum(n * scripts for n, scripts in times):
         return "more was transformed and loaded than was loaded"

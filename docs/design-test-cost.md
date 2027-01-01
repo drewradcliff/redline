@@ -1,10 +1,12 @@
 # Design: tests that load what real tests load
 
-**Status: approved in review. Built are the [first step](#order-of-work), the held-out reference, and part of the second:** how many scripts the tests load, how big they are and what runs of them, before the first case and after it, what test files share and how often a module is transformed, with part C in evaluation mode, and the tool that will measure the CPU times. No time has been measured. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
+**Status: approved in review. Steps 1 to 3 of the [order of work](#order-of-work) are built, but for the times. Of step 4 there is [a candidate](#the-candidate), which does not meet part C.** No time has been measured, and part C is not enforced. Approved are heavier, meaningful dependencies that run, a test setup, and more imports at run time, with the pinned Node.js kept as the test runner. It answers the [open question](validation.md#what-is-left) of what the tests of the [TypeScript workload](design-typescript-workload.md) should cost.
 
 No limit or rule in force changes. All twelve [calibration limits](design-typescript-workload.md#what-must-match) stay and have to hold again.
 
 ## The finding
+
+*About the first generated project, before step 4. [Its detailed counts](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/docs/calibration.md#what-the-tests-load), and [every test file's](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/calibration/expected/scripts.json), are in the history.*
 
 Sixty generated test files use 15.0 s of CPU time. Sixty of element-web's use 78.1 s, [5.2 times as much](validation.md#2-is-the-mix-realistic-not-shown-and-partly-contradicted), and only 11% of that is running the cases. The rest is getting ready to run them. A first count with Node.js's V8 coverage, of the same 60 files of each, shows why:
 
@@ -43,6 +45,64 @@ A count can be reached by padding, and then it means nothing. So:
 | Copies | Two modules that are the same after their names are made alike |
 
 **If honest code does not reach the counts, the shortfall is reported and comes back for review.** It is not filled up.
+
+### The candidate
+
+Built as described here, and **not enough for part C.** Counted without timing, on 60 files of each project by SHA-256 ([all counts](calibration.md#what-the-tests-load)). Linked records were added in a second step, and the column before it is what [the commit before that step](#the-step-before) recorded:
+
+| Part C | First project | Before linked records | Candidate | element-web | Limit | |
+|---|---|---|---|---|---|---|
+| Own modules, median | 26 | 77 | 1,297 | 748 | factor of 1.5 | would fail, **now above** |
+| Own modules, 90th percentile | 48 | 727 | 1,298 | 767 | factor of 1.5 | would fail, **and would have passed before** |
+| Package scripts, median | 3 | 126 | 138 | 2,563 | factor of 1.5 | would fail |
+| Package scripts, 90th percentile | 3 | 126 | 138 | 2,586 | factor of 1.5 | would fail |
+| Loaded size of own modules, median | 161,789 | 484,681 | 8,824,134 | 6,309,040 | factor of 1.5 | **would pass** |
+| Loaded size of package scripts, median | 3,881 | 72,848 | 78,869 | 12,164,306 | factor of 1.5 | would fail |
+| Share of light tests | 59 of 60 | 33 of 60 | 14 of 60 | 10 of 60 | 10 points | **would pass** |
+| CPU time of 5 test files | | | | | factor of 1.5 | **missing evidence** |
+| CPU time of 15 test files | | | | | factor of 1.5 | **missing evidence** |
+| CPU time of 60 test files | | | | | factor of 1.5 | **missing evidence** |
+
+So two of the seven lines that can be judged would pass instead of one, but they are others. The ten calibration limits that need no timing [still hold](calibration.md#the-present-project).
+
+**What was built:**
+
+- **Nine packages with code that runs,** in 138 modules: `page-kit` simulates the page, `view-kit` renders, updates and cleans up, `route-kit` opens linked records, and the others hold data, stores, scheduling, validation, text and the tests' own helpers. The other 300 packages, of 309, are only read by the compiler.
+- **`test/setup/page.ts`** opens the page and cleans it after each case. It imports no module of the project. Tests without a view do not load it.
+- **A link is loaded where it is used.** A module that describes, reports or shows an item also shows what it is linked to, so it imports a function of each of those modules. Other modules keep `import type` for their later links, but for services.
+- **People can open what an item is linked to,** go on from there, and go back and forward. An address that leads nowhere says so, also when the last link is gone. A card shows this, and every service has a page that leads on, with or without a card of its own.
+
+**Why it misses part C:**
+
+- **Own modules: nearly every test loads all services.** The 680 services form one import cycle. Each one's page needs the modules it is linked to at run time, so whoever reaches one service loads all 680, and 617 shared modules with them. 46 of the 60 files do, which are those about services and features. The other 14 are about shared data and load at most 54. **Nothing lies in between.** In element-web 14 of 60 load between 100 and 700.
+- **Packages.** Nine libraries written for this project are not the hundreds that an application installs. Nothing was added to fill the gap. The number of scripts and the amount of code are two different shortfalls:
+
+  | Median of a test file | Candidate | At least, for the limit | |
+  |---|---|---|---|
+  | Package scripts | 138 | 1,709 | 12.4 times as many |
+  | Their loaded size | 78,869 | 8,109,538 | 103 times as much |
+
+  The 90th percentile needs 1,724 scripts.
+
+**What the service pages are worth, and what they cost.** Without them, a service that has no card would be a dead end, and 463 of the 680 have none. So people can go on from each, and the tests follow such links. The price is the cycle above, which is loaded at once because ordinary imports are. Loading a page only when somebody opens it would avoid that, but would make opening a record asynchronous, which was not wanted here. Review chose to keep the pages and report the overshoot.
+
+**What still leads nowhere:** features and shared data without a card have no page of their own. They can be opened, but not followed further. Of the 208 links that go from a feature with a card to another feature, 146 end at one like that.
+
+**Recommendation: keep this a draft, and do not enforce part C or time it for acceptance yet.** The counts come first, and five of seven miss. Two things need a decision, and neither should be settled by adjusting the generator until the numbers fit:
+
+1. **Whether one cycle that is loaded as a whole stands for an application.** It resembles element-web's [in the compiler's view](calibration.md#the-present-project), but not in what a test loads.
+2. **Whether the gap in packages can be closed at all** with code that does something. Honest additions have moved it from 126 to 138 of at least 1,709. If not, the claim has to change: either part C's package lines are reviewed for what they are meant to protect, or the [fallback](#not-chosen) applies, and results say what their tests do not stand for.
+
+#### The step before
+
+Commit `4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4` has the project before linked records, `3b5136fdd378f9cc3d32a54708f9649395442b98`, and everything recorded about it: [what its tests load](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/docs/calibration.md#what-the-tests-load), [every test file's row](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/calibration/expected/scripts.json), [its compiler counts](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/calibration/expected/generated.json) and [its selections](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/docs/design-typescript-workload.md#which-tests-are-related). To make that project again, or count it, check out that commit and use its own tools:
+
+```sh
+git show 4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4:calibration/expected/scripts.json    # only to read it
+make setup tools count-scripts    # in a checkout of that commit
+```
+
+**The 60 files by SHA-256 are the same ones in both,** and so are the paths of all 401 test files. The workload's own 60 are not: 37 are in both, because more files load the edited module.
 
 ## What is counted
 
@@ -151,11 +211,11 @@ The [origin of exploratory data](validation.md#where-a-new-result-comes-from) is
 
 ### Evaluation mode first
 
-The present project fails part C, and `main` must not have a calibration that always fails. So part C arrives **in evaluation mode:**
+The generated project fails part C, and `main` must not have a calibration that always fails. So part C arrives **in evaluation mode:**
 
 - `make calibrate` works it out, prints each line as "would pass" or "would fail", and writes it to the result with `"enforced": false`. Its exit status depends on the twelve old limits only.
 - CI requires the exact counts, which are the same everywhere, and never the times. What element-web's tests execute [is not the same in every run](calibration.md#what-is-not-the-same-in-every-run), so it is published and not required. No limit uses it.
-- **The pull request that makes the tests heavier turns enforcement on,** when all of part C is met and reviewed. Tests cover both modes. Turning it off again needs review, like any limit.
+- **The pull request that makes the tests heavier turns enforcement on,** when all of part C is met and reviewed. [The candidate](#the-candidate) does not meet it, so it turns nothing on. Tests cover both modes. Turning it off again needs review, like any limit.
 
 ## The trial
 
@@ -208,20 +268,21 @@ Neither number is what a real project's structure gives. There, a change is test
 
 ## Everything that has to be worked out again
 
-More imports at run time change which tests load the edited module, so nothing known about the selections carries over:
+More imports at run time change which tests load the edited module, so nothing known about the selections carried over. All of it was worked out again for [the candidate](#the-candidate), without timing:
 
-| | Today | Where it is recorded |
-|---|---|---|
-| Test files that load the edited module | 85, and the entry-point test | `scripts/typescript.sh`, `validate.py`, documents |
-| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | `make validation-coverage`, documents |
-| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | Worked out in `src/typescript.blood`; digests in `validate.py` |
-| Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | The same |
-| Errors after the type change, search matches, failing cases | 18, 33 and 8 | `src/typescript.blood` |
-| Project commit, packages digest, bundle digest | | `src/project/project.blood`, `src/typescript.blood`, `validate.py` |
-| Compiler counts and import graph | | `calibration/expected` |
+| | First project | Before linked records | Candidate | Where it is recorded |
+|---|---|---|---|---|
+| Test files that load the edited module | 85, and the entry-point test | 245, and the same | 296, and the same | `scripts/typescript.sh`, `validate.py`, documents |
+| Test files that fail with the defect | Not recorded | 4 | 4, at positions 1, 3, 4 and 14 | Worked out for this table with the whole suite |
+| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | 4, at the same positions | 6, at positions 1 to 5 and 14 | `validation/costs.py`, documents. `make validation-coverage` requires exactly these files and positions |
+| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | All new, but for the first file | The same | Worked out in `src/typescript.blood`; digests in `validate.py` |
+| Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | 34 / 202 / 485 / 1,347 / 8,485, of 8,486 | 30 / 187 / 443 / 1,505 / 9,311, of 9,312 | The same |
+| Errors after the type change, search matches, failing cases | 18, 33 and 8 | 17, 32 and 4 | 17, 32 and 3 | `src/typescript.blood` |
+| Project commit, packages digest, bundle digest | | New | New | `src/project/project.blood`, `src/typescript.blood`, `validate.py` |
+| Compiler counts and import graph | | New | New | `calibration/expected` |
 
-- **Rule 2 is applied to the new positions.** If the last test file that calls the edited module comes after position 15, 15 is out as well.
-- Coverage is run again on all three platforms, and has to agree.
+- **Rule 2 is applied to the new positions.** If the last test file that calls the edited module comes after position 15, 15 is out as well. **It comes at position 14, so rule 2 does not rule out 15,** but only just: it was at 8 before linked records. Rules 1 and 3 need times.
+- Coverage is run again on all three platforms, and has to agree. So far the present one ran on macOS ARM64 only.
 - The three sets of 2026-12-26 stay published. They describe the light tests, and the tool does not compare them with anything newer.
 
 ## 400 files, and the ThinkPad
@@ -247,9 +308,9 @@ A mix set there might take many hours, or not be possible with 8 GB. So one pilo
 Each is a pull request of its own and waits for review.
 
 1. **The held-out reference:** pinned, installed and shown to pass on all three platforms, without timing. [Built](calibration.md#the-held-out-reference).
-2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The present project has to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the present project would fail. Also built: [the tool for the CPU times](calibration.md#the-cpu-time-of-the-tests), tested with stand-ins only. **Still missing:** every time, which needs an approved session, and the separate diagnostics of memory and initialization. Part C calls its three lines about CPU time "missing evidence" until then.
-3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results called a reduced-power mode. [Built](validation.md#what-changed-with-the-third-schema), and tested with made-up files only.
-4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced.
+2. **Counting, and part C in evaluation mode,** with the origin of the data recorded. The first project had to show "would fail". Built so far: the record of origin, for [`costs.py`](validation.md#where-a-new-result-comes-from) and for [the calibration](calibration.md#where-a-result-comes-from), [the number of scripts and evaluations, their size and what runs of them](calibration.md#what-the-tests-load) for each test file, the same [before the first case](calibration.md#before-the-first-case), and what test files [share](calibration.md#what-test-files-share) and [how often a module is transformed](calibration.md#transformations). By these counts the first project would fail. Also built: [the tool for the CPU times](calibration.md#the-cpu-time-of-the-tests), tested with stand-ins only. **Still missing:** every time, which needs an approved session, and the separate diagnostics of memory and initialization. Part C calls its three lines about CPU time "missing evidence" until then.
+3. **Redline's reading of power on Linux:** the source, and `powersave` under `intel_pstate`, which results called a reduced-power mode. [Built](validation.md#what-changed-with-each-schema), and tested with made-up files only.
+4. **The generator:** packages, setup file and imports, with everything [worked out again](#everything-that-has-to-be-worked-out-again), all twelve old limits and part C, which is then enforced. **[A candidate](#the-candidate) is built and stays a draft.** Open: the decision about its shortfall, `make calibrate` on an idle physical Mac for the two of the twelve limits that are about cost, [the session](#how-the-times-are-measured) for part C's three times, which includes approving [the cold cache](calibration.md#what-a-session-does), processes that leave their group on macOS [unseen](calibration.md#what-a-session-cannot-show), and the separate diagnostics of memory and initialization.
 5. **The time limit for 400 files, the pilot, and the protocol declared again** for the new source. Only then the sets on both machines.
 
 ## Not chosen

@@ -53,36 +53,36 @@ This changes the result format, so the schema becomes `redline.result/2`, with `
 
 ### The edit
 
-`src/typescript.blood`. The agent changes `costOfImportedAlbum` in `src/shared/album/imported-album.ts`, which the generator already makes. **The calibrated project did not change.**
+`src/typescript.blood`. The agent changes `costOfImportedAlbum` in `src/shared/album/imported-album.ts`, which the generator makes.
 
 | Step | Change | Effect |
 |---|---|---|
-| `change-type` | Adds a required parameter, `tagWeight: number`, and multiplies the number of tags by it | 18 errors in 15 files, all TS2554: `Expected 3 arguments, but got 2.` or `1.` |
+| `change-type` | Adds a required parameter, `tagWeight: number`, and multiplies the number of tags by it | 17 errors in 15 files, all TS2554: `Expected 3 arguments, but got 2.` or `1.` |
 | `fix-type` | Makes it optional: `tagWeight = 0` | No errors. But existing calls now ignore tags |
 | `fix-logic` | `tagWeight = 1` | Existing calls give their old results |
 
-- **Why this module:** 16 files import it, and 86 of the 401 test files load it when they run, enough for the comparisons with 1 to 60 test files. Only two other modules with a test of their own and 6 to 40 importers reach 60 test files. The 400-file run goes [beyond the related tests](#which-tests-are-related).
-- **The logic defect is real.** The module's own test has 44 cases, and 8 of them fail after `fix-type`. `make check-typescript` also shows this without Redline.
-- **The 18 errors are stored in the source,** and the output must match them byte for byte. Three runs with the default four checkers and one with `--singleThreaded` printed the same.
-- **The search must print 33 exact lines,** worked out from the generated files without Git.
+- **Why this module:** 22 source files import it, 18 of them as a value, and 5 test files import it too. 297 of the 401 test files load it when they run, enough for the comparisons with 1 to 60 test files. *It was chosen in the first generated project,* where only two other modules with a test of their own and 6 to 40 importers reached 60 test files. That is no longer so, and the choice was not made again. The 400-file run goes [beyond the related tests](#which-tests-are-related).
+- **The logic defect is real.** The module's own test has 30 cases, and 3 of them fail after `fix-type`. `make check-typescript` also shows this without Redline.
+- **The 17 errors are stored in the source,** and the output must match them byte for byte. With the first generated project, three runs with the default four checkers and one with `--singleThreaded` printed the same.
+- **The search must print 32 exact lines,** worked out from the generated files without Git.
 
 After each edit the file must hold exactly the expected text, and Git must report no other change. After the last iteration the repository and the packages must still have their IDs.
 
 ### Test outcomes
 
-Node.js prints its report as TAP, and `src/tap.blood` accepts only the exact form Node.js 24 gives. Every suite and case must be there once, in order, with its expected outcome. The expected names come from the generated source, not from a run. The 8 failures are stored in the source, each with its kind of error, the comparison that failed, and what it expected and got. So a missing, repeated, skipped, unfinished or canceled test fails the step, and so does a test that fails for another reason. Durations, file locations and stack traces are ignored, because they vary.
+Node.js prints its report as TAP, and `src/tap.blood` accepts only the exact form Node.js 24 gives. Every suite and case must be there once, in order, with its expected outcome. The expected names come from the generated source, not from a run. The 3 failures are stored in the source, each with its kind of error, the comparison that failed, and what it expected and got. So a missing, repeated, skipped, unfinished or canceled test fails the step, and so does a test that fails for another reason. Durations, file locations and stack traces are ignored, because they vary.
 
 ### Which tests are related
 
-Redline follows the `import` and `export … from` lines of the generated source, without `import type`, which is gone when the code runs. A test file is related when they lead from it to the edited module. The order is the module's own test, then the fewest imports in between, then the path. **A selection is the first N, so each one contains the smaller ones.**
+Redline follows the `import` and `export … from` lines of the generated source, without `import type`, which is gone when the code runs. A test file is related when they lead from it to the edited module. What prepares the tests, `test/setup/page.ts`, is no test file and never selected. The order is the module's own test, then the fewest imports in between, then the path. **A selection is the first N, so each one contains the smaller ones.**
 
-- **85 test files about modules are related,** and so is `test/main.test.ts`, which tests the entry point and is never selected. `make check-typescript` makes the module write down who loads it, runs all 401 files with the pinned Node.js, and requires exactly these 86.
-- **Loading is not testing.** Only 4 of the 85 call a function of the edited module, and only those 4 fail while the defect is there. They are at positions 1, 2, 3 and 8. The others load the module as part of a larger one, as an agent running "everything that depends on this file" would.
-- **400 is every test file about a module:** the 85, then the other 315 by path. It is not the whole suite, which has 401.
+- **296 test files about modules are related,** and so is `test/main.test.ts`, which tests the entry point and is never selected. `make check-typescript` makes the module write down who loads it, runs all 401 files with the pinned Node.js, and requires exactly these 297.
+- **Loading is not testing.** Only 6 of the 296 call a function of the edited module. They are at positions 1 to 5 and 14. 4 of them fail while the defect is there, at 1, 3, 4 and 14. The other two only make an item and open it. The others load the module as part of a larger one, as an agent running "everything that depends on this file" would.
+- **400 is every test file about a module:** the 296, then the other 104 by path. It is not the whole suite, which has 401.
 
 | Files | 1 | 5 | 15 | 60 | 400 |
 |---|---|---|---|---|---|
-| Cases | 44 | 159 | 473 | 1,434 | 7,791 |
+| Cases | 30 | 187 | 443 | 1,505 | 9,311 |
 
 60 is the default only so that there is one. For investigation, `REDLINE_DEV_TEST_FILES` accepts these five numbers and no others. It is not an option of `redline run`, and it will go when the number is decided. The result records the number of files and cases, every path, and a digest of the paths.
 
@@ -292,16 +292,16 @@ Bold is outside a limit. **The last trial met all twelve limits:** 3 / 11 / 33 i
 
 ### The generator
 
-`src/project/`, in Blood, with a fixed seed. **It meets all twelve limits:** see [the results](calibration.md#the-limits), and [where it still differs](calibration.md#remaining-differences).
+`src/project/`, in Blood, with a fixed seed. **The first project that it made met all twelve limits:** see [the results](calibration.md#the-limits), and [where it still differed](calibration.md#remaining-differences). The present one, whose tests load more, [meets the ten that need no timing](calibration.md#the-present-project).
 
-1. **Packages:** 300, a few large and most small, importing one another. Most are declarations, with plain and generic types; six are TypeScript source. Three small libraries, for data, views and tests, also have the JavaScript that the project runs. They are in `node_modules` **next to** the repository and its worktrees, where both TypeScript and Node find them. So no worktree has to copy or install them, which stays the subject of milestone 2.2.
+1. **Packages:** 309. The compiler alone reads 300, a few large and most small, importing one another. Most are declarations, with plain and generic types; six are TypeScript source. The other nine are libraries that also have the JavaScript that the project and its tests run: a simulated page, a view library, a store, a scheduler, validation, text, data, addresses and a history for linked records, and helpers for tests ([why](design-test-cost.md#the-candidate)). They are in `node_modules` **next to** the repository and its worktrees, where both TypeScript and Node find them. So no worktree has to copy or install them, which stays the subject of milestone 2.2.
 2. **Import graph first, then code.** 35% of modules are a foundation, 34% form one import cycle, and the rest are features that use both. The number of imports per module follows element-web's measured distribution. No code or name from a reference is used.
-3. **Every module is about one kind of item,** such as an archived invoice, and has some of eleven operations for it: checking input, grouping, sorting, a store, a state reducer, loading, selecting, reporting, showing it in a view.
-4. **Tests check values** that the generator works out itself, so they fail if an operation is wrong. They are type-checked too, as in both references.
+3. **Every module is about one kind of item,** such as an archived invoice, and has some of twelve operations for it: checking input, grouping, sorting, a store, a state reducer, loading, selecting, reporting, showing it in a view, filling in a form. A person can open what an item is linked to and go back. Every service leads on from there, and so does everything else with a view of its items.
+4. **Tests check values** that the generator works out itself, so they fail if an operation is wrong. Tests of views show them on the simulated page, use them and look at the result. They are type-checked too, as in both references.
 5. **An entry point** imports every feature, for the bundling step.
 6. **Two IDs identify it:** the commit for the repository, and a digest for the packages, which are outside Git. The generator recomputes both from what is on disk.
 
-`make check-project` type-checks it, packages included, runs every test in a Git worktree, and bundles and runs it. It requires exactly 7,792 tests, all passing, in 401 suites, with none skipped, cancelled or left to do. Then it does all of this again for a caller whose environment points Git at an unrelated repository, which must stay unchanged. CI does this on all three platforms and requires the same IDs, compiler counts and import graph.
+`make check-project` type-checks it, packages included, runs every test in a Git worktree, and bundles and runs it. It requires exactly 9,312 tests, all passing, in 401 suites, with none skipped, cancelled or left to do. Then it does all of this again for a caller whose environment points Git at an unrelated repository, which must stay unchanged. Last, `scripts/project_checks.sh` requires that [the packages' code does something](design-test-cost.md#dependencies-have-to-do-something): no import of a value that nothing uses, a function of every package module that runs in the whole suite, no two package modules that are the same but for their names, and a failing test for each of 30 wrong results. CI does all this on all three platforms and requires the same IDs, compiler counts and import graph.
 
 Changing the generator needs new IDs and a new calibration.
 

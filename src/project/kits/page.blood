@@ -1,0 +1,1191 @@
+/// A page without a browser: elements, attributes, selectors, events, HTML and the focus. The tests' setup
+/// file opens it.
+namespace redline.project.kits.page
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 41] = [
+    ("attributes/attribute-map.js", """
+        /** An element's attributes, in the order they were set. Their names have no upper case. */
+        export class AttributeMap {
+          #values = new Map();
+          #changed;
+
+          /** `changed` is told the name of each attribute that changes, and what it was. */
+          constructor(changed) {
+            this.#changed = changed;
+          }
+
+          get(name) {
+            return this.#values.get(name.toLowerCase()) ?? null;
+          }
+
+          set(name, value) {
+            const before = this.get(name);
+            this.#values.set(name.toLowerCase(), value);
+            if (before !== value) this.#changed(name.toLowerCase(), before);
+          }
+
+          remove(name) {
+            const before = this.get(name);
+            if (this.#values.delete(name.toLowerCase())) this.#changed(name.toLowerCase(), before);
+          }
+
+          [Symbol.iterator]() {
+            return this.#values.entries();
+          }
+        }
+
+        """),
+    ("attributes/reflect.js", """
+        function define(kind, names, read, write) {
+          for (const [property, attribute] of Object.entries(names)) {
+            Object.defineProperty(kind.prototype, property, {
+              configurable: true,
+              get() {
+                return read(this, attribute);
+              },
+              set(value) {
+                write(this, attribute, value);
+              },
+            });
+          }
+        }
+
+        /** Properties that are an attribute's text, and empty without one: `{ property: attribute }`. */
+        export function reflectText(kind, names) {
+          define(
+            kind,
+            names,
+            (element, name) => element.getAttribute(name) ?? "",
+            (element, name, value) => element.setAttribute(name, value),
+          );
+        }
+
+        /** Properties that say whether an attribute is there at all. */
+        export function reflectFlag(kind, names) {
+          define(
+            kind,
+            names,
+            (element, name) => element.hasAttribute(name),
+            (element, name, value) => (value ? element.setAttribute(name, "") : element.removeAttribute(name)),
+          );
+        }
+
+        """),
+    ("attributes/token-list.js", """
+        /** An attribute that is a list of words, such as `class`. */
+        export class TokenList {
+          #attributes;
+          #name;
+
+          constructor(attributes, name) {
+            this.#attributes = attributes;
+            this.#name = name;
+          }
+
+          contains(word) {
+            return (this.#attributes.get(this.#name) ?? "").split(/\\s+/).includes(word);
+          }
+        }
+
+        """),
+    ("dom/document-fragment.js", """
+        import { Node } from "./node.js";
+
+        /** Holds nodes that belong together until they are put somewhere. */
+        export class DocumentFragment extends Node {
+          get isFragment() {
+            return true;
+          }
+        }
+
+        """),
+    ("dom/document.js", """
+        import { classFor } from "../elements/registry.js";
+        import { leaveFocus } from "../focus/move-focus.js";
+        import { search } from "../selectors/search.js";
+        import { DocumentFragment } from "./document-fragment.js";
+        import { Node } from "./node.js";
+        import { Text } from "./text.js";
+
+        /** The whole page. It makes every node that is in it. */
+        export class Document extends Node {
+          /** What has the focus. Without anything it is the body, as in a browser. */
+          focused = null;
+
+          constructor() {
+            super(null);
+            this.ownerDocument = this;
+            this.documentElement = this.appendChild(this.createElement("html"));
+            this.body = this.documentElement.appendChild(this.createElement("body"));
+          }
+
+          createElement(name) {
+            const localName = name.toLowerCase();
+            return new (classFor(localName))(this, localName);
+          }
+
+          createTextNode(data) {
+            return new Text(this, String(data));
+          }
+
+          createDocumentFragment() {
+            return new DocumentFragment(this);
+          }
+
+          get activeElement() {
+            return this.focused ?? this.body;
+          }
+
+          getElementById(id) {
+            return search(this, `[id="$${id}"]`, 1)[0] ?? null;
+          }
+
+          querySelector(selector) {
+            return search(this, selector, 1)[0] ?? null;
+          }
+
+          querySelectorAll(selector) {
+            return search(this, selector);
+          }
+
+          /** Called for each node that was taken out of `parent`. */
+          afterRemoval(node) {
+            leaveFocus(this, node);
+          }
+        }
+
+        """),
+    ("dom/element.js", """
+        import { AttributeMap } from "../attributes/attribute-map.js";
+        import { reflectText } from "../attributes/reflect.js";
+        import { TokenList } from "../attributes/token-list.js";
+        import { parse } from "../markup/parse.js";
+        import { inside } from "../markup/serialize.js";
+        import { report } from "../observe/records.js";
+        import { matches } from "../selectors/match.js";
+        import { search } from "../selectors/search.js";
+        import { Node } from "./node.js";
+
+        /** A node with a name and attributes. */
+        export class Element extends Node {
+          attributes = new AttributeMap((attributeName, oldValue) => report({ type: "attributes", target: this, attributeName, oldValue, addedNodes: [], removedNodes: [] }));
+          classList = new TokenList(this.attributes, "class");
+
+          constructor(ownerDocument, localName) {
+            super(ownerDocument);
+            this.localName = localName;
+          }
+
+          get children() {
+            return this.childNodes.filter((child) => child instanceof Element);
+          }
+
+          get parentElement() {
+            return this.parentNode instanceof Element ? this.parentNode : null;
+          }
+
+          get previousElementSibling() {
+            const around = this.parentElement?.children ?? [];
+            return around[around.indexOf(this) - 1] ?? null;
+          }
+
+          getAttribute(name) {
+            return this.attributes.get(name);
+          }
+
+          setAttribute(name, value) {
+            this.attributes.set(name, String(value));
+          }
+
+          hasAttribute(name) {
+            return this.attributes.get(name) !== null;
+          }
+
+          removeAttribute(name) {
+            this.attributes.remove(name);
+          }
+
+          matches(selector) {
+            return matches(this, selector);
+          }
+
+          /** The nearest that matches: this one or something around it. */
+          closest(selector) {
+            for (let at = this; at; at = at.parentElement) if (at.matches(selector)) return at;
+            return null;
+          }
+
+          querySelectorAll(selector) {
+            return search(this, selector);
+          }
+
+          get innerHTML() {
+            return inside(this);
+          }
+
+          set innerHTML(html) {
+            this.replaceChildren(parse(this.ownerDocument, html));
+          }
+        }
+        reflectText(Element, { id: "id", className: "class" });
+
+        """),
+    ("dom/html-element.js", """
+        import { reflectFlag } from "../attributes/reflect.js";
+        import { MouseEvent } from "../events/user-events.js";
+        import { moveFocus } from "../focus/move-focus.js";
+        import { canHaveFocus } from "../focus/tab-order.js";
+        import { Element } from "./element.js";
+
+        /** What every element of a page has, whatever it is for. */
+        export class HTMLElement extends Element {
+          /** -1 when only a program, and not a person with a keyboard, can give it the focus. */
+          get tabIndex() {
+            const index = Number.parseInt(this.getAttribute("tabindex") ?? "", 10);
+            return Number.isNaN(index) ? (canHaveFocus(this) ? 0 : -1) : index;
+          }
+
+          focus() {
+            if (canHaveFocus(this)) moveFocus(this.ownerDocument, this);
+          }
+
+          blur() {
+            if (this.ownerDocument.activeElement === this) moveFocus(this.ownerDocument, null);
+          }
+
+          click() {
+            if (!this.disabled) this.dispatchEvent(new MouseEvent("click"));
+          }
+        }
+        reflectFlag(HTMLElement, { hidden: "hidden" });
+
+        """),
+    ("dom/node.js", """
+        import { EventTarget } from "../events/event-target.js";
+        import { report } from "../observe/records.js";
+
+        /** A part of the page: it has a place in the tree, and can have others inside of it. */
+        export class Node extends EventTarget {
+          childNodes = [];
+          parentNode = null;
+
+          constructor(ownerDocument) {
+            super();
+            this.ownerDocument = ownerDocument;
+          }
+
+          get eventParent() {
+            return this.parentNode;
+          }
+
+          get nextSibling() {
+            const around = this.parentNode?.childNodes ?? [];
+            return around[around.indexOf(this) + 1] ?? null;
+          }
+
+          /** Whether it is in the page, and not only made. */
+          get isConnected() {
+            return this.ownerDocument.contains(this);
+          }
+
+          contains(other) {
+            for (let at = other; at; at = at.parentNode) if (at === this) return true;
+            return false;
+          }
+
+          /** Puts `node` before `before`, or at the end. It leaves the place where it was. A fragment stays
+           *  empty behind, because only what is in it moves. */
+          insertBefore(node, before) {
+            if (node.contains(this)) throw new Error("a node cannot be put inside of itself");
+            if (before && before.parentNode !== this) throw new Error("the place is not in this node");
+            const moved = node.isFragment ? [...node.childNodes] : [node];
+            for (const one of moved) {
+              one.remove();
+              this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, one);
+              one.parentNode = this;
+            }
+            report({ type: "childList", target: this, addedNodes: moved, removedNodes: [] });
+            return node;
+          }
+
+          appendChild(node) {
+            return this.insertBefore(node, null);
+          }
+
+          remove() {
+            const parent = this.parentNode;
+            if (!parent) return;
+            parent.childNodes.splice(parent.childNodes.indexOf(this), 1);
+            this.parentNode = null;
+            this.ownerDocument.afterRemoval(this, parent);
+            report({ type: "childList", target: parent, addedNodes: [], removedNodes: [this] });
+          }
+
+          get textContent() {
+            return this.childNodes.map((child) => child.textContent).join("");
+          }
+
+          /** Adds nodes at the end. Plain text becomes a node of its own. */
+          append(...nodes) {
+            for (const node of nodes) this.appendChild(typeof node === "string" ? this.ownerDocument.createTextNode(node) : node);
+          }
+
+          replaceChildren(...nodes) {
+            for (const child of [...this.childNodes]) child.remove();
+            this.append(...nodes);
+          }
+        }
+
+        """),
+    ("dom/text.js", """
+        import { report } from "../observe/records.js";
+        import { Node } from "./node.js";
+
+        /** Some text. It has nothing inside of it. */
+        export class Text extends Node {
+          #data;
+
+          constructor(ownerDocument, data) {
+            super(ownerDocument);
+            this.#data = data;
+          }
+
+          get data() {
+            return this.#data;
+          }
+
+          set data(text) {
+            this.#data = text;
+            report({ type: "characterData", target: this, addedNodes: [], removedNodes: [] });
+          }
+
+          get textContent() {
+            return this.#data;
+          }
+        }
+
+        """),
+    ("elements/button.js", """
+        import { FormControl } from "./form-control.js";
+        import { define } from "./registry.js";
+
+        export class HTMLButtonElement extends FormControl {
+          get type() {
+            const said = this.getAttribute("type");
+            return said === "button" || said === "reset" ? said : "submit";
+          }
+
+          /** What a click does to the form around it. */
+          afterClick() {
+            if (this.type === "reset") this.form?.reset();
+            else if (this.type === "submit") this.form?.requestSubmit(this);
+          }
+        }
+        define(HTMLButtonElement, "button");
+
+        """),
+    ("elements/details.js", """
+        import { reflectFlag } from "../attributes/reflect.js";
+        import { HTMLElement } from "../dom/html-element.js";
+        import { Event } from "../events/event.js";
+        import { define } from "./registry.js";
+
+        /** Something that is only shown when a person asks for it. */
+        export class HTMLDetailsElement extends HTMLElement {
+          toggle() {
+            this.open = !this.open;
+            this.dispatchEvent(new Event("toggle"));
+          }
+        }
+        reflectFlag(HTMLDetailsElement, { open: "open" });
+        define(HTMLDetailsElement, "details");
+
+        /** The line that is always shown, and opens and closes the rest. */
+        export class HTMLSummaryElement extends HTMLElement {
+          afterClick() {
+            if (this.matches("details > summary:first-child")) this.parentElement.toggle();
+          }
+        }
+        define(HTMLSummaryElement, "summary");
+
+        """),
+    ("elements/form-control.js", """
+        import { reflectFlag, reflectText } from "../attributes/reflect.js";
+        import { HTMLElement } from "../dom/html-element.js";
+
+        /** What a person can fill in or press. */
+        export class FormControl extends HTMLElement {
+          /** The form it belongs to, which is the one around it. */
+          get form() {
+            return this.closest("form");
+          }
+
+          /** The labels that are about it. */
+          get labels() {
+            return this.ownerDocument.querySelectorAll("label").filter((label) => label.control === this);
+          }
+        }
+        reflectText(FormControl, { name: "name" });
+        reflectFlag(FormControl, { disabled: "disabled" });
+
+        """),
+    ("elements/form.js", """
+        import { HTMLElement } from "../dom/html-element.js";
+        import { SubmitEvent } from "../events/user-events.js";
+        import { define } from "./registry.js";
+
+        export class HTMLFormElement extends HTMLElement {
+          /** Its fields and buttons, in the order of the page. */
+          get elements() {
+            return this.querySelectorAll("button, input, select, textarea");
+          }
+
+          /** What a press of its button does. There is nowhere to send it to, so listeners have to do something. */
+          requestSubmit(submitter = null) {
+            this.dispatchEvent(new SubmitEvent("submit", { submitter }));
+          }
+
+          reset() {
+            for (const control of this.elements) control.reset?.();
+          }
+        }
+        define(HTMLFormElement, "form");
+
+        """),
+    ("elements/input.js", """
+        import { InputEvent } from "../events/user-events.js";
+        import { Event } from "../events/event.js";
+        import { FormControl } from "./form-control.js";
+        import { define } from "./registry.js";
+
+        /** A field of one line, or a box to tick. The attributes hold what it has at first and after a reset. */
+        export class HTMLInputElement extends FormControl {
+          #value = null;
+          #checked = null;
+
+          get type() {
+            return this.getAttribute("type") ?? "text";
+          }
+
+          get value() {
+            return this.#value ?? this.getAttribute("value") ?? "";
+          }
+
+          set value(text) {
+            this.#value = String(text);
+          }
+
+          get checked() {
+            return this.#checked ?? this.hasAttribute("checked");
+          }
+
+          set checked(on) {
+            this.#checked = Boolean(on);
+          }
+
+          reset() {
+            this.#value = null;
+            this.#checked = null;
+          }
+
+          /** A box is ticked, or no longer. */
+          afterClick() {
+            if (this.type !== "checkbox") return;
+            this.checked = !this.checked;
+            this.dispatchEvent(new InputEvent("input"));
+            this.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+        define(HTMLInputElement, "input");
+
+        """),
+    ("elements/label.js", """
+        import { reflectText } from "../attributes/reflect.js";
+        import { HTMLElement } from "../dom/html-element.js";
+        import { define } from "./registry.js";
+
+        /** Says what a field is for. */
+        export class HTMLLabelElement extends HTMLElement {
+          /** The field that it names by its ID. */
+          get control() {
+            return this.ownerDocument.getElementById(this.htmlFor);
+          }
+
+          /** A click on the text is one on the field. */
+          afterClick() {
+            this.control?.focus();
+            this.control?.click();
+          }
+        }
+        reflectText(HTMLLabelElement, { htmlFor: "for" });
+        define(HTMLLabelElement, "label");
+
+        """),
+    ("elements/option.js", """
+        import { HTMLElement } from "../dom/html-element.js";
+        import { define } from "./registry.js";
+
+        /** One of the choices of a `select`. */
+        export class HTMLOptionElement extends HTMLElement {
+          #selected = null;
+
+          get text() {
+            return this.textContent.trim().replace(/\\s+/g, " ");
+          }
+
+          /** What a form sends for it: its text, unless it says something else. */
+          get value() {
+            return this.getAttribute("value") ?? this.text;
+          }
+
+          get selected() {
+            return this.#selected ?? this.hasAttribute("selected");
+          }
+
+          set selected(on) {
+            this.#selected = on;
+          }
+
+          reset() {
+            this.#selected = null;
+          }
+        }
+        define(HTMLOptionElement, "option");
+
+        """),
+    ("elements/registry.js", """
+        /** The class of each element that does more than others, by its name. Each such module adds its own, so
+         *  that none has to know the others. */
+        const classes = new Map();
+        let usual;
+
+        export function define(kind, ...names) {
+          for (const name of names) classes.set(name, kind);
+        }
+
+        /** What an element without a class of its own is. */
+        export function defineUsual(kind) {
+          usual = kind;
+        }
+
+        export function classFor(name) {
+          return classes.get(name) ?? usual;
+        }
+
+        """),
+    ("elements/select.js", """
+        import { FormControl } from "./form-control.js";
+        import { define } from "./registry.js";
+
+        /** A list of which one is chosen. */
+        export class HTMLSelectElement extends FormControl {
+          get options() {
+            return this.querySelectorAll("option");
+          }
+
+          /** The last that says it is chosen. Without one it is the first, because a list is never empty-handed. */
+          get selectedIndex() {
+            const { options } = this;
+            const last = options.findLastIndex((option) => option.selected);
+            return last >= 0 ? last : options.length > 0 ? 0 : -1;
+          }
+
+          get value() {
+            return this.options[this.selectedIndex]?.value ?? "";
+          }
+
+          set value(wanted) {
+            for (const option of this.options) option.selected = option.value === String(wanted);
+          }
+
+          reset() {
+            for (const option of this.options) option.reset();
+          }
+        }
+        define(HTMLSelectElement, "select");
+
+        """),
+    ("elements/table.js", """
+        import { HTMLElement } from "../dom/html-element.js";
+        import { define } from "./registry.js";
+
+        export class HTMLTableElement extends HTMLElement {
+          /** Its own rows, and not those of a table inside of it. */
+          get rows() {
+            return this.querySelectorAll("tr").filter((row) => row.closest("table") === this);
+          }
+        }
+        define(HTMLTableElement, "table");
+
+        export class HTMLTableRowElement extends HTMLElement {
+          get cells() {
+            return this.children.filter((child) => child.matches("td, th"));
+          }
+        }
+        define(HTMLTableRowElement, "tr");
+
+        """),
+    ("elements/textarea.js", """
+        import { FormControl } from "./form-control.js";
+        import { define } from "./registry.js";
+
+        /** A field of many lines. What is written between its tags is what it has at first. */
+        export class HTMLTextAreaElement extends FormControl {
+          #value = null;
+
+          get value() {
+            return this.#value ?? this.textContent;
+          }
+
+          set value(text) {
+            this.#value = String(text).replaceAll("\\r\\n", "\\n");
+          }
+
+          reset() {
+            this.#value = null;
+          }
+        }
+        define(HTMLTextAreaElement, "textarea");
+
+        """),
+    ("events/dispatch.js", """
+        import { route } from "./event.js";
+
+        /** Calls the listeners of one node, for one direction. */
+        function visit(node, event, capture) {
+          const state = event[route];
+          if (state.stopped) return;
+          state.current = node;
+          for (const { handler } of node.listeners.for(event.type, capture)) handler.call(node, event);
+        }
+
+        /** Takes an event down from the top of the page to its target and, if it bubbles, up again. Then what
+         *  usually follows happens, unless somebody prevented it. Says whether nobody did. */
+        export function dispatch(target, event) {
+          const path = [];
+          for (let at = target; at; at = at.eventParent) path.push(at);
+          event[route].target = target;
+          for (const node of path.toReversed()) visit(node, event, true);
+          for (const node of event.bubbles ? path : [target]) visit(node, event, false);
+          event[route].current = null;
+          // A click on something inside of a button is a click on the button.
+          if (event.type === "click" && !event.defaultPrevented) path.find((node) => node.afterClick)?.afterClick();
+          return !event.defaultPrevented;
+        }
+
+        """),
+    ("events/event-target.js", """
+        import { dispatch } from "./dispatch.js";
+        import { Listeners } from "./listeners.js";
+
+        /** Whatever events can be sent to. A subclass says with `eventParent` where they go from there. */
+        export class EventTarget {
+          listeners = new Listeners();
+
+          addEventListener(type, handler, options) {
+            this.listeners.add(type, handler, options);
+          }
+
+          dispatchEvent(event) {
+            return dispatch(this, event);
+          }
+        }
+
+        """),
+    ("events/event.js", """
+        /** Where an event has got to. Only `dispatch` changes it. */
+        export const route = Symbol("route");
+
+        /** Something that happened, on its way through the page. */
+        export class Event {
+          constructor(type, { bubbles = false, cancelable = false } = {}) {
+            this.type = type;
+            this.bubbles = bubbles;
+            this.cancelable = cancelable;
+            this.defaultPrevented = false;
+            this[route] = { target: null, current: null, stopped: false };
+          }
+
+          get target() {
+            return this[route].target;
+          }
+
+          get currentTarget() {
+            return this[route].current;
+          }
+
+          preventDefault() {
+            if (this.cancelable) this.defaultPrevented = true;
+          }
+
+          /** The other listeners of this node still hear of it, but no other node does. */
+          stopPropagation() {
+            this[route].stopped = true;
+          }
+        }
+
+        """),
+    ("events/listeners.js", """
+        /** The listeners of one node, in the order they were added. The same one is only there once. */
+        export class Listeners {
+          #all = [];
+
+          add(type, handler, { capture = false } = {}) {
+            if (this.#all.some((one) => one.type === type && one.handler === handler && one.capture === capture)) return;
+            this.#all.push({ type, handler, capture });
+          }
+
+          /** Those to call now. A listener that is added meanwhile waits for the next event. */
+          for(type, capture) {
+            return this.#all.filter((one) => one.type === type && one.capture === capture);
+          }
+        }
+
+        """),
+    ("events/user-events.js", """
+        import { Event } from "./event.js";
+
+        /** What a person does reaches every ancestor, and most of it can be prevented. */
+        class UserEvent extends Event {
+          constructor(type, { bubbles = true, cancelable = true, ...details } = {}) {
+            super(type, { bubbles, cancelable });
+            this.shiftKey = details.shiftKey ?? false;
+          }
+        }
+
+        export class MouseEvent extends UserEvent {
+          constructor(type, details = {}) {
+            super(type, details);
+            this.button = details.button ?? 0;
+            // How many clicks followed each other. A keyboard makes none.
+            this.detail = details.detail ?? 0;
+          }
+        }
+
+        export class KeyboardEvent extends UserEvent {
+          constructor(type, details = {}) {
+            super(type, details);
+            this.key = details.key ?? "";
+          }
+        }
+
+        /** Text was put into a field, or taken out of it. By then it is too late to prevent that. */
+        export class InputEvent extends UserEvent {
+          constructor(type, details = {}) {
+            super(type, { ...details, cancelable: false });
+            this.data = details.data ?? null;
+          }
+        }
+
+        /** The focus came or went. `relatedTarget` is where it came from, or where it goes. */
+        export class FocusEvent extends UserEvent {
+          constructor(type, details = {}) {
+            super(type, { ...details, cancelable: false });
+            this.relatedTarget = details.relatedTarget ?? null;
+          }
+        }
+
+        /** A form is about to be sent, by `submitter` if a button did it. */
+        export class SubmitEvent extends UserEvent {
+          constructor(type, details = {}) {
+            super(type, details);
+            this.submitter = details.submitter ?? null;
+          }
+        }
+
+        """),
+    ("focus/move-focus.js", """
+        import { FocusEvent } from "../events/user-events.js";
+
+        /** Tells an element about the focus, and then with another event everything around it. */
+        function tell(element, own, bubbling, relatedTarget) {
+          element?.dispatchEvent(new FocusEvent(own, { bubbles: false, relatedTarget }));
+          element?.dispatchEvent(new FocusEvent(bubbling, { relatedTarget }));
+        }
+
+        /** Gives the focus to `element`, or with null to nothing. */
+        export function moveFocus(document, element) {
+          const before = document.focused;
+          if (before === element) return;
+          document.focused = null;
+          tell(before, "blur", "focusout", element);
+          document.focused = element;
+          tell(element, "focus", "focusin", before);
+        }
+
+        /** The focus does not stay on what was taken out of the page. No event says so. */
+        export function leaveFocus(document, removed) {
+          if (document.focused && removed.contains(document.focused)) document.focused = null;
+        }
+
+        """),
+    ("focus/tab-order.js", """
+        const FOCUSABLE = "a[href], button, input, select, summary, textarea, [tabindex]";
+        const UNSEEN = "[hidden], details:not([open]) > :not(summary)";
+
+        /** Whether a person can see it at all. */
+        export function isShown(element) {
+          return element.isConnected && element.closest(UNSEEN) === null;
+        }
+
+        export function canHaveFocus(element) {
+          return element.matches(FOCUSABLE) && !element.matches(":disabled") && isShown(element);
+        }
+
+        /** What the Tab key goes through, in the order of the page. */
+        export function tabOrder(document) {
+          return document.querySelectorAll(FOCUSABLE).filter((element) => canHaveFocus(element) && element.tabIndex >= 0);
+        }
+
+        """),
+    ("index.d.ts", """
+        /** A page without a browser, for tests: elements, events, selectors, HTML and the focus. */
+
+        /** Makes an empty page, and puts `document` and what belongs to it where programs look for them. */
+        export declare function openPage(place?: object): Document;
+        /** Whether a person can see the element. */
+        export declare function isShown(element: Element): boolean;
+        /** What the Tab key goes through, in its order. */
+        export declare function tabOrder(document: Document): HTMLElement[];
+
+        """),
+    ("index.js", """
+        import "./elements/button.js";
+        import "./elements/details.js";
+        import "./elements/form.js";
+        import "./elements/input.js";
+        import "./elements/label.js";
+        import "./elements/option.js";
+        import "./elements/select.js";
+        import "./elements/table.js";
+        import "./elements/textarea.js";
+        export { isShown, tabOrder } from "./focus/tab-order.js";
+        export { openPage } from "./open-page.js";
+
+        """),
+    ("markup/entities.js", """
+        const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\\u00a0" };
+
+        /** `&lt;` and `&#60;` as the characters they stand for. An unknown name stays as it is. */
+        export function decode(text) {
+          return text.replace(/&(?:#x([\\da-f]+)|#(\\d+)|(\\w+));/gi, (whole, hex, decimal, name) => {
+            if (name !== undefined) return NAMED[name] ?? whole;
+            return String.fromCodePoint(hex === undefined ? Number(decimal) : Number.parseInt(hex, 16));
+          });
+        }
+
+        /** Text that a browser reads as just that text, between two tags or as an attribute's value. */
+        export function encode(text, inAttribute) {
+          const safe = text.replaceAll("&", "&amp;").replaceAll("\\u00a0", "&nbsp;");
+          return inAttribute ? safe.replaceAll('"', "&quot;") : safe.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        }
+
+        """),
+    ("markup/parse.js", """
+        import { tokenize } from "./tokenize.js";
+        import { isVoid } from "./void-elements.js";
+
+        /** What begins without the one before having been ended: a new row ends the last one. */
+        const ENDS = { li: ["li"], option: ["option"], td: ["td", "th"], th: ["td", "th"], tr: ["td", "th", "tr"] };
+
+        /** HTML as nodes of `document`, in a fragment. An end that fits nothing is passed over, as browsers do. */
+        export function parse(document, html) {
+          const top = document.createDocumentFragment();
+          let at = top;
+          for (const token of tokenize(html)) {
+            if (token.kind === "text") {
+              at.append(token.text);
+            } else if (token.kind === "start") {
+              while (ENDS[token.name]?.includes(at.localName)) at = at.parentNode;
+              const element = document.createElement(token.name);
+              for (const [name, value] of token.attributes) element.setAttribute(name, value);
+              at.appendChild(element);
+              if (!isVoid(token.name)) at = element;
+            } else {
+              let open = at;
+              while (open !== top && open.localName !== token.name) open = open.parentNode;
+              if (open !== top) at = open.parentNode;
+            }
+          }
+          return top;
+        }
+
+        """),
+    ("markup/serialize.js", """
+        import { encode } from "./entities.js";
+        import { isVoid } from "./void-elements.js";
+
+        /** The HTML of everything in a node. */
+        export function inside(node) {
+          return node.childNodes.map((child) => (child.localName === undefined ? encode(child.data, false) : outside(child))).join("");
+        }
+
+        /** The HTML of an element, itself included. */
+        export function outside(element) {
+          const attributes = [...element.attributes].map(([name, value]) => (value === "" ? ` $${name}` : ` $${name}="$${encode(value, true)}"`)).join("");
+          const start = `<$${element.localName}$${attributes}>`;
+          return isVoid(element.localName) ? start : `$${start}$${inside(element)}</$${element.localName}>`;
+        }
+
+        """),
+    ("markup/tokenize.js", """
+        import { decode } from "./entities.js";
+
+        const TAG = /<(?<end>\\/)?(?<name>[a-z][\\w-]*)(?<rest>(?:[^"'>]|"[^"]*"|'[^']*')*)>|<!--[\\s\\S]*?-->/giy;
+        const ATTRIBUTE = /(?<name>[^\\s"'=<>/]+)(?:\\s*=\\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<plain>[^\\s"'>]+)))?/g;
+
+        const attributesIn = (text) => [...text.matchAll(ATTRIBUTE)].map(({ groups }) => [groups.name, decode(groups.double ?? groups.single ?? groups.plain ?? "")]);
+
+        /** HTML as the tags and texts that it consists of, one after another. Comments are left out. */
+        export function* tokenize(html) {
+          let at = 0;
+          while (at < html.length) {
+            TAG.lastIndex = at;
+            const tag = TAG.exec(html);
+            if (tag) {
+              const { name, end, rest } = tag.groups;
+              if (name) yield { kind: end ? "end" : "start", name: name.toLowerCase(), attributes: end ? [] : attributesIn(rest) };
+              at = TAG.lastIndex;
+              continue;
+            }
+            // A `<` that begins no tag is text.
+            const next = html.indexOf("<", at + 1);
+            const to = next < 0 ? html.length : next;
+            yield { kind: "text", text: decode(html.slice(at, to)) };
+            at = to;
+          }
+        }
+
+        """),
+    ("markup/void-elements.js", """
+        const VOID = new Set(["br", "hr", "img", "input", "link", "meta"]);
+
+        /** Whether an element of this name never has anything inside of it, and so no end. */
+        export function isVoid(name) {
+          return VOID.has(name);
+        }
+
+        """),
+    ("observe/mutation-observer.js", """
+        import { unwatch, watch } from "./records.js";
+
+        /** Hears of changes to the page, all those of one task together and after it. */
+        export class MutationObserver {
+          #callback;
+          #records = [];
+          #nodes = new Set();
+
+          constructor(callback) {
+            this.#callback = callback;
+          }
+
+          observe(node, wanted) {
+            this.#nodes.add(node);
+            watch(node, this, wanted);
+          }
+
+          disconnect() {
+            for (const node of this.#nodes) unwatch(node, this);
+            this.#nodes.clear();
+            this.#records = [];
+          }
+
+          /** Called for each change. The first of a task asks for the others to be waited for. */
+          take(record) {
+            this.#records.push(record);
+            if (this.#records.length > 1) return;
+            queueMicrotask(() => {
+              const records = this.#records;
+              this.#records = [];
+              if (records.length > 0) this.#callback(records, this);
+            });
+          }
+        }
+
+        """),
+    ("observe/records.js", """
+        /** The observers of each node, and which changes each one wants to hear of. */
+        const watchers = new WeakMap();
+
+        export function watch(node, observer, wanted) {
+          if (!watchers.has(node)) watchers.set(node, new Map());
+          watchers.get(node).set(observer, wanted);
+        }
+
+        export function unwatch(node, observer) {
+          watchers.get(node)?.delete(observer);
+        }
+
+        /** Tells everyone who watches `record.target`, or something around it, what has changed. */
+        export function report(record) {
+          const told = new Set();
+          for (let at = record.target; at; at = at.parentNode) {
+            for (const [observer, wanted] of watchers.get(at) ?? []) {
+              if (wanted[record.type] && (at === record.target || wanted.subtree) && !told.has(observer)) {
+                told.add(observer);
+                observer.take(record);
+              }
+            }
+          }
+        }
+
+        """),
+    ("open-page.js", """
+        import { Document } from "./dom/document.js";
+        import { Element } from "./dom/element.js";
+        import { HTMLElement } from "./dom/html-element.js";
+        import { Event } from "./events/event.js";
+        import { FocusEvent, InputEvent, KeyboardEvent, MouseEvent, SubmitEvent } from "./events/user-events.js";
+        import { MutationObserver } from "./observe/mutation-observer.js";
+        import { defineUsual } from "./elements/registry.js";
+
+        defineUsual(HTMLElement);
+
+        /** Makes an empty page and puts what a browser would offer where programs look for it. */
+        export function openPage(place = globalThis) {
+          const document = new Document();
+          const offered = { document, Element, Event, FocusEvent, HTMLElement, InputEvent, KeyboardEvent, MouseEvent, MutationObserver, SubmitEvent };
+          for (const [name, value] of Object.entries(offered)) {
+            Object.defineProperty(place, name, { configurable: true, enumerable: false, value, writable: true });
+          }
+          return document;
+        }
+
+        """),
+    ("selectors/match.js", """
+        import { parseSelector } from "./parse.js";
+        import { hasState } from "./pseudo-classes.js";
+
+        function isPart(element, part) {
+          if (part.any) return true;
+          if (part.tag) return element.localName === part.tag;
+          if (part.id) return element.id === part.id;
+          if (part.class) return element.classList.contains(part.class);
+          if (part.attribute) return part.value === undefined ? element.hasAttribute(part.attribute) : element.getAttribute(part.attribute) === part.value;
+          if (part.pseudo === "not") return !part.inner.some((steps) => follows(element, steps, steps.length - 1));
+          return hasState(element, part.pseudo);
+        }
+
+        /** Every element that the step before could be, for each sign. */
+        const BEFORE = {
+          ">": (element) => [element.parentElement],
+          " "(element) {
+            const out = [];
+            for (let at = element.parentElement; at; at = at.parentElement) out.push(at);
+            return out;
+          },
+        };
+
+        /** Whether `element` can be step `n`, with something before it for each step before that one. */
+        function follows(element, steps, n) {
+          const { sign, parts } = steps[n];
+          if (!parts.every((part) => isPart(element, part))) return false;
+          return n === 0 || BEFORE[sign](element).some((before) => before !== null && follows(before, steps, n - 1));
+        }
+
+        export function matches(element, selector) {
+          return parseSelector(selector).some((steps) => follows(element, steps, steps.length - 1));
+        }
+
+        """),
+    ("selectors/parse.js", """
+        const NAME = String.raw`[\\w-]+`;
+        const PART = new RegExp(
+          [String.raw`(?<any>\\*)`, `(?<tag>$${NAME})`, `#(?<id>$${NAME})`, String.raw`\\.(?<class>$${NAME})`, String.raw`\\[(?<attribute>$${NAME})(?:=(?:"(?<quoted>[^"]*)"|(?<plain>$${NAME})))?\\]`, `:(?<pseudo>$${NAME})(?<open>\\\\()?`].join("|"),
+          "y",
+        );
+        const BETWEEN = /\\s*(?<sign>[>,])\\s*|(?<space>\\s+)/y;
+        const known = new Map();
+
+        /** Reads from `at` up to a bracket that closes more than was opened, or to the end. */
+        function read(text, from) {
+          const list = [];
+          let steps = [];
+          let parts = [];
+          let sign = "";
+          let at = from;
+          const step = () => {
+            if (parts.length === 0) throw new Error(`not a selector: $${text}`);
+            steps.push({ sign, parts });
+            parts = [];
+          };
+          while (at < text.length && text[at] !== ")") {
+            PART.lastIndex = at;
+            const found = PART.exec(text)?.groups;
+            if (found) {
+              at = PART.lastIndex;
+              if (found.open) {
+                const inner = read(text, at);
+                parts.push({ pseudo: found.pseudo, inner: inner.list });
+                at = inner.at + 1;
+              } else {
+                parts.push({ ...found, value: found.quoted ?? found.plain });
+              }
+              continue;
+            }
+            BETWEEN.lastIndex = at;
+            const between = BETWEEN.exec(text)?.groups;
+            if (!between) throw new Error(`not a selector: $${text}`);
+            at = BETWEEN.lastIndex;
+            step();
+            sign = between.sign ?? " ";
+            if (sign === ",") {
+              list.push(steps);
+              steps = [];
+              sign = "";
+            }
+          }
+          step();
+          list.push(steps);
+          return { list, at };
+        }
+
+        /** A selector as a list of alternatives. Each is a list of steps through the page: what an element must
+         *  be, and by which sign it follows from the step before. */
+        export function parseSelector(text) {
+          if (!known.has(text)) {
+            const { list, at } = read(text, 0);
+            if (at !== text.length) throw new Error(`not a selector: $${text}`);
+            known.set(text, list);
+          }
+          return known.get(text);
+        }
+
+        """),
+    ("selectors/pseudo-classes.js", """
+        /** What an element is at the moment, and not by its name or attributes alone. `not` is in match.js,
+         *  because it needs a whole selector. */
+        const STATES = {
+          checked: (element) => element.checked === true,
+          disabled: (element) => element.disabled === true,
+          "first-child": (element) => element.previousElementSibling === null,
+          focus: (element) => element.ownerDocument.focused === element,
+        };
+
+        export function hasState(element, name) {
+          if (!Object.hasOwn(STATES, name)) throw new Error(`not a state of an element: $${name}`);
+          return STATES[name](element);
+        }
+
+        """),
+    ("selectors/search.js", """
+        import { matches } from "./match.js";
+
+        /** The elements below `top` that match, in the order of the page, and at most `most` of them. */
+        export function search(top, selector, most = Number.POSITIVE_INFINITY) {
+          const found = [];
+          const visit = (node) => {
+            for (const child of node.childNodes) {
+              if (found.length >= most) return;
+              if (child.localName === undefined) continue;
+              if (matches(child, selector)) found.push(child);
+              visit(child);
+            }
+          };
+          visit(top);
+          return found.slice(0, most);
+        }
+
+        """),
+]

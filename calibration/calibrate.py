@@ -5,8 +5,11 @@ generated project itself.
 usage: calibrate.py fetch                   download and install the references (network)
        calibrate.py measure [--allow-busy]  generate the project, measure all three (no network), write
                                             results/ and fail if a limit is not met
-       calibrate.py count                   only what the tests load, compared with what is recorded: nothing
-                                            is timed and nothing written (no network)
+       calibrate.py count                   only what the tests load and what the compiler counts in the generated
+                                            project, compared with what is recorded: nothing is timed and nothing
+                                            written (no network)
+       calibrate.py accept-generated        the same, but record both for the generated project, after its generator
+                                            was changed. Stops if element-web's are not the recorded ones
        calibrate.py accept                  record what they contain now as what is expected
        calibrate.py show FILE               print a result as Markdown
        calibrate.py building | built        only for the Makefile: note what build/ is built from
@@ -680,12 +683,14 @@ def generate(into):
     return os.path.join(into, "generated-0"), dict(reports[0], runs=runs, **generator_cost(runs))
 
 
+# Whose test files are counted, and how each selection is chosen.
+SELECTED = [("element-web", "sha256"), ("generated", "sha256"), ("generated", "workload")]
 GENERATED = {"name": "generated", "role": "candidate", "directory": "repo", "config": "tsconfig.json"}
 
 
-def describe(ref, home=None):
+def describe(ref, home=None, run=run):
     """Everything about a project that must be the same on every machine. `home` is where the
-    generated project is; a reference is in its own place, and checked first."""
+    generated project is; a reference is in its own place, and checked first. RUN starts the compiler."""
     home = home or check_reference(ref)
     args = [os.path.join(TYPESCRIPT, "lib", "tsc"), "-p", ref["config"]] + OUTPUT
     cwd = os.path.join(home, ref["directory"])
@@ -891,8 +896,10 @@ def measure(allow_busy):
         raise Stop("the generated project does not meet part C: %s. Do not relax it: the design has to be reviewed." % ", ".join(unmet))
 
 
-def count():
-    """What the tests load, without timing anything: also the generator is started without a clock."""
+def count(accepting=False):
+    """What the tests load and what the compiler counts in the generated project, without timing anything:
+    also the generator and the compiler are started without a clock. ACCEPTING records what is found, but
+    only for the generated project."""
     require_tools()
     provenance, scripts = program("calibration/provenance.py"), program("calibration/loaded_scripts.py")
     record = provenance.Record("counts", None)
@@ -903,13 +910,53 @@ def count():
             raise Stop("the generated project is not the recorded one: run build/generate-project on a new directory to see why")
         generator = json.loads(text)
         record.note_generated(home, generator)
+
+        def untimed(args, cwd):
+            status, text = scripts.h.start(args, cwd, tmp)
+            return {"exit_status": status}, text
+        facts, recorded = describe(GENERATED, home, untimed)[2], load("expected", "scripts.json")["selections"]
+        require_no_errors(facts)
+        if not accepting:
+            require_expected(GENERATED, facts)
         primary = load("references.json")["references"][0]
         counted = scripts.count(primary, home, generator["commit"], lambda: record.known("everything")[primary["name"]])
-        scripts.require_expected(counted)
+        if accepting:
+            load("expected", "generated.json")  # The record wants to know that it was this one.
+            merged = accepted(scripts, counted, recorded)
+        else:
+            scripts.require_expected(counted)
         record.require_generated(home)
     record.finish()
     print(scripts.markdown(scripts.part_c(counted)))
+    if accepting:
+        record_expected("generated.json", json.dumps(facts, indent=2) + "\n")
+        record_expected("scripts.json", to_json({"selections": merged}))
+        print("Recorded for the generated project alone. Nothing was timed.")
+        return
     print("Exactly the recorded counts. Nothing was timed, and no result was written.")
+
+
+def require_no_errors(facts):
+    """A reference has known errors. The generated project has none, and `describe` alone would also return them."""
+    if facts["exit_status"] != 0 or facts["errors"] != []:
+        raise Stop("the generated project does not pass its type check: the compiler exited with %s and reported %d errors" % (facts["exit_status"], len(facts["errors"])))
+
+
+def accepted(scripts, counted, recorded):
+    """What to record of COUNTED: the generated project's selections. Those of a reference stay as RECORDED,
+    and have to be what was counted again. No selection may be missing, new or in another place."""
+    chosen = lambda selections: [(s["project"], s["chosen"]) for s in selections]
+    if chosen(counted) != chosen(recorded) or chosen(recorded) != SELECTED:
+        raise Stop("nothing was recorded, because other selections were counted than are recorded")
+    wrong = scripts.differences(counted[:1], recorded[:1])
+    if wrong:
+        raise Stop("nothing was recorded, because a reference does not load what is recorded:\n  %s" % "\n  ".join(wrong[:20]))
+    return recorded[:1] + scripts.compared(counted[1:])
+
+
+def record_expected(name, text):
+    with open(os.path.join(HERE, "expected", name), "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def to_json(value):
@@ -1039,11 +1086,9 @@ def accept():
         found = [(ref, describe(ref)[2]) for ref in pins["references"]] + [(GENERATED, describe(GENERATED, home)[2])]
         counted = scripts.count(pins["references"][0], home, generator["commit"], lambda: verified[pins["references"][0]["name"]])
     for ref, facts in found:
-        with open(os.path.join(HERE, "expected", ref["name"] + ".json"), "w", encoding="utf-8") as f:
-            f.write(json.dumps(facts, indent=2) + "\n")
+        record_expected(ref["name"] + ".json", json.dumps(facts, indent=2) + "\n")
         print("%s: %d files, %d types, %d errors" % (ref["name"], facts["files"], facts["types"], len(facts["errors"])))
-    with open(os.path.join(HERE, "expected", "scripts.json"), "w", encoding="utf-8") as f:
-        f.write(to_json({"selections": scripts.compared(counted)}))
+    record_expected("scripts.json", to_json({"selections": scripts.compared(counted)}))
     print("what the tests load: %d selections of %d test files" % (len(counted), scripts.SAMPLE))
 
 
@@ -1054,6 +1099,8 @@ def main(args):
         measure(len(args) == 2)
     elif args == ["count"]:
         count()
+    elif args == ["accept-generated"]:
+        count(accepting=True)
     elif args == ["accept"]:
         accept()
     elif len(args) == 2 and args[0] == "show":

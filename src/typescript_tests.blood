@@ -56,10 +56,10 @@ test "the steps have the designed IDs and categories, in order" {
 test "the task for the standard project is the approved one" {
     let files = redline.project.files(redline.project.STANDARD)
     let .Some(task) = redline.typescript.task(files.repo, 60, redline.typescript.Expected {}) else { assert false; return }
-    assert redline.fixture.blob_id(task.broken) == "062973f9014cd3530cf1fd3aed01361a7da07e88"
-    assert redline.fixture.blob_id(task.fixed) == "5a0db14965ae27a394adb1f74cb6569c4c55adad"
-    assert redline.fixture.blob_id(task.corrected) == "fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c"
-    assert task.search_output.lines().len() == 33 && task.expected.diagnostics.lines().len() == 18
+    assert redline.fixture.blob_id(task.broken) == "70150ec88cee94a2fa89eb7bd0e31058caf04494"
+    assert redline.fixture.blob_id(task.fixed) == "3a325ede3c4ad350a161a65b20d3f481d00bf57e"
+    assert redline.fixture.blob_id(task.corrected) == "987ad2aeb38175ba3d2deb8bb36c46d1747ec70a"
+    assert task.search_output.lines().len() == 32 && task.expected.diagnostics.lines().len() == 17
     let files_with_errors: Vec<str> = []
     // Every expected error is at a call that the search found.
     for line in task.expected.diagnostics.lines() {
@@ -73,10 +73,10 @@ test "the task for the standard project is the approved one" {
     // The whole approved patch. The rest of these tests never spell it out.
     assert task.diff_output == """
         diff --git a/src/shared/album/imported-album.ts b/src/shared/album/imported-album.ts
-        index 391047c8ca94830deee46ad2c916362ff073c535..fd79abd99bc2bdc92f5252bf211fe1ebf3d6e87c 100644
+        index c1708740549d64c05ed4ee4abddb34ba3de70c4c..987ad2aeb38175ba3d2deb8bb36c46d1747ec70a 100644
         --- a/src/shared/album/imported-album.ts
         +++ b/src/shared/album/imported-album.ts
-        @@ -45,8 +45,8 @@ export function createImportedAlbum(id: number, changes: Partial<ImportedAlbum>
+        @@ -53,8 +53,8 @@ export function titleOfImportedAlbum(item: ImportedAlbum): string {
          }
          
          /** The work it stands for. `depth` limits how far links are followed, because they can form a circle. */
@@ -89,32 +89,32 @@ test "the task for the standard project is the approved one" {
              cost += costOfDefaultAgenda(item.links?.defaultAgenda ?? createDefaultAgenda(item.id + 2), depth - 1);
 
         """
-    assert std.text.count(task.one_fixed, "\npass ") == 44 && !task.one_fixed.contains("\nfail ")
-    assert std.text.count(task.one_broken, "\npass ") == 36 && std.text.count(task.one_broken, "\nfail ") == 8
+    assert std.text.count(task.one_fixed, "\npass ") == 30 && !task.one_fixed.contains("\nfail ")
+    assert std.text.count(task.one_broken, "\npass ") == 27 && std.text.count(task.one_broken, "\nfail ") == 3
 }
 
 test "selections of related test files are nested, and the same every time" {
     let files = redline.project.files(redline.project.STANDARD).repo
     let (order, loading) = redline.typescript.related_tests(files)
-    // `make check-typescript` checks with the pinned Node.js that these 85 are the ones.
-    assert order.len() == 400 && loading == 85
+    // `make check-typescript` checks with the pinned Node.js that these 296 are the ones.
+    assert order.len() == 400 && loading == 296
     assert order[0] == redline.typescript.TEST && !order.contains("test/main.test.ts")
     let seen = order.clone()
     seen.sort()
     for i in 1..seen.len() { assert seen[i] != seen[i - 1] }
-    let want: Vec<(u64, u64)> = [(1, 44), (5, 159), (15, 473), (60, 1434), (400, 7791)]
+    let want: Vec<(u64, u64)> = [(1, 30), (5, 187), (15, 443), (60, 1505), (400, 9311)]
     for (count, cases) in want {
         let .Some(task) = redline.typescript.task(files, count, redline.typescript.Expected {}) else { assert false; return }
         for i in 0..count { assert task.related[i] == order[i] }
         let shown = redline.typescript_report.tests(task).related
-        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 85)
-        if count == 60 { assert shown.sha256 == "219ed8024d1eb7794302612a2da4b65b5e55c9f5afb0f8d38c05171ab4e4dbc6" }
+        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 296)
+        if count == 60 { assert shown.sha256 == "4db6cd81cd53c552e2d3ad010d8a4e229f43bd276332e2ffb7ae1ae6559c5f1f" }
     }
     assert redline.typescript.task(files, 0, redline.typescript.Expected {}) is .None
     assert redline.typescript.task(files, 401, redline.typescript.Expected {}) is .None
 }
 
-test "a type-only import does not make a test file related" {
+test "neither a type-only import nor what prepares the tests makes a test file related" {
     let files: Vec<redline.project.packages.File> = [
         redline.project.packages.File { path: redline.typescript.PATH, text: "" },
         redline.project.packages.File { path: "src/shared/album/a.ts", text: "import type { X } from \"./imported-album.ts\";\n" },
@@ -123,6 +123,9 @@ test "a type-only import does not make a test file related" {
         redline.project.packages.File { path: "test/a.test.ts", text: "import { a } from \"../src/shared/album/a.ts\";\n" },
         redline.project.packages.File { path: "test/c.test.ts", text: "import { c } from \"../src/features/c/c.ts\";\n" },
         redline.project.packages.File { path: "test/z.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
+        // What prepares the tests is no test, even if it loads the module, as this project's own does not.
+        redline.project.packages.File { path: "test/setup/page.ts", text: "import { b } from \"../../src/shared/album/b.ts\";\n" },
+        redline.project.packages.File { path: "test/setup/light.ts", text: "" },
         redline.project.packages.File { path: "test/main.test.ts", text: "import { b } from \"../src/shared/album/b.ts\";\n" },
         redline.project.packages.File { path: redline.typescript.TEST, text: "import { x } from \"../../../src/shared/album/imported-album.ts\";\n" },
     ]

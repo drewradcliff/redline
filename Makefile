@@ -85,11 +85,13 @@ test-held-out:
 check-project: build
 	./scripts/project.sh build/generate-project
 	./scripts/project_isolation.sh build/generate-project
+	./scripts/project_checks.sh build/generate-project
 
 # Runs the experimental TypeScript workload with the pinned tools, for a caller with a hostile
 # environment too, and shows that the project's own tests notice the defect it leaves.
 .PHONY: check-typescript
 check-typescript: build
+	env -i PATH=/usr/bin:/bin LC_ALL=C TZ=UTC .toolchain/node-24.24.0/bin/node --test scripts/workload_failure_test.mjs
 	./scripts/typescript.sh build/redline build/generate-project
 
 # Physical-machine validation of the TypeScript workload: see docs/validation.md. MACHINE is a

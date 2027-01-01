@@ -10,7 +10,7 @@ namespace redline.project
 pub struct Shape {
     pub sources: u64
     pub tests: u64
-    /// Packages apart from the three small libraries that the project calls.
+    /// Packages apart from the small libraries in [[redline.project.packages.KITS]].
     pub packages: u64
     /// Lines of declarations in those packages.
     pub declaration_lines: u64
@@ -22,8 +22,8 @@ pub struct Shape {
 pub const STANDARD: Shape = Shape { sources: 2000, tests: 400, packages: 300, declaration_lines: 345_000, library_modules: 39, seed: 2010 }
 
 /// The commit that holds the standard project, and the digest of its packages, which are outside Git.
-pub const COMMIT: str = "9a2144a5f2c59d815f6ec2c11dbed3d5530e156e"
-pub const PACKAGES_SHA256: str = "f72295d950c8ff1bee57bb76a054a9acf211c3efe8e0f23a733e1214cf086d09"
+pub const COMMIT: str = "08408e0a52dc0d3e9efd61bc356372a9cff520bf"
+pub const PACKAGES_SHA256: str = "278b48333d1ed6514a045180e8f6acd2a320d3e022145e7aeade173418b59e0e"
 
 /// Packages that have TypeScript source instead of declarations.
 priv const LIBRARIES: [u64; 6] = [2, 7, 13, 21, 34, 55]
@@ -68,17 +68,26 @@ priv fn repo_files(shape: Shape) -> Vec<redline.project.packages.File> {
         redline.project.packages.File { path: "tsconfig.json", text: SETTINGS.clone() },
     ]
     let modules: Vec<redline.project.code.Module> = []
+    let uses: Vec<Vec<redline.project.packages.Id>> = []
     for i in 0..shape.sources {
         let others = graph.imports[i].clone()
         let packages = direct(shape, i, mut rng)
         let want = redline.project.code.length_of(twentieths[i] * 20 / shape.sources, 100)
         let m = redline.project.code.module(i, part_of(graph, i), want, shape.seed, others, packages)
+        modules.push(move m)
+        uses.push(move packages)
+    }
+    // How a module shows a link depends on the module at its other end, which can come later.
+    for i in 0..shape.sources {
+        let others = graph.imports[i].clone()
         let path = path_of(graph, i)
         let paths: Vec<str> = [relative(path, path_of(graph, o)) for o in others]
-        out.push(redline.project.packages.File { path: "src/$path", text: redline.project.code.text_of(m, others, paths, packages) })
-        modules.push(move m)
+        let paged: Vec<bool> = [redline.project.code.has_pages(modules[o]) for o in others]
+        out.push(redline.project.packages.File { path: "src/$path", text: redline.project.code.text_of(modules[i], others, paged, paths, uses[i]) })
     }
     out.append_move(entry_files(shape, graph))
+
+    out.push(redline.project.packages.File { path: "test/setup/page.ts", text: redline.project.cases.SETUP_CODE.clone() })
 
     // Each test file is about the module with the most operations among a few neighbors.
     let each = shape.sources / shape.tests
@@ -89,13 +98,28 @@ priv fn repo_files(shape: Shape) -> Vec<redline.project.packages.File> {
         let others = graph.imports[i].clone()
         let bases: Vec<u64> = [redline.project.code.base_of(others[k], shape.seed) for k in 0..std.num.min<u64>(others.len(), 3)]
         let path = path_of(graph, i)
-        let up = "../../../src"
-        let other: Option<(redline.project.code.Name, str)> = if others.is_empty() { .None } else { .Some((redline.project.code.name_of(others[0]), "$up/${path_of(graph, others[0])}")) }
+        // The first and the last, which are seldom alike: in a service, most often shared data and another service.
+        let targets: Vec<redline.project.cases.Target> = []
+        for k in 0..others.len() {
+            if k > 0 && k + 1 < others.len() { continue }
+            let o = others[k]
+            let beyond = graph.imports[o].clone()
+            let next: Option<redline.project.cases.End> = if redline.project.code.has_pages(modules[o]) && beyond[0] != i { .Some(end_of(graph, modules[beyond[0]])) } else { .None }
+            targets.push(redline.project.cases.Target { at: end_of(graph, modules[o]), next, back: redline.project.code.has_pages(modules[o]) && beyond.contains(i) })
+        }
         let want = redline.project.code.length_of(sizes[t] * 20 / shape.tests, TEST_LENGTH)
-        let text = redline.project.cases.text_of(modules[i], "$up/$path", other, redline.project.code.base_of(i, shape.seed), bases, want)
+        let text = redline.project.cases.text_of(modules[i], "$SOURCES/$path", targets, redline.project.code.base_of(i, shape.seed), bases, want)
         out.push(redline.project.packages.File { path: "test/${path.replace(".ts", ".test.ts")}", text })
     }
     out
+}
+
+/// `src`, as every test about a module imports it.
+priv const SOURCES: str = "../../../src"
+
+/// What a test has to know of a module `m` that a link leads to.
+priv fn end_of(graph: redline.project.graph.Graph, m: redline.project.code.Module) -> redline.project.cases.End {
+    redline.project.cases.End { name: m.name.clone(), path: "$SOURCES/${path_of(graph, m.index)}", status: m.statuses[0].clone() }
 }
 
 /// Where the application starts: one index for each directory of features, and one file that has them

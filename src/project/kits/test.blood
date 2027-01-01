@@ -1,0 +1,33 @@
+/// Checks on top of Node.js's own test runner.
+namespace redline.project.kits.test
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 3] = [
+    ("check.js", """
+        import assert from "node:assert/strict";
+
+        /** Fails unless `value` has everything that `expected` has, at any depth. */
+        export function check(value, expected) {
+          if (typeof expected !== "object" || expected === null) return assert.equal(value, expected);
+          if (Array.isArray(expected)) assert.equal(value.length, expected.length);
+          for (const key of Object.keys(expected)) check(value[key], expected[key]);
+        }
+
+        """),
+    ("expect.js", """
+        import assert from "node:assert/strict";
+        import { check } from "./check.js";
+
+        export const expect = (value) => ({
+          toBe: (expected) => assert.equal(value, expected),
+          toEqual: (expected) => check(value, expected),
+          toHaveLength: (length) => assert.equal(value.length, length),
+        });
+
+        """),
+    ("index.js", """
+        export { afterEach, describe, it } from "node:test";
+        export { expect } from "./expect.js";
+
+        """),
+]

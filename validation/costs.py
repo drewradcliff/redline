@@ -66,6 +66,10 @@ MEASURING = ("validation/costs.py", "validation/validate.py", "calibration/calib
 BUILT_FROM = ("src", "package.blood", "Makefile", "scripts")
 EDITED = "src/shared/album/imported-album.ts"
 ENTRY_TEST = "test/main.test.ts"
+# What the coverage of the generated project has to show: the first LOADING test files in Redline's order
+# load the edited module, as the entry test does, and only these call one of its functions.
+LOADING = 296
+CALLERS = {1: "test/shared/album/imported-album.test.ts", 2: "test/features/permit/linked-permit.test.ts", 3: "test/services/notice/featured-notice.test.ts", 4: "test/shared/alert/invited-alert.test.ts", 5: "test/shared/card/custom-card.test.ts", 14: "test/shared/badge/linked-badge.test.ts"}
 RUNS = 5
 SAMPLED_RUNS = 3
 BUNDLE_RUNS = 3
@@ -261,11 +265,28 @@ def called(coverage, tree):
     return (tests[0] if len(tests) == 1 else None), EDITED in paths, sorted(set(functions))
 
 
+def require_all_passed(status, report, cases):
+    """Every case ran and passed: none failed, was cancelled or was left out."""
+    expected = dict(dict.fromkeys(("cancelled", "fail", "skipped", "todo"), 0), tests=cases)
+    expected["pass"] = cases
+    require(status == 0 and totals(report) == expected, "the tests do not all pass under coverage")
+
+
+def require_expected_coverage(order, found):
+    """FOUND, {test file: {loads, functions}}, is exactly what is recorded for the generated project."""
+    require(len(set(order)) == len(order) and set(found) == set(order) | {ENTRY_TEST}, "coverage is not there for every test file")
+    loading = [i + 1 for i, p in enumerate(order) if found[p]["loads"]]
+    require(loading == list(range(1, LOADING + 1)), "the edited module is not loaded by exactly the first %d test files" % LOADING)
+    callers = {i + 1: p for i, p in enumerate(order) if found[p]["functions"]}
+    require(callers == CALLERS, "not the recorded test files call the edited module: %s" % callers)
+    require(found[ENTRY_TEST]["loads"] and not found[ENTRY_TEST]["functions"], "the entry test does not load the edited module, or calls it")
+
+
 def coverage(work, inputs):
     tree, order = generated_worktree(work, inputs), selection()
     out = os.path.join(work, "coverage")
     sample, report = c.run(TEST + inputs.files("generated", order + [ENTRY_TEST]), tree, extra=dict(tool_environment(work), NODE_V8_COVERAGE=out))
-    require(sample["exit_status"] == 0 and totals(report).get("pass") == 7792, "the tests do not all pass under coverage")
+    require_all_passed(sample["exit_status"], report, v.SELECTIONS[400][0] + 1)
     found = {}
     for path in glob.glob(os.path.join(out, "*.json")):
         with open(path, encoding="utf-8") as f:
@@ -274,7 +295,7 @@ def coverage(work, inputs):
         if test:
             require(test not in found, "two processes ran the same test file")
             found[test] = {"loads": loads, "functions": functions}
-    require(set(found) == set(order) | {ENTRY_TEST}, "coverage is not there for every test file")
+    require_expected_coverage(order, found)
     rows = [{"test_files": n, "cases": v.SELECTIONS[n][0], "load_edited_module": sum(found[p]["loads"] for p in inputs.files("generated", order[:n])), "call_its_functions": sum(bool(found[p]["functions"]) for p in order[:n])} for n in v.SIZES]
     return {"selections": rows, "entry_test": {"loads": found[ENTRY_TEST]["loads"], "calls": bool(found[ENTRY_TEST]["functions"])},
             "calling": [{"position": i + 1, "test_file": p, "functions": found[p]["functions"]} for i, p in enumerate(order) if found[p]["functions"]]}

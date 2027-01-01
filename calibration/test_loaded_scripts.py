@@ -831,18 +831,23 @@ class Selections(unittest.TestCase):
         files = {s.EDITED: "", s.EDITED_TEST: "", "src/near.ts": 'import {\n  a,\n} from "./shared/album/imported-album.ts";\n', "src/type.ts": 'import type { A } from "./shared/album/imported-album.ts";\n', "src/index.ts": 'export * from "./near.ts";\n',
                  "test/z/near.test.ts": 'import { near } from "../../src/near.ts";\n', far: 'import { x } from "../../src/index.ts";\n', "test/a.test.ts": 'import { t } from "../src/type.ts";\n', s.ENTRY_TEST: 'import "../src/near.ts";\n'}
         files.update({"test/b%02d.test.ts" % n: "" for n in range(70)})
+        # What prepares the tests is no test, even if it loads the module.
+        files.update({"test/setup/page.ts": 'import { near } from "../../src/near.ts";\n', "test/setup/a.ts": ""})
         want = [s.EDITED_TEST, "test/z/near.test.ts", far, "test/a.test.ts"] + ["test/b%02d.test.ts" % n for n in range(56)]
         with mock.patch.dict(s.v.SELECTIONS, {60: (0, 0, s.h.paths_sha256(want))}):
             self.assertEqual(s.related(files), want)
         with self.assertRaisesRegex(c.Stop, "not the recorded ones"):
             s.related(files)
 
-    def test_the_recorded_files_are_those_that_the_workload_really_ran(self):
-        with open(os.path.join(c.ROOT, "validation", "results", "2026-12-26-mac-m4-mix-1", "attempt-05.json")) as f:
-            ran = json.load(f)["tests"]["related"]["paths"]
+    def test_the_recorded_files_are_those_that_the_workload_runs(self):
         recorded = c.load("expected", "scripts.json")["selections"][2]
-        self.assertEqual([f["path"] for f in recorded["files"]], ran)
-        self.assertEqual((recorded["paths_sha256"], recorded["passed"]), (s.v.SELECTIONS[60][2], s.v.SELECTIONS[60][0]))
+        self.assertEqual(s.h.paths_sha256([f["path"] for f in recorded["files"]]), s.v.SELECTIONS[60][2])
+        self.assertEqual((recorded["commit"], recorded["paths_sha256"], recorded["passed"]), (s.v.COMMIT, s.v.SELECTIONS[60][2], s.v.SELECTIONS[60][0]))
+
+    def test_a_published_run_ran_the_files_of_the_project_that_it_had(self):
+        with open(os.path.join(c.ROOT, "validation", "results", "2026-12-26-mac-m4-mix-1", "attempt-05.json")) as f:
+            related = json.load(f)["tests"]["related"]
+        self.assertEqual((related["cases"], s.h.paths_sha256(related["paths"])), (s.v.LIGHT.selections[60][0], s.v.LIGHT.selections[60][2]))
 
 
 def pair(selections, without=lambda f: f):
@@ -973,17 +978,28 @@ class Recorded(unittest.TestCase):
     def test_impossible_reports(self):
         about = lambda **more: lambda x: x["transformations"].update(more)
 
-        def moved(first, second):
+        def moved(n):
+            """All but one transformation of file N to the other of the first two. They add up as before."""
             def change(x):
-                x["transformations"]["by_file"][:2] = [first, second]
+                by_file = x["transformations"]["by_file"]
+                by_file[1 - n], by_file[n] = by_file[0] + by_file[1] - 1, 1
             return change
 
         def spread(x):
             # As many loads as before, but fewer scripts in all than the largest file loads.
-            x["loaded_by"]["own"] = [[29, 1], [60, 30]]
+            every, rest = divmod(sum(n * scripts for n, scripts in x["loaded_by"]["own"]), 60)
+            self.assertLess(every + 1, max(f["scripts"]["own"] for f in x["files"]))
+            x["loaded_by"]["own"] = [[rest, 1], [60, every]]
+
+        def one_more_script(x):
+            x["transformations"]["scripts"] += 1
+
+        def one_more_load(x):
+            loads = x["transformations"]["loads"] + 1
+            x["transformations"].update(loads=loads, count=loads, by_file=[loads - 59] + [1] * 59)
         often, share, more, each = "loaded so often", "no test files can share", "than was loaded", "cannot have loaded so many"
         cases = [(0, lambda x: x["loaded_by"].update(test=[[60, 1]]), "loaded by another one"), (0, about(scripts=1), often), (0, about(scripts=673), often), (0, about(scripts=3800, count=3800), often), (0, about(loads=1291), often), (0, about(loads=173413), more), (0, about(scripts=5000, count=5000), more),
-                 (1, moved(1, 90), each), (1, moved(60, 31), each), (1, about(scripts=1), often), (1, about(scripts=380), more), (1, spread, share), (2, about(scripts=1), often), (2, about(scripts=451), more), (2, about(loads=2697, count=2697, by_file=[2638] + [1] * 59), more)]
+                 (1, moved(0), each), (1, moved(1), each), (1, about(scripts=1), often), (1, one_more_script, more), (1, spread, share), (2, about(scripts=1), often), (2, one_more_script, more), (2, one_more_load, more)]
         for run in (False, True):
             for n in range(3):
                 self.assertIsNone(self.problem(n, run, lambda x: None))
@@ -1145,24 +1161,62 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(s.unmet(dict(enforced, limits=[]))), 10)
         self.assertEqual([s.together(x) for x in ([], ["would pass"], ["would pass", "missing evidence"], ["missing evidence", "would fail"])], ["missing evidence", "would pass", "missing evidence", "would fail"])
 
-    def test_the_present_project_would_fail(self):
+    def test_the_present_project_meets_two_lines_and_would_fail_five(self):
         counted = filled(c.load("expected", "scripts.json")["selections"])
         part = s.part_c(counted)
         self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][:4]},
-                         {"Own modules, median": (26, 748), "Own modules, 90th percentile": (48, 767), "Package scripts, median": (3, 2563), "Package scripts, 90th percentile": (3, 2586)})
-        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail"] * 7 + ["missing evidence"] * 3)
+                         {"Own modules, median": (1297, 748), "Own modules, 90th percentile": (1298, 767), "Package scripts, median": (138, 2563), "Package scripts, 90th percentile": (138, 2586)})
+        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail"] * 4 + ["would pass", "would fail", "would pass"] + ["missing evidence"] * 3)
         self.assertEqual((part["enforced"], part["verdict"], s.unmet(part)), (False, "would fail", []))
-        self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (161789, 6309040), "Loaded size of package scripts, median": (3881, 12164306)})
+        self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (8824134, 6309040), "Loaded size of package scripts, median": (78869, 12164306)})
         shown = s.markdown(part)
         self.assertEqual(shown.count("**Observed only for element-web:** repeated runs of the same files differed"), 6)
         self.assertIn("Together: **would fail**.", shown)
-        self.assertIn("| Share of light tests | 59 of 60 (98%) | 10 of 60 (17%) | 10 points | **would fail** |", shown)
-        self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 19 / 22 / 26 / 34 / 48 |", shown)
+        self.assertIn("| Share of light tests | 14 of 60 (23%) | 10 of 60 (17%) | 10 points | would pass |", shown)
+        self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 24 / 1,297 / 1,297 / 1,298 / 1,298 |", shown)
 
         def reverse(value):
             return {k: reverse(x) for k, x in reversed(list(value.items()))} if isinstance(value, dict) else [reverse(x) for x in value] if isinstance(value, list) else value
         self.assertEqual(s.markdown(reverse(part)), shown)  # The order of the keys in a file says nothing.
-        self.assertEqual([x["paths_sha256"][:8] for x in counted], ["c032e5ef", "656e45e8", "219ed802"])
+        self.assertEqual([x["paths_sha256"][:8] for x in counted], ["c032e5ef", "56d0d39c", "4db6cd81"])
+
+
+class Accepting(unittest.TestCase):
+    """What `calibrate.py accept-generated` may record."""
+
+    def setUp(self):
+        self.recorded = c.load("expected", "scripts.json")["selections"]
+        self.counted = filled(copy.deepcopy(self.recorded))
+
+    def test_only_the_generated_project_changes(self):
+        for x in self.counted[1:]:
+            x.update(commit="0" * 40, passed=1)
+        got = c.accepted(s, self.counted, self.recorded)
+        self.assertEqual(got[0], self.recorded[0])
+        self.assertEqual(got[1:], s.compared(self.counted[1:]))
+        self.assertEqual([x["commit"] for x in got[1:]], ["0" * 40] * 2)
+
+    def test_a_reference_that_differs_stops_it(self):
+        for change in (lambda x: x["files"][3]["scripts"].update(own=1), lambda x: x.update(commit="0"), lambda x: x["no_case"]["files"].pop(), lambda x: x["transformations"].update(count=1)):
+            counted = copy.deepcopy(self.counted)
+            change(counted[0])
+            with self.assertRaisesRegex(c.Stop, "nothing was recorded, because a reference does not load"):
+                c.accepted(s, counted, self.recorded)
+
+    def test_missing_added_or_moved_selections_stop_it(self):
+        for change in (lambda x: x.pop(0), lambda x: x.pop(1), lambda x: x.pop(), lambda x: x.append(x[2]), lambda x: x.reverse(), lambda x: x[1].update(chosen="other"), lambda x: x.clear()):
+            for changed in ("counted", "recorded", "both"):
+                counted, recorded = copy.deepcopy(self.counted), copy.deepcopy(self.recorded)
+                for selections in [counted] * (changed != "recorded") + [recorded] * (changed != "counted"):
+                    change(selections)
+                with self.subTest(changed=changed), self.assertRaisesRegex(c.Stop, "nothing was recorded, because other selections"):
+                    c.accepted(s, counted, recorded)
+
+    def test_a_generated_project_with_errors_stops_it(self):
+        c.require_no_errors({"exit_status": 0, "errors": []})
+        for status, errors in ((2, ["src/a.ts(1,1) TS2322"]), (1, []), (0, ["src/a.ts(1,1) TS2322"]), (None, [])):
+            with self.assertRaisesRegex(c.Stop, "does not pass its type check"):
+                c.require_no_errors({"exit_status": status, "errors": errors})
 
 
 class Expected(unittest.TestCase):
@@ -1173,7 +1227,7 @@ class Expected(unittest.TestCase):
         self.assertEqual([x["observed_only"] for x in want], [["executed_units", "functions_run"], [], []])
         self.assertTrue(all((k in f) == (k not in x["observed_only"]) for x in want for f in x["files"] for k in s.MEASURES))
         path = want[1]["files"][3]["path"]
-        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1434"),
+        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1505"),
                             (lambda x: x[1]["no_case"]["files"][3]["scripts"].update(own=1), "without a case: " + path), (lambda x: x[0]["no_case"]["files"][5]["loaded_units"].update(own=1), "without a case: " + want[0]["files"][5]["path"]), (lambda x: x[0]["no_case"]["files"][5].update(cases_found=0), "without a case: "), (lambda x: x[0]["no_case"]["files"].reverse(), "without a case: the test files are in another order"),
                             (lambda x: x[2]["transformations"].update(count=1), "workload: transformations: "), (lambda x: x[2]["no_case"]["transformations"].update(count=1), "without a case: transformations: "), (lambda x: x[0]["loaded_by"]["own"].pop(), "loaded_by"), (lambda x: x[0].pop("no_case"), "without a case: "),
                             (lambda x: x[0].update(paths_sha256="0"), "paths_sha256"), (lambda x: x[0].update(commit="0"), "commit"), (lambda x: x[0]["files"].pop(), "expected"), (lambda x: x[0]["files"].reverse(), "another order"), (lambda x: x.pop(), "other selections"), (lambda x: x.reverse(), "other selections")):
@@ -1257,6 +1311,43 @@ class RealNode(unittest.TestCase):
         self.assertEqual((about["scripts"], about["loads"]), (2, 2))
         self.assertGreater(about["count"], 2)
 
+    def test_types_removed_from_many_modules_are_all_counted(self):
+        """V8's coverage can miss calls of a function that it has optimized, which needs some hundred modules."""
+        many = 900
+        for n in range(many):
+            self.add("src/many/m%d.ts" % n, "export const n: number = %d;\n" % n)
+        self.add("src/many.ts", "".join('import "./many/m%d.ts";\n' % n for n in range(many)))
+        self.add("test/three.test.ts", 'import { it } from "node:test";\nimport "../src/many.ts";\nit("works", () => {});\n')
+        self.run_tests("test/three.test.ts")
+        together = s.Together(self.project)
+        s.read_coverage(self.project, self.coverage, self.texts, ["repo/test/three.test.ts"], self.work, together)
+        self.assertEqual(together.transformations(["repo/test/three.test.ts"]), {"by": "node", "count": many + 2, "scripts": many + 2, "loads": many + 2, "by_file": [many + 2]})
+
+    def test_only_the_untimed_coverage_gets_the_arguments_for_exact_counts(self):
+        seen, start = [], s.h.start
+
+        def noted(args, cwd, work, extra=None):
+            seen.append((args, extra))
+            return start(args, cwd, work, extra=extra)
+        watched = s.watched(self.coverage, self.texts)
+        with mock.patch.object(s.h, "start", noted):
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, watched)
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, watched, {})
+            s.run_node(self.repo, ["test/one.test.ts"], self.work, {})
+        # As validation/timing.py calls it, and also if that ever asked for coverage.
+        s.run_node(self.repo, ["test/one.test.ts"], self.work, {}, start=noted)
+        s.run_node(self.repo, ["test/one.test.ts"], self.work, watched, start=noted)
+        self.assertEqual([args[:4] for args, _ in seen[:2]], [[s.h.NODE, "--no-opt", "--no-maglev", "--test"]] * 2)
+        for args, _ in seen[2:]:
+            self.assertEqual(args[:2], [s.h.NODE, "--test"])
+            self.assertFalse(set(s.EXACT_CALLS) & set(args))
+        for _, extra in seen[2:4]:
+            self.assertFalse({"NODE_OPTIONS", "NODE_V8_COVERAGE", "REDLINE_TEXTS"} & set(extra))
+
+    def test_an_argument_that_node_js_does_not_know_stops_the_count(self):
+        with mock.patch.object(s, "EXACT_CALLS", ["--no-such-argument"]), self.assertRaisesRegex(c.Stop, "reported nothing"):
+            self.run_tests("test/one.test.ts")
+
     def test_a_case_is_never_taken_for_none(self):
         """Node.js reports a file without one just as it reports a case that has the file's path as its name."""
         path = "test/three.test.ts"
@@ -1289,6 +1380,16 @@ class RealNode(unittest.TestCase):
         self.run_tests("test/three.test.ts")
         with self.assertRaisesRegex(c.Stop, "1 processes or workers ran no test file, not 0"):
             self.read("test/three.test.ts")
+
+    def test_the_simulated_page_and_the_setup_file_have_classes_of_their_own(self):
+        for name, text in (("page-kit", "export const open = () => 1;\n"), ("view-kit", 'import { open } from "page-kit";\nexport const show = open;\n')):
+            write(os.path.join(self.home, "node_modules", name, "index.js"), text)
+            write(os.path.join(self.home, "node_modules", name, "package.json"), '{"type": "module", "exports": "./index.js"}')
+        self.add("test/setup/page.ts", 'import { open } from "page-kit";\nopen();\n')
+        self.add("test/three.test.ts", 'import "./setup/page.ts";\nimport { it } from "node:test";\nimport { show } from "view-kit";\nit("shows", () => { show(); });\n')
+        self.run_tests("test/three.test.ts")
+        scripts = self.read("test/three.test.ts")[0]["scripts"]
+        self.assertEqual({name: scripts[name] for name in ("own", "package", "environment", "test", "test_support")}, {"own": 0, "package": 1, "environment": 1, "test": 1, "test_support": 1})
 
     MAKES = 'import { it } from "node:test";\nimport "happy-dom";\nit("makes it", () => { %s });\n'
 

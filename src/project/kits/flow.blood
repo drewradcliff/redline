@@ -1,0 +1,81 @@
+/// Work that takes time: a limit to how much is done at once, and trying again.
+namespace redline.project.kits.flow
+
+/// Its files: the path within the package, and the text.
+pub const FILES: [(str, str); 6] = [
+    ("backoff.js", """
+        /** How long to wait before try number `n`, counted from one: twice as long each time, up to `most`. */
+        export const backoff = (n, first, most = 30_000) => Math.min(first * 2 ** (n - 1), most);
+
+        """),
+    ("each-limited.js", """
+        /** Does `run` for every item, at most `limit` at once. Gives what became of each, in their order. */
+        export async function eachLimited(items, limit, run) {
+          const out = new Array(items.length);
+          const entries = items.entries();
+          // All of them take from the same entries, so each entry is taken once.
+          const worker = async () => {
+            for (const [i, item] of entries) [out[i]] = await Promise.allSettled([run(item)]);
+          };
+          await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+          return out;
+        }
+
+        """),
+    ("index.d.ts", """
+        /** Work that takes time: how much at once, and what to do when it fails. */
+
+        /** What became of each item, in their order. At most `limit` are worked on at once. */
+        export declare function eachLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]>;
+
+        export interface Tries {
+          /** How often to try again. */
+          readonly times: number;
+          /** Milliseconds before the second try. It is twice as long before each further one. */
+          readonly wait: number;
+          readonly signal?: AbortSignal;
+        }
+        export declare function retry<T>(run: () => Promise<T>, tries: Tries): Promise<T>;
+
+        """),
+    ("index.js", """
+        export { eachLimited } from "./each-limited.js";
+        export { retry } from "./retry.js";
+
+        """),
+    ("pause.js", """
+        /** Waits so many milliseconds. When `signal` is aborted it fails at once, with the reason. */
+        export function pause(length, signal) {
+          return new Promise((resolve, reject) => {
+            if (signal?.aborted) return reject(signal.reason);
+            const stop = () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            };
+            const timer = setTimeout(() => {
+              signal?.removeEventListener("abort", stop);
+              resolve();
+            }, length);
+            signal?.addEventListener("abort", stop, { once: true });
+          });
+        }
+
+        """),
+    ("retry.js", """
+        import { backoff } from "./backoff.js";
+        import { pause } from "./pause.js";
+
+        /** Tries again when `run` fails, up to `times` more. Then it fails as the last try did. */
+        export async function retry(run, { times, wait, signal }) {
+          for (let n = 1; ; n += 1) {
+            try {
+              return await run();
+            } catch (error) {
+              if (n > times || signal?.aborted) throw error;
+              await pause(backoff(n, wait), signal);
+            }
+          }
+        }
+
+        """),
+]

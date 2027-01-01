@@ -24,7 +24,7 @@ pub const STEPS: [redline.worktree.Step; 13] = [
     redline.worktree.Step { id: "remove-worktree", category: .WorktreeRemove },
 ]
 
-/// The module the agent edits. 16 files import it, and 86 of the project's test files load it.
+/// The module the agent edits. 22 source files import it, 18 of them as a value, and 297 of the project's test files load it.
 pub const PATH: str = "src/shared/album/imported-album.ts"
 /// The module's own test file.
 pub const TEST: str = "test/shared/album/imported-album.test.ts"
@@ -46,24 +46,23 @@ priv const CORRECTION: (str, str) = ("tagWeight = 0)", "tagWeight = 1)")
 
 /// Exactly what the type check must print after the first edit.
 pub const DIAGNOSTICS: str = """
-    src/features/profile/daily-profile.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
-    src/features/record/filtered-record.ts(88,13): error TS2554: Expected 3 arguments, but got 2.
-    src/services/document/external-document.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
-    src/services/notice/featured-notice.ts(67,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/album/imported-album.ts(200,36): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/album/imported-album.ts(256,36): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/alert/cached-alert.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/alert/invited-alert.ts(49,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/badge/grouped-badge.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/badge/linked-badge.ts(70,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/budget/archived-budget.ts(54,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/budget/assigned-budget.ts(78,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/calendar/local-calendar.ts(55,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/campaign/grouped-campaign.ts(52,13): error TS2554: Expected 3 arguments, but got 2.
-    src/shared/card/global-card.ts(56,13): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(31,12): error TS2554: Expected 3 arguments, but got 2.
-    test/shared/album/imported-album.test.ts(32,12): error TS2554: Expected 3 arguments, but got 1.
-    test/shared/album/imported-album.test.ts(39,12): error TS2554: Expected 3 arguments, but got 1.
+    src/features/profile/daily-profile.ts(65,13): error TS2554: Expected 3 arguments, but got 2.
+    src/features/record/filtered-record.ts(93,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/document/external-document.ts(66,13): error TS2554: Expected 3 arguments, but got 2.
+    src/services/notice/featured-notice.ts(76,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/album/imported-album.ts(240,36): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/cached-alert.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/alert/invited-alert.ts(57,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/grouped-badge.ts(61,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/badge/linked-badge.ts(78,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/archived-budget.ts(59,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/budget/assigned-budget.ts(83,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/calendar/local-calendar.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/campaign/grouped-campaign.ts(60,13): error TS2554: Expected 3 arguments, but got 2.
+    src/shared/card/global-card.ts(62,13): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(42,12): error TS2554: Expected 3 arguments, but got 2.
+    test/shared/album/imported-album.test.ts(43,12): error TS2554: Expected 3 arguments, but got 1.
+    test/shared/album/imported-album.test.ts(50,12): error TS2554: Expected 3 arguments, but got 1.
 
     """
 
@@ -73,17 +72,12 @@ pub const FAILURES: str = """
     costs what it and its links cost: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 7, got 6
     keeps what it is linked to: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 22, got 21
     is spread for Import, from 12: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 609, got 522
-    is spread for Ranking, from 20: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2597, got 2226
-    is spread for Import, from 49: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 2163, got 1854
-    is spread for Ranking, from 57: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 6223, got 5334
-    is spread for Import, from 86: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 3717, got 3186
-    is spread for Ranking, from 94: testCodeFailure ERR_ASSERTION AssertionError strictEqual, expected 9849, got 8442
 
     """
 
 /// The bundle of the corrected application, on every platform. With the mistake still there it is
 /// another one.
-pub const BUNDLE_SHA256: str = "b070f83e174529723bad409199691bdd5f57a259e6d774a21f8f4e5fc9b199fb"
+pub const BUNDLE_SHA256: str = "f7a163478b80593e472b01e3f47d33c8a79497e5d205834505f3a985b47daae9"
 
 /// The numbers of test files that `test-related` can run. Which one a finished workload will use is
 /// not decided.
@@ -170,6 +164,7 @@ pub fn task(files: [redline.project.packages.File], count: u64, expected: Expect
 }
 
 /// Every test file that is about a module, and how many of them load the edited module when they run.
+/// What prepares the tests is none: it has no case.
 /// Those come first: [[TEST]], then the others by the fewest imports between them and the module, then
 /// by path. The rest follow by path. So a shorter selection is always the start of a longer one.
 pub fn related_tests(files: [redline.project.packages.File]) -> (Vec<str>, u64) {
@@ -189,7 +184,7 @@ pub fn related_tests(files: [redline.project.packages.File]) -> (Vec<str>, u64) 
     let ranked: Vec<(u64, str)> = []
     let loading: u64 = 0
     for f in files {
-        if !f.path.starts_with("test/") || f.path == ENTRY_TEST { continue }
+        if !f.path.starts_with("test/") || !f.path.ends_with(".test.ts") || f.path == ENTRY_TEST { continue }
         if distance.contains(f.path) { loading += 1 }
         ranked.push((if f.path == TEST { 0 } else { distance.get(f.path) ?? round }, f.path.clone()))
     }
