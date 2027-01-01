@@ -1161,24 +1161,24 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(s.unmet(dict(enforced, limits=[]))), 10)
         self.assertEqual([s.together(x) for x in ([], ["would pass"], ["would pass", "missing evidence"], ["missing evidence", "would fail"])], ["missing evidence", "would pass", "missing evidence", "would fail"])
 
-    def test_the_present_project_meets_one_line_and_would_fail_six(self):
+    def test_the_present_project_meets_two_lines_and_would_fail_five(self):
         counted = filled(c.load("expected", "scripts.json")["selections"])
         part = s.part_c(counted)
         self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][:4]},
-                         {"Own modules, median": (77, 748), "Own modules, 90th percentile": (727, 767), "Package scripts, median": (126, 2563), "Package scripts, 90th percentile": (126, 2586)})
-        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail", "would pass"] + ["would fail"] * 5 + ["missing evidence"] * 3)
+                         {"Own modules, median": (1297, 748), "Own modules, 90th percentile": (1298, 767), "Package scripts, median": (138, 2563), "Package scripts, 90th percentile": (138, 2586)})
+        self.assertEqual([row["verdict"] for row in part["limits"]], ["would fail"] * 4 + ["would pass", "would fail", "would pass"] + ["missing evidence"] * 3)
         self.assertEqual((part["enforced"], part["verdict"], s.unmet(part)), (False, "would fail", []))
-        self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (484681, 6309040), "Loaded size of package scripts, median": (72848, 12164306)})
+        self.assertEqual({row["measure"]: (row["value"], row["primary"]) for row in part["limits"][4:6]}, {"Loaded size of own modules, median": (8824134, 6309040), "Loaded size of package scripts, median": (78869, 12164306)})
         shown = s.markdown(part)
         self.assertEqual(shown.count("**Observed only for element-web:** repeated runs of the same files differed"), 6)
         self.assertIn("Together: **would fail**.", shown)
-        self.assertIn("| Share of light tests | 33 of 60 (55%) | 10 of 60 (17%) | 10 points | **would fail** |", shown)
-        self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 24 / 30 / 77 / 713 / 727 |", shown)
+        self.assertIn("| Share of light tests | 14 of 60 (23%) | 10 of 60 (17%) | 10 points | would pass |", shown)
+        self.assertIn("| Own modules | 12 / 110 / 748 / 753 / 767 | 24 / 1,297 / 1,297 / 1,298 / 1,298 |", shown)
 
         def reverse(value):
             return {k: reverse(x) for k, x in reversed(list(value.items()))} if isinstance(value, dict) else [reverse(x) for x in value] if isinstance(value, list) else value
         self.assertEqual(s.markdown(reverse(part)), shown)  # The order of the keys in a file says nothing.
-        self.assertEqual([x["paths_sha256"][:8] for x in counted], ["c032e5ef", "56d0d39c", "71ac0f13"])
+        self.assertEqual([x["paths_sha256"][:8] for x in counted], ["c032e5ef", "56d0d39c", "4db6cd81"])
 
 
 class Accepting(unittest.TestCase):
@@ -1227,7 +1227,7 @@ class Expected(unittest.TestCase):
         self.assertEqual([x["observed_only"] for x in want], [["executed_units", "functions_run"], [], []])
         self.assertTrue(all((k in f) == (k not in x["observed_only"]) for x in want for f in x["files"] for k in s.MEASURES))
         path = want[1]["files"][3]["path"]
-        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1347"),
+        for change, why in ((lambda x: x[1]["files"][3]["scripts"].update(own=1), path), (lambda x: x[1]["files"][3]["evaluations"].update(package=99), path), *[(lambda x, k=k: x[1]["files"][3][k].update(own=1), path) for k in s.SIZES], (lambda x: x[0]["files"][5]["loaded_units"].update(runner=1), want[0]["files"][5]["path"]), (lambda x: x[1].update(observed_only=["executed_units"]), "observed_only"), (lambda x: x[0].update(observed_only=[]), want[0]["files"][5]["path"]), (lambda x: x[0]["files"][5].update(outcomes_sha256="0" * 64), want[0]["files"][5]["path"]), (lambda x: x[1]["files"][3].update(passed=0), path), (lambda x: x[2].update(passed=1), "workload: passed: found 1, expected 1505"),
                             (lambda x: x[1]["no_case"]["files"][3]["scripts"].update(own=1), "without a case: " + path), (lambda x: x[0]["no_case"]["files"][5]["loaded_units"].update(own=1), "without a case: " + want[0]["files"][5]["path"]), (lambda x: x[0]["no_case"]["files"][5].update(cases_found=0), "without a case: "), (lambda x: x[0]["no_case"]["files"].reverse(), "without a case: the test files are in another order"),
                             (lambda x: x[2]["transformations"].update(count=1), "workload: transformations: "), (lambda x: x[2]["no_case"]["transformations"].update(count=1), "without a case: transformations: "), (lambda x: x[0]["loaded_by"]["own"].pop(), "loaded_by"), (lambda x: x[0].pop("no_case"), "without a case: "),
                             (lambda x: x[0].update(paths_sha256="0"), "paths_sha256"), (lambda x: x[0].update(commit="0"), "commit"), (lambda x: x[0]["files"].pop(), "expected"), (lambda x: x[0]["files"].reverse(), "another order"), (lambda x: x.pop(), "other selections"), (lambda x: x.reverse(), "other selections")):

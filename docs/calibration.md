@@ -125,12 +125,12 @@ Part A is complexity and topology, and part B is total resources; [the design](d
 
 ### The present project
 
-Project `3b5136fdd378f9cc3d32a54708f9649395442b98`. **Counted by the compiler on 2026-12-31, macOS ARM64, and not timed.** Its tests load [more](#what-the-tests-load) than the first one's.
+Project `08408e0a52dc0d3e9efd61bc356372a9cff520bf`. **Counted by the compiler on 2026-12-31, macOS ARM64, and not timed.** Its tests load [more](#what-the-tests-load) than the first one's. [The project before it](design-test-cost.md#the-step-before) is in the history.
 
 | Part | | Generated | element-web | Limit | Within |
 |---|---|---|---|---|---|
-| A | Types per 1,000 lines | 873 | 1,127 | factor of 1.5 | yes |
-| A | Instantiations per 1,000 lines | 4,451 | 5,886 | factor of 1.5 | yes |
+| A | Types per 1,000 lines | 878 | 1,127 | factor of 1.5 | yes |
+| A | Instantiations per 1,000 lines | 4,319 | 5,886 | factor of 1.5 | yes |
 | A | Imports, median, 90th and 99th percentile | 3 / 12 / 28 | 3 / 11 / 32 | factor of 1.5, or 2 files | yes |
 | A | Importers, median, 90th and 99th percentile | 2 / 9 / 66 | 2 / 10 / 80 | factor of 1.5, or 2 files | yes |
 | A | Files in cycles | 28% | 30% | 10 points | yes |
@@ -138,7 +138,7 @@ Project `3b5136fdd378f9cc3d32a54708f9649395442b98`. **Counted by the compiler on
 | B | CPU time to check | | | factor of 1.5 | **not measured** |
 | B | Compiler memory | | | factor of 1.5 | **not measured** |
 
-It has 5,164 files with 936,368 lines, 817,143 types and 4,167,444 instantiations, and no error. 311,118 lines are application source, in 2,026 files. 134,673 are tests, in 401 test files and one that prepares the page.
+It has 5,165 files with 964,925 lines, 847,326 types and 4,167,487 instantiations, and no error. 318,674 lines are application source, in 2,026 files. 155,637 are tests, in 401 test files and one that prepares the page.
 
 ### Everything measured
 
@@ -199,52 +199,52 @@ In the first three the generated project is between the two or close to element-
 
 - **It needs 26% more compiler memory than element-web, and 2% to 9% less CPU time.** Its views accept about 130 properties each, for every type of item, which the compiler keeps track of. In a trial with one event per view instead of 126, it had 2.0 million symbols instead of 3.6 million, and needed 1,046 MiB. element-web has 2.0 million. For compiler memory on its own this may err on the safe side. **It does not show that the whole workload does.** How many agents fit also depends on testing, bundling, Git, peak rather than live memory, and what runs at the same time, and none of that has been compared with a real project.
 - **It has 24% fewer types and 22% fewer instantiations per 1,000 lines.** Closing that would have meant code whose only purpose is to be slow to check.
-- **It has about half as many test lines,** and the present one about four fifths, because the number of test files comes from the median of nine projects, and element-web has twice as many.
+- **It has about half as many test lines,** and the present one about nine tenths, because the number of test files comes from the median of nine projects, and element-web has twice as many.
 - **Its code is more uniform than real code.** Modules are built from eleven kinds of operation, with different names, fields and numbers. Anything that gains from repetition, such as compression, may gain more here.
 - **It was tuned to element-web.** The import counts follow that project's distribution. The share of views was raised once, after a first version had too few instantiations: about half of element-web's source lines are in files with views.
 - **Only type-checking has been compared.** Whether testing and bundling cost what they do in a real project is not known yet.
 
 ## What the tests load
 
-Whether the generated tests load what real ones do, by [part C of the design](design-test-cost.md#part-c-provisional-limits). **They do not: one of the seven lines that can be judged "would pass", and together it says "would fail".** [The design](design-test-cost.md#the-candidate) says what was built and why it falls short. Part C is in evaluation mode. `make calibrate` works it out, prints every line and writes it to the result with `"enforced": false`, and only the twelve limits above decide whether it succeeds.
+Whether the generated tests load what real ones do, by [part C of the design](design-test-cost.md#part-c-provisional-limits). **They do not: two of the seven lines that can be judged "would pass", and together it says "would fail".** They load too few packages, and now too many modules of the project itself. [The design](design-test-cost.md#the-candidate) says what was built and why it falls short. Part C is in evaluation mode. `make calibrate` works it out, prints every line and writes it to the result with `"enforced": false`, and only the twelve limits above decide whether it succeeds.
 
-**[The first project's counts](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/docs/calibration.md#what-the-tests-load), of 2026-12-30, and [each of its test files'](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/calibration/expected/scripts.json) are in the history.** Everything in this section is about the present one.
+**[The first project's counts](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/docs/calibration.md#what-the-tests-load), of 2026-12-30, and [each of its test files'](https://github.com/drewradcliff/redline/blob/118e9731574d43361710541405f50ac1c95f497c/calibration/expected/scripts.json) are in the history.** So are those of [the project before linked records](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/docs/calibration.md#what-the-tests-load), and [its test files'](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/calibration/expected/scripts.json), with [a comparison](design-test-cost.md#the-candidate). Everything in this section is about the present one.
 
 Counted on 2026-12-31, macOS ARM64. element-web gave exactly the counts of 2026-12-30 again, and what was executed in it is still from that day. 60 test files of each project, in the order of the SHA-256 of their paths:
 
 | | Generated | element-web | Limit | |
 |---|---|---|---|---|
-| Own modules, median | 77 | 748 | factor of 1.5 | would fail |
-| Own modules, 90th percentile | 727 | 767 | factor of 1.5 | would pass |
-| Package scripts, median | 126 | 2,563 | factor of 1.5 | would fail |
-| Package scripts, 90th percentile | 126 | 2,586 | factor of 1.5 | would fail |
-| Loaded size of own modules, median | 484,681 | 6,309,040 | factor of 1.5 | would fail |
-| Loaded size of package scripts, median | 72,848 | 12,164,306 | factor of 1.5 | would fail |
-| Share of light tests | 33 of 60 (55%) | 10 of 60 (17%) | 10 points | would fail |
+| Own modules, median | 1,297 | 748 | factor of 1.5 | would fail |
+| Own modules, 90th percentile | 1,298 | 767 | factor of 1.5 | would fail |
+| Package scripts, median | 138 | 2,563 | factor of 1.5 | would fail |
+| Package scripts, 90th percentile | 138 | 2,586 | factor of 1.5 | would fail |
+| Loaded size of own modules, median | 8,824,134 | 6,309,040 | factor of 1.5 | would pass |
+| Loaded size of package scripts, median | 78,869 | 12,164,306 | factor of 1.5 | would fail |
+| Share of light tests | 14 of 60 (23%) | 10 of 60 (17%) | 10 points | would pass |
 | CPU time of 5, of 15 and of 60 test files | | | factor of 1.5 | **missing evidence** |
 
 **The last three of the ten lines [have not been measured](#the-cpu-time-of-the-tests), so part C cannot pass yet,** whatever the counts say. Once it is enforced, a line without evidence stops a calibration like one that fails.
 
 | 10th / 25th / 50th / 75th / 90th percentile | element-web | Generated | Generated, the workload's own 60 |
 |---|---|---|---|
-| Own modules | 12 / 110 / 748 / 753 / 767 | 24 / 30 / 77 / 713 / 727 | 27 / 36 / 48 / 714 / 746 |
-| Packages, with the simulated browser | 1,563 / 2,063 / 2,563 / 2,563 / 2,586 | 121 / 121 / 126 / 126 / 126 | 121 / 121 / 121 / 126 / 126 |
+| Own modules | 12 / 110 / 748 / 753 / 767 | 24 / 1,297 / 1,297 / 1,298 / 1,298 | 28 / 1,297 / 1,297 / 1,298 / 1,298 |
+| Packages, with the simulated browser | 1,563 / 2,063 / 2,563 / 2,563 / 2,586 | 133 / 133 / 138 / 138 / 138 | 133 / 138 / 138 / 138 / 138 |
 | The simulated browser alone | 0 / 468 / 468 / 468 / 468 | 40 at each percentile | 40 at each percentile |
 | Test support | 10 / 11 / 27 / 27 / 28 | 1 at each percentile | 1 at each percentile |
 | Test runner | 40 for every file | 0 | 0 |
-| Light tests | 10 of 60 | 33 of 60 | 38 of 60 |
-| Tests that passed | 727 | 1,181 | 1,347 |
+| Light tests | 10 of 60 | 14 of 60 | 11 of 60 |
+| Tests that passed | 727 | 1,314 | 1,505 |
 
 Sizes are in [UTF-16 units](#size-and-what-runs), in thousands here:
 
 | 10th / 25th / 50th / 75th / 90th percentile | element-web | Generated | Generated, the workload's own 60 |
 |---|---|---|---|
-| Loaded: own modules | 1,405 / 2,013 / 6,309 / 6,361 / 6,454 | 154 / 201 / 485 / 4,637 / 4,718 | 199 / 246 / 353 / 4,652 / 4,827 |
-| Loaded: packages, with the simulated browser | 7,397 / 10,328 / 12,164 / 12,164 / 12,344 | 71 / 71 / 73 / 73 / 73 | 71 / 71 / 71 / 73 / 73 |
-| Executed: own modules | 783 / 1,160 / 3,068 / 3,106 / 3,214 | 71 / 96 / 222 / 2,145 / 2,179 | 90 / 115 / 158 / 2,155 / 2,235 |
-| Executed: packages, with the simulated browser | 2,384 / 3,601 / 4,680 / 4,937 / 5,233 | 43 / 54 / 60 / 64 / 70 | 43 / 58 / 60 / 64 / 68 |
-| Functions that ran, not in thousands: own modules | 361 / 733 / 1,646 / 1,764 / 1,886 | 15 / 23 / 43 / 70 / 139 | 20 / 34 / 54 / 83 / 153 |
-| Functions that ran, not in thousands: packages, with the simulated browser | 1,240 / 1,702 / 2,290 / 2,803 / 3,274 | 138 / 219 / 289 / 322 / 382 | 138 / 262 / 290 / 328 / 368 |
+| Loaded: own modules | 1,405 / 2,013 / 6,309 / 6,361 / 6,454 | 155 / 8,824 / 8,824 / 8,831 / 8,840 | 203 / 8,824 / 8,824 / 8,837 / 8,848 |
+| Loaded: packages, with the simulated browser | 7,397 / 10,328 / 12,164 / 12,164 / 12,344 | 77 / 77 / 79 / 79 / 79 | 77 / 79 / 79 / 79 / 79 |
+| Executed: own modules | 783 / 1,160 / 3,068 / 3,106 / 3,214 | 73 / 4,050 / 4,056 / 4,061 / 4,070 | 102 / 4,051 / 4,057 / 4,067 / 4,072 |
+| Executed: packages, with the simulated browser | 2,384 / 3,601 / 4,680 / 4,937 / 5,233 | 47 / 61 / 67 / 70 / 75 | 59 / 65 / 67 / 71 / 75 |
+| Functions that ran, not in thousands: own modules | 361 / 733 / 1,646 / 1,764 / 1,886 | 18 / 27 / 46 / 76 / 143 | 22 / 32 / 59 / 107 / 154 |
+| Functions that ran, not in thousands: packages, with the simulated browser | 1,240 / 1,702 / 2,290 / 2,803 / 3,274 | 147 / 254 / 321 / 349 / 405 | 253 / 289 / 327 / 363 / 404 |
 
 `make count-scripts` prints the exact figures, and those of the other classes. It also compares what the compiler counts in the generated project. After a deliberate and reviewed change of the generator, `python3 calibration/calibrate.py accept-generated` records both anew without timing anything. The references' records stay as they are. It writes nothing if element-web does not load exactly what is recorded, if a selection is missing, new or in another place, or if the generated project has a compiler error. **What was executed in element-web is one observation:** [it is not the same in every run](#what-is-not-the-same-in-every-run), and no limit or check uses it.
 
@@ -264,12 +264,12 @@ They do add to what runs. 10th / 25th / 50th / 75th / 90th percentile, sizes in 
 
 | | element-web, observed | Generated | Generated, the workload's own 60 |
 |---|---|---|---|
-| Executed without a case: own modules | 782 / 1,153 / 3,055 / 3,074 / 3,125 | 67 / 86 / 214 / 2,130 / 2,168 | 82 / 108 / 148 / 2,138 / 2,229 |
-| Added by the cases | 0.6 / 2.3 / 13 / 30 / 82 | 3.4 / 5.0 / 7.4 / 12 / 22 | 3.6 / 6.1 / 9.7 / 12 / 23 |
-| Executed without a case: packages, with the simulated browser | 2,380 / 3,594 / 4,669 / 4,671 / 4,710 | 33 at each percentile | 33 at each percentile |
-| Added by the cases | 4.9 / 7.7 / 188 / 405 / 529 | 9.8 / 21 / 27 / 31 / 36 | 9.8 / 25 / 27 / 31 / 35 |
+| Executed without a case: own modules | 782 / 1,153 / 3,055 / 3,074 / 3,125 | 68 / 4,046 / 4,046 / 4,049 / 4,052 | 84 / 4,046 / 4,046 / 4,051 / 4,055 |
+| Added by the cases | 0.6 / 2.3 / 13 / 30 / 82 | 4.7 / 6.2 / 8.0 / 13 / 23 | 5.5 / 7.4 / 10 / 21 / 24 |
+| Executed without a case: packages, with the simulated browser | 2,380 / 3,594 / 4,669 / 4,671 / 4,710 | 35 / 35 / 36 / 36 / 36 | 35 / 36 / 36 / 36 / 36 |
+| Added by the cases | 4.9 / 7.7 / 188 / 405 / 529 | 11 / 26 / 32 / 34 / 39 | 23 / 29 / 32 / 35 / 39 |
 | Functions that ran without a case, not in thousands: own modules | 357 / 672 / 1,618 / 1,625 / 1,641 | 0 for every file | 0 for every file |
-| Added by the cases | 4 / 16 / 63 / 152 / 225 | 15 / 23 / 43 / 70 / 139 | 20 / 34 / 54 / 83 / 153 |
+| Added by the cases | 4 / 16 / 63 / 152 / 225 | 18 / 27 / 46 / 76 / 143 | 22 / 32 / 59 / 107 / 154 |
 
 **None of the generated project's own functions run before the first case.** In element-web's median file 1,618 do. These are percentiles of the differences, which are not the differences of the percentiles. The sign is kept, as nothing rules out a negative one.
 
@@ -287,10 +287,10 @@ Different scripts that the 60 files load together, how many of them every file l
 
 | | element-web | Generated | Generated, the workload's own 60 |
 |---|---|---|---|
-| Own modules | 1,007 / 11 / 751 / 157 (29.1) | 923 / 0 / 82 / 103 (22.7) | 951 / 21 / 50 / 111 (18.1) |
-| Packages, with the simulated browser | 2,692 / 1,162 / 2,563 / 16 (52.2) | 126 / 59 / 126 / 0 (57.3) | 126 / 64 / 126 / 0 (56.5) |
-| The simulated browser alone | 468 / 0 / 468 / 0 (54.0) | 40 / 0 / 40 / 0 (56.0) | 40 / 0 / 40 / 0 (55.0) |
-| Test support | 47 / 10 / 27 / 19 (25.9) | 1 / 0 / 1 / 0 (56.0) | 1 / 0 / 1 / 0 (55.0) |
+| Own modules | 1,007 / 11 / 751 / 157 (29.1) | 1,328 / 0 / 1,297 / 27 (45.2) | 1,331 / 21 / 1,297 / 31 (48.1) |
+| Packages, with the simulated browser | 2,692 / 1,162 / 2,563 / 16 (52.2) | 138 / 76 / 138 / 0 (57.8) | 138 / 76 / 138 / 0 (57.9) |
+| The simulated browser alone | 468 / 0 / 468 / 0 (54.0) | 40 / 0 / 40 / 0 (56.0) | 40 / 0 / 40 / 0 (56.0) |
+| Test support | 47 / 10 / 27 / 19 (25.9) | 1 / 0 / 1 / 0 (56.0) | 1 / 0 / 1 / 0 (56.0) |
 
 - **Without a case it is almost the same.** Only element-web's differ, by 4 package scripts and 17 of test support, each loaded by one file.
 - **The same script** is the same file, and the same query if Vite made something else of it. The two kinds [without a name](#what-the-definitions-leave-open) go by what made them. The text may differ: that of 5 of element-web's scripts does, because [Vite transformed them twice](#transformations).
@@ -303,9 +303,9 @@ How often a tool made JavaScript of a module, as V8 counted the calls:
 
 | | element-web, by Vitest | Generated, by Node.js | Generated, the workload's own 60 |
 |---|---|---|---|
-| Transformations | 1,621 | 21,073 | 17,373 |
-| Different scripts among those that were loaded | 1,291 | 984 | 1,012 |
-| How often a test file loaded one | 40,408 | 21,073 | 17,373 |
+| Transformations | 1,621 | 60,183 | 64,087 |
+| Different scripts among those that were loaded | 1,291 | 1,389 | 1,392 |
+| How often a test file loaded one | 40,408 | 60,183 | 64,087 |
 
 The runs without a case have the same figures. **Vitest shares a transformed module between the test files that use the same Vite environment.** In this pinned setup of element-web there are two: the 54 test files with a simulated browser use one, and the 6 without use the other. 330 modules were needed in both and transformed twice. Another project or version can have other environments.
 

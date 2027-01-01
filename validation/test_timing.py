@@ -237,7 +237,7 @@ class Protocol(unittest.TestCase):
     def test_only_evidence_changes_the_three_lines_about_cpu_time(self):
         rows = lambda values: {"results": {"commands": [{"project": p, "test_files": n, "cpu_ns": {"median": x}} for (p, n), x in zip(m.COMMANDS, values)]}}
         without = m.judge(None)
-        self.assertEqual([row["verdict"] for row in without], ["would fail", "would pass"] + ["would fail"] * 5 + ["missing evidence"] * 3)
+        self.assertEqual([row["verdict"] for row in without], ["would fail"] * 4 + ["would pass", "would fail", "would pass"] + ["missing evidence"] * 3)
         # At the factor it is within, on both sides, and one nanosecond further it is not.
         for values, want in (((3, 2, 10**9, 2, 3, 10**9), ["would pass"] * 3), ((3 * 10**10, 2 * 10**10, 1, 2 * 10**10 - 1, 3 * 10**10 + 1, 1), ["would fail", "would fail", "would pass"]), ((3.0, 2.0, 1.5, 1.5, 3.5, 1.0), ["would fail", "would fail", "would pass"])):
             limits = m.judge(rows(values))

@@ -48,40 +48,61 @@ A count can be reached by padding, and then it means nothing. So:
 
 ### The candidate
 
-Built as described here, and **not enough for part C.** Counted without timing, on 60 files of each project by SHA-256 ([all counts](calibration.md#what-the-tests-load)):
+Built as described here, and **not enough for part C.** Counted without timing, on 60 files of each project by SHA-256 ([all counts](calibration.md#what-the-tests-load)). Linked records were added in a second step, and the column before it is what [the commit before that step](#the-step-before) recorded:
 
-| Part C | First project | Candidate | element-web | Limit | |
-|---|---|---|---|---|---|
-| Own modules, median | 26 | 77 | 748 | factor of 1.5 | would fail |
-| Own modules, 90th percentile | 48 | 727 | 767 | factor of 1.5 | **would pass** |
-| Package scripts, median | 3 | 126 | 2,563 | factor of 1.5 | would fail |
-| Package scripts, 90th percentile | 3 | 126 | 2,586 | factor of 1.5 | would fail |
-| Loaded size of own modules, median | 161,789 | 484,681 | 6,309,040 | factor of 1.5 | would fail |
-| Loaded size of package scripts, median | 3,881 | 72,848 | 12,164,306 | factor of 1.5 | would fail |
-| Share of light tests | 59 of 60 | 33 of 60 | 10 of 60 | 10 points | would fail |
-| CPU time of 5 test files | | | | factor of 1.5 | **missing evidence** |
-| CPU time of 15 test files | | | | factor of 1.5 | **missing evidence** |
-| CPU time of 60 test files | | | | factor of 1.5 | **missing evidence** |
+| Part C | First project | Before linked records | Candidate | element-web | Limit | |
+|---|---|---|---|---|---|---|
+| Own modules, median | 26 | 77 | 1,297 | 748 | factor of 1.5 | would fail, **now above** |
+| Own modules, 90th percentile | 48 | 727 | 1,298 | 767 | factor of 1.5 | would fail, **and would have passed before** |
+| Package scripts, median | 3 | 126 | 138 | 2,563 | factor of 1.5 | would fail |
+| Package scripts, 90th percentile | 3 | 126 | 138 | 2,586 | factor of 1.5 | would fail |
+| Loaded size of own modules, median | 161,789 | 484,681 | 8,824,134 | 6,309,040 | factor of 1.5 | **would pass** |
+| Loaded size of package scripts, median | 3,881 | 72,848 | 78,869 | 12,164,306 | factor of 1.5 | would fail |
+| Share of light tests | 59 of 60 | 33 of 60 | 14 of 60 | 10 of 60 | 10 points | **would pass** |
+| CPU time of 5 test files | | | | | factor of 1.5 | **missing evidence** |
+| CPU time of 15 test files | | | | | factor of 1.5 | **missing evidence** |
+| CPU time of 60 test files | | | | | factor of 1.5 | **missing evidence** |
+
+So two of the seven lines that can be judged would pass instead of one, but they are others. The ten calibration limits that need no timing [still hold](calibration.md#the-present-project).
 
 **What was built:**
 
-- **Eight packages with code that runs,** in 126 modules: `page-kit` simulates the page, `view-kit` renders, updates and cleans up, and the others hold data, stores, scheduling, validation, text and the tests' own helpers. The other 300 packages, of 308, are only read by the compiler.
+- **Nine packages with code that runs,** in 138 modules: `page-kit` simulates the page, `view-kit` renders, updates and cleans up, `route-kit` opens linked records, and the others hold data, stores, scheduling, validation, text and the tests' own helpers. The other 300 packages, of 309, are only read by the compiler.
 - **`test/setup/page.ts`** opens the page and cleans it after each case. It imports no module of the project. Tests without a view do not load it.
-- **A link is loaded where it is used.** A module that describes, reports or shows an item also shows the titles of what it is linked to, so it imports a function of each of those modules. Other modules keep `import type` for their later links. The rule goes by what a module does.
+- **A link is loaded where it is used.** A module that describes, reports or shows an item also shows what it is linked to, so it imports a function of each of those modules. Other modules keep `import type` for their later links, but for services.
+- **People can open what an item is linked to,** go on from there, and go back and forward. An address that leads nowhere says so, also when the last link is gone. A card shows this, and every service has a page that leads on, with or without a card of its own.
 
-**Why it falls short:**
+**Why it misses part C:**
 
-- **Packages.** Eight libraries written for this project are not the hundreds that an application installs. Nothing was added to fill the gap. The number of scripts and the amount of code are two different shortfalls:
+- **Own modules: nearly every test loads all services.** The 680 services form one import cycle. Each one's page needs the modules it is linked to at run time, so whoever reaches one service loads all 680, and 617 shared modules with them. 46 of the 60 files do, which are those about services and features. The other 14 are about shared data and load at most 54. **Nothing lies in between.** In element-web 14 of 60 load between 100 and 700.
+- **Packages.** Nine libraries written for this project are not the hundreds that an application installs. Nothing was added to fill the gap. The number of scripts and the amount of code are two different shortfalls:
 
   | Median of a test file | Candidate | At least, for the limit | |
   |---|---|---|---|
-  | Package scripts | 126 | 1,709 | 13.6 times as many |
-  | Their loaded size | 72,848 | 8,109,538 | 111 times as much |
+  | Package scripts | 138 | 1,709 | 12.4 times as many |
+  | Their loaded size | 78,869 | 8,109,538 | 103 times as much |
 
   The 90th percentile needs 1,724 scripts.
-- **Own modules: there are two kinds of test, and the median is between them.** A test either reaches the large import cycle and loads about 700 modules, or it does not and loads under 100. In element-web 50 of 60 load at least 100, here 27.
 
-Review has to decide what follows. The [fallback](#not-chosen) is to keep the tests light and say so.
+**What the service pages are worth, and what they cost.** Without them, a service that has no card would be a dead end, and 463 of the 680 have none. So people can go on from each, and the tests follow such links. The price is the cycle above, which is loaded at once because ordinary imports are. Loading a page only when somebody opens it would avoid that, but would make opening a record asynchronous, which was not wanted here. Review chose to keep the pages and report the overshoot.
+
+**What still leads nowhere:** features and shared data without a card have no page of their own. They can be opened, but not followed further. Of the 208 links that go from a feature with a card to another feature, 146 end at one like that.
+
+**Recommendation: keep this a draft, and do not enforce part C or time it for acceptance yet.** The counts come first, and five of seven miss. Two things need a decision, and neither should be settled by adjusting the generator until the numbers fit:
+
+1. **Whether one cycle that is loaded as a whole stands for an application.** It resembles element-web's [in the compiler's view](calibration.md#the-present-project), but not in what a test loads.
+2. **Whether the gap in packages can be closed at all** with code that does something. Honest additions have moved it from 126 to 138 of at least 1,709. If not, the claim has to change: either part C's package lines are reviewed for what they are meant to protect, or the [fallback](#not-chosen) applies, and results say what their tests do not stand for.
+
+#### The step before
+
+Commit `4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4` has the project before linked records, `3b5136fdd378f9cc3d32a54708f9649395442b98`, and everything recorded about it: [what its tests load](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/docs/calibration.md#what-the-tests-load), [every test file's row](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/calibration/expected/scripts.json), [its compiler counts](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/calibration/expected/generated.json) and [its selections](https://github.com/drewradcliff/redline/blob/4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4/docs/design-typescript-workload.md#which-tests-are-related). To make that project again, or count it, check out that commit and use its own tools:
+
+```sh
+git show 4ee3b774ffb25a1bc9209d5ca777f39caa9f77e4:calibration/expected/scripts.json    # only to read it
+make setup tools count-scripts    # in a checkout of that commit
+```
+
+**The 60 files by SHA-256 are the same ones in both,** and so are the paths of all 401 test files. The workload's own 60 are not: 37 are in both, because more files load the edited module.
 
 ## What is counted
 
@@ -249,18 +270,19 @@ Neither number is what a real project's structure gives. There, a change is test
 
 More imports at run time change which tests load the edited module, so nothing known about the selections carried over. All of it was worked out again for [the candidate](#the-candidate), without timing:
 
-| | First project | Candidate | Where it is recorded |
-|---|---|---|---|
-| Test files that load the edited module | 85, and the entry-point test | 245, and the entry-point test | `scripts/typescript.sh`, `validate.py`, documents |
-| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | The same positions | `validation/costs.py`, documents. `make validation-coverage` requires exactly these files and positions |
-| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | All new, but for the first file | Worked out in `src/typescript.blood`; digests in `validate.py` |
-| Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | 34 / 202 / 485 / 1,347 / 8,485, of 8,486 | The same |
-| Errors after the type change, search matches, failing cases | 18, 33 and 8 | 17, 32 and 4 | `src/typescript.blood` |
-| Project commit, packages digest, bundle digest | | New | `src/project/project.blood`, `src/typescript.blood`, `validate.py` |
-| Compiler counts and import graph | | New | `calibration/expected` |
+| | First project | Before linked records | Candidate | Where it is recorded |
+|---|---|---|---|---|
+| Test files that load the edited module | 85, and the entry-point test | 245, and the same | 296, and the same | `scripts/typescript.sh`, `validate.py`, documents |
+| Test files that fail with the defect | Not recorded | 4 | 4, at positions 1, 3, 4 and 14 | Worked out for this table with the whole suite |
+| Test files that call its functions | 4, at positions 1, 2, 3 and 8 | 4, at the same positions | 6, at positions 1 to 5 and 14 | `validation/costs.py`, documents. `make validation-coverage` requires exactly these files and positions |
+| Order of the related files, and the digest of every selection | 1, 5, 15, 60, 400 | All new, but for the first file | The same | Worked out in `src/typescript.blood`; digests in `validate.py` |
+| Cases in each selection, and in the suite | 44 / 159 / 473 / 1,434 / 7,791, of 7,792 | 34 / 202 / 485 / 1,347 / 8,485, of 8,486 | 30 / 187 / 443 / 1,505 / 9,311, of 9,312 | The same |
+| Errors after the type change, search matches, failing cases | 18, 33 and 8 | 17, 32 and 4 | 17, 32 and 3 | `src/typescript.blood` |
+| Project commit, packages digest, bundle digest | | New | New | `src/project/project.blood`, `src/typescript.blood`, `validate.py` |
+| Compiler counts and import graph | | New | New | `calibration/expected` |
 
-- **Rule 2 is applied to the new positions.** If the last test file that calls the edited module comes after position 15, 15 is out as well. **It comes at position 8, so rule 2 does not rule out 15.** Rules 1 and 3 need times.
-- Coverage is run again on all three platforms, and has to agree. So far it ran on macOS ARM64 only.
+- **Rule 2 is applied to the new positions.** If the last test file that calls the edited module comes after position 15, 15 is out as well. **It comes at position 14, so rule 2 does not rule out 15,** but only just: it was at 8 before linked records. Rules 1 and 3 need times.
+- Coverage is run again on all three platforms, and has to agree. So far the present one ran on macOS ARM64 only.
 - The three sets of 2026-12-26 stay published. They describe the light tests, and the tool does not compare them with anything newer.
 
 ## 400 files, and the ThinkPad

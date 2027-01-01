@@ -434,7 +434,7 @@ The published file of 2026-12-26 was made before this and stays as it is. The pr
 
 | Needed | Why | Who can do it |
 |---|---|---|
-| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [The direction is approved](design-test-cost.md): heavier ones. [A candidate](design-test-cost.md#the-candidate) loads more and still falls well short, so review has to decide again | Review |
+| A decision on what tests cost | They are 5 times cheaper than the reference's. Either the workload says that it stands for light tests, or the generator makes heavier ones and is calibrated again. [The direction is approved](design-test-cost.md): heavier ones. [A candidate](design-test-cost.md#the-candidate) loads far more of the project's own modules, now too many, and still far too few packages, so review has to decide again | Review |
 | Sets from the ThinkPad | Repeatability on Linux. See [the procedure](#on-linux) | Waits for the decision above |
 | A mix set from each of the two machines, of one source | [Redline's reading of power](#what-changed-with-each-schema) changed `src` since the sets here, so none of them can be compared with a new one. Whether their comparison depends on the number of test files, and whether their order reverses. Not whether the total can rank machines | As above |
 | Evidence of how many test files agents run | Choosing between 15 and 60 | Open |
