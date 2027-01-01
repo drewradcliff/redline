@@ -22,8 +22,8 @@ pub struct Shape {
 pub const STANDARD: Shape = Shape { sources: 2000, tests: 400, packages: 300, declaration_lines: 345_000, library_modules: 39, seed: 2010 }
 
 /// The commit that holds the standard project, and the digest of its packages, which are outside Git.
-pub const COMMIT: str = "3d0b8166d6e6f19e1e0220c94cc71960fc634cca"
-pub const PACKAGES_SHA256: str = "852877715e20d129c423ad243a01abe5370aa0564532d05498f857422058e51d"
+pub const COMMIT: str = "08408e0a52dc0d3e9efd61bc356372a9cff520bf"
+pub const PACKAGES_SHA256: str = "278b48333d1ed6514a045180e8f6acd2a320d3e022145e7aeade173418b59e0e"
 
 /// Packages that have TypeScript source instead of declarations.
 priv const LIBRARIES: [u64; 6] = [2, 7, 13, 21, 34, 55]
@@ -105,7 +105,7 @@ priv fn repo_files(shape: Shape) -> Vec<redline.project.packages.File> {
             let o = others[k]
             let beyond = graph.imports[o].clone()
             let next: Option<redline.project.cases.End> = if redline.project.code.has_pages(modules[o]) && beyond[0] != i { .Some(end_of(graph, modules[beyond[0]])) } else { .None }
-            targets.push(redline.project.cases.Target { at: end_of(graph, modules[o]), next })
+            targets.push(redline.project.cases.Target { at: end_of(graph, modules[o]), next, back: redline.project.code.has_pages(modules[o]) && beyond.contains(i) })
         }
         let want = redline.project.code.length_of(sizes[t] * 20 / shape.tests, TEST_LENGTH)
         let text = redline.project.cases.text_of(modules[i], "$SOURCES/$path", targets, redline.project.code.base_of(i, shape.seed), bases, want)

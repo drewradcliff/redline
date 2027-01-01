@@ -137,6 +137,7 @@ export const CHANGES = [
   { kind: "cleanup", file: "view-kit/hooks/use-effect.js", from: "slot.end = () => control.abort();", to: "slot.end = () => {};" },
   { kind: "find", file: "screen-kit/names/accessible-name.js", from: "if (own !== null) return own;", to: "" },
   { kind: "parse", file: "data-kit/schema/list.js", from: "if (!found.ok) return within(i, found);", to: "if (!found.ok) return found;" },
+  { kind: "ids", file: "data-kit/schema/record-id.js", from: " && input >= 0", to: "" },
   { kind: "validate", file: "data-kit/schema/one-of.js", from: "values.includes(input)", to: "values.length > 0" },
   { kind: "query", file: "data-kit/query/from.js", from: "from(rows.filter(test))", to: "from(rows)" },
   { kind: "links", file: "data-kit/links.js", from: "title: titleOf(item)", to: "title: name" },
@@ -147,9 +148,11 @@ export const CHANGES = [
   { kind: "another way", file: "store-kit/history/timeline.js", from: "present: next, future: []", to: "present: next, future: [present]" },
   { kind: "addresses", file: "route-kit/address/read.js", from: "String(id) === digits", to: 'digits !== ""' },
   { kind: "records", file: "route-kit/records/find-page.js", from: "waiting.push(...page.links());", to: "if (page === home) waiting.push(...page.links());" },
+  { kind: "circles", file: "route-kit/records/find-page.js", from: "if (seen.has(page.address)) continue;", to: "" },
   { kind: "opening", file: "route-kit/views/record-links.js", from: "onFollow(address);", to: "onFollow(pages[0].address);" },
   { kind: "going back", file: "route-kit/views/visit-buttons.js", from: "Back: undo(visits)", to: "Back: { ...visits, present: visits.past[0] ?? visits.present }" },
-  { kind: "another record", file: "route-kit/views/record-browser.js", from: "{ ...props, key: props.home.address }", to: "props" },
+  { kind: "another record", file: "route-kit/views/linked-records.js", from: "{ ...props, key: props.home.address }", to: "props" },
+  { kind: "no link left", file: "route-kit/views/linked-records.js", from: "(pages.length > 0 || moved)", to: "pages.length > 0" },
   { kind: "schedule", file: "flow-kit/each-limited.js", from: "Math.min(limit, items.length)", to: "items.length" },
   { kind: "retry", file: "flow-kit/retry.js", from: "n > times", to: "n > 1" },
 ];
@@ -158,7 +161,7 @@ export const CHANGES = [
 const COPIES = 4;
 
 /** What the tests say about each kind of operation. For each, one test file that says it is run. */
-export const SAID = ["is described", "is checked", "is stored", "is changed", "can be taken back", "is loaded", "is shown while it is loaded", "is reported", "is printed", "is selected", "is shown for", "is listed", "is edited", "leads to", "refuses an address"];
+export const SAID = ["is described", "is checked", "is stored", "is changed", "can be taken back", "is loaded", "is shown while it is loaded", "is reported", "is printed", "is selected", "is shown for", "is listed", "is edited", "leads to", "refuses an address", "leads back", "has a page", "goes round"];
 
 /** The first test file, in the order of paths, for every kind of operation. */
 export function sampleOf(project) {

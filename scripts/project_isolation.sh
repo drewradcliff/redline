@@ -64,5 +64,5 @@ status=0
 [ "$before" = "$(contents "$tmp/victim")" ] || fail "the unrelated repository changed"
 [ ! -e "$tmp/ran" ] || fail "the wrong tests ran"
 [ $status = 0 ] || { cat "$tmp/out" >&2; fail "project.sh did not pass"; }
-grep -q '^ok   all 8950 tests in a worktree$' "$tmp/out" || fail "the project's own tests did not run"
+grep -q '^ok   all 9312 tests in a worktree$' "$tmp/out" || fail "the project's own tests did not run"
 echo "ok   it cannot redirect project.sh"

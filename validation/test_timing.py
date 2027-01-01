@@ -229,7 +229,7 @@ class Protocol(unittest.TestCase):
 
     def test_the_recorded_outcomes_are_those_of_every_prefix(self):
         theirs, ours = m.expectations()
-        self.assertEqual([[sum(f["passed"] for f in s["files"][:n]) for n in m.SIZES] for s in (theirs, ours)], [[41, 151, 727], [186, 499, 1528]])
+        self.assertEqual([[sum(f["passed"] for f in s["files"][:n]) for n in m.SIZES] for s in (theirs, ours)], [[41, 151, 727], [187, 443, 1505]])
         for n, wrong in ((5, (201,) + v.SELECTIONS[5][1:]), (15, v.SELECTIONS[15][:2] + ("0" * 64,))):
             with mock.patch.dict(v.SELECTIONS, {n: wrong}), self.assertRaisesRegex(c.Stop, "not those of the workload's own %d" % n):
                 m.expectations()

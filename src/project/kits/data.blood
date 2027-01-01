@@ -2,7 +2,7 @@
 namespace redline.project.kits.data
 
 /// Its files: the path within the package, and the text.
-pub const FILES: [(str, str); 15] = [
+pub const FILES: [(str, str); 16] = [
     ("index.js", """
         export { linked } from "./links.js";
         export { pipe } from "./pipe.js";
@@ -11,6 +11,7 @@ pub const FILES: [(str, str); 15] = [
         export { object } from "./schema/object.js";
         export { oneOf } from "./schema/one-of.js";
         export { flag, number, text } from "./schema/primitives.js";
+        export { isId, recordId } from "./schema/record-id.js";
         export { record } from "./schema/record.js";
         export { createSelector } from "./selector.js";
 
@@ -118,6 +119,16 @@ pub const FILES: [(str, str); 15] = [
         export const text = of("string");
         export const number = of("number");
         export const flag = of("boolean");
+
+        """),
+    ("schema/record-id.js", """
+        import { bad, ok } from "./result.js";
+        import { schema } from "./schema.js";
+
+        /** Whether a number can name a record: it is still the same after it was written and read again. */
+        export const isId = (input) => Number.isSafeInteger(input) && input >= 0;
+
+        export const recordId = () => schema((input) => (isId(input) ? ok(input) : bad("an ID")));
 
         """),
     ("schema/record.js", """

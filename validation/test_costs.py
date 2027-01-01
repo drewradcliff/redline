@@ -48,11 +48,11 @@ class Coverage(unittest.TestCase):
 
     def expected(self):
         order = [costs.CALLERS.get(n, "test/%d.test.ts" % n) for n in range(1, 401)]
-        found = {p: {"loads": n < 245, "functions": ["costOf"] if p in costs.CALLERS.values() else []} for n, p in enumerate(order)}
+        found = {p: {"loads": n < 296, "functions": ["costOf"] if p in costs.CALLERS.values() else []} for n, p in enumerate(order)}
         return order, dict(found, **{costs.ENTRY_TEST: {"loads": True, "functions": []}})
 
     def test_only_the_recorded_coverage_is_accepted(self):
-        self.assertEqual(sorted(costs.CALLERS), [1, 2, 3, 4, 5, 11])
+        self.assertEqual(sorted(costs.CALLERS), [1, 2, 3, 4, 5, 14])
         costs.require_expected_coverage(*self.expected())
 
         def swap(order, a, b):
@@ -63,13 +63,13 @@ class Coverage(unittest.TestCase):
             "the entry test is missing": ("every test file", lambda o, f: f.pop(entry)),
             "another test file": ("every test file", lambda o, f: f.update({"test/x.test.ts": {"loads": False, "functions": []}})),
             "one is selected twice": ("every test file", lambda o, f: o.append(o[-1])),
-            "the last of them does not load it": ("exactly the first 245", lambda o, f: f["test/245.test.ts"].update(loads=False)),
-            "one in between does not load it": ("exactly the first 245", lambda o, f: f["test/100.test.ts"].update(loads=False)),
-            "one more loads it": ("exactly the first 245", lambda o, f: f["test/246.test.ts"].update(loads=True)),
-            "as many load it, but others": ("exactly the first 245", lambda o, f: swap(o, 245, 246)),
+            "the last of them does not load it": ("exactly the first 296", lambda o, f: f["test/296.test.ts"].update(loads=False)),
+            "one in between does not load it": ("exactly the first 296", lambda o, f: f["test/100.test.ts"].update(loads=False)),
+            "one more loads it": ("exactly the first 296", lambda o, f: f["test/297.test.ts"].update(loads=True)),
+            "as many load it, but others": ("exactly the first 296", lambda o, f: swap(o, 296, 297)),
             "one calls nothing": ("not the recorded test files", lambda o, f: f[first].update(functions=[])),
             "one more calls it": ("not the recorded test files", lambda o, f: f["test/20.test.ts"].update(functions=["costOf"])),
-            "a caller is at another position": ("not the recorded test files", lambda o, f: swap(o, 11, 12)),
+            "a caller is at another position": ("not the recorded test files", lambda o, f: swap(o, 14, 15)),
             "two callers changed places": ("not the recorded test files", lambda o, f: swap(o, 1, 2)),
             "the entry test does not load it": ("the entry test", lambda o, f: f[entry].update(loads=False)),
             "the entry test calls it": ("the entry test", lambda o, f: f[entry].update(functions=["costOf"])),

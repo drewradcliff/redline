@@ -56,9 +56,9 @@ test "the steps have the designed IDs and categories, in order" {
 test "the task for the standard project is the approved one" {
     let files = redline.project.files(redline.project.STANDARD)
     let .Some(task) = redline.typescript.task(files.repo, 60, redline.typescript.Expected {}) else { assert false; return }
-    assert redline.fixture.blob_id(task.broken) == "e4975492f1b7bb59b71ffd6a40a7081d33b5a85a"
-    assert redline.fixture.blob_id(task.fixed) == "954c2c4dcff9c3cdc2c5a86c4aa438088028edeb"
-    assert redline.fixture.blob_id(task.corrected) == "40cfe9c72189e81a66ed8fb8a3ed72071c71e99b"
+    assert redline.fixture.blob_id(task.broken) == "70150ec88cee94a2fa89eb7bd0e31058caf04494"
+    assert redline.fixture.blob_id(task.fixed) == "3a325ede3c4ad350a161a65b20d3f481d00bf57e"
+    assert redline.fixture.blob_id(task.corrected) == "987ad2aeb38175ba3d2deb8bb36c46d1747ec70a"
     assert task.search_output.lines().len() == 32 && task.expected.diagnostics.lines().len() == 17
     let files_with_errors: Vec<str> = []
     // Every expected error is at a call that the search found.
@@ -73,7 +73,7 @@ test "the task for the standard project is the approved one" {
     // The whole approved patch. The rest of these tests never spell it out.
     assert task.diff_output == """
         diff --git a/src/shared/album/imported-album.ts b/src/shared/album/imported-album.ts
-        index 0b519c52e8cdb10ba89f8bc877bf43fac8a72e09..40cfe9c72189e81a66ed8fb8a3ed72071c71e99b 100644
+        index c1708740549d64c05ed4ee4abddb34ba3de70c4c..987ad2aeb38175ba3d2deb8bb36c46d1747ec70a 100644
         --- a/src/shared/album/imported-album.ts
         +++ b/src/shared/album/imported-album.ts
         @@ -53,8 +53,8 @@ export function titleOfImportedAlbum(item: ImportedAlbum): string {
@@ -89,26 +89,26 @@ test "the task for the standard project is the approved one" {
              cost += costOfDefaultAgenda(item.links?.defaultAgenda ?? createDefaultAgenda(item.id + 2), depth - 1);
 
         """
-    assert std.text.count(task.one_fixed, "\npass ") == 32 && !task.one_fixed.contains("\nfail ")
-    assert std.text.count(task.one_broken, "\npass ") == 28 && std.text.count(task.one_broken, "\nfail ") == 4
+    assert std.text.count(task.one_fixed, "\npass ") == 30 && !task.one_fixed.contains("\nfail ")
+    assert std.text.count(task.one_broken, "\npass ") == 27 && std.text.count(task.one_broken, "\nfail ") == 3
 }
 
 test "selections of related test files are nested, and the same every time" {
     let files = redline.project.files(redline.project.STANDARD).repo
     let (order, loading) = redline.typescript.related_tests(files)
-    // `make check-typescript` checks with the pinned Node.js that these 245 are the ones.
-    assert order.len() == 400 && loading == 245
+    // `make check-typescript` checks with the pinned Node.js that these 296 are the ones.
+    assert order.len() == 400 && loading == 296
     assert order[0] == redline.typescript.TEST && !order.contains("test/main.test.ts")
     let seen = order.clone()
     seen.sort()
     for i in 1..seen.len() { assert seen[i] != seen[i - 1] }
-    let want: Vec<(u64, u64)> = [(1, 32), (5, 186), (15, 499), (60, 1528), (400, 8949)]
+    let want: Vec<(u64, u64)> = [(1, 30), (5, 187), (15, 443), (60, 1505), (400, 9311)]
     for (count, cases) in want {
         let .Some(task) = redline.typescript.task(files, count, redline.typescript.Expected {}) else { assert false; return }
         for i in 0..count { assert task.related[i] == order[i] }
         let shown = redline.typescript_report.tests(task).related
-        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 245)
-        if count == 60 { assert shown.sha256 == "895a5e0dc4259803256ee9ab0ec9253b144ec907d04e9a4edb319a7c2be8c40d" }
+        assert shown.files == count && shown.cases == cases && shown.loading_edited_module == std.num.min<u64>(count, 296)
+        if count == 60 { assert shown.sha256 == "4db6cd81cd53c552e2d3ad010d8a4e229f43bd276332e2ffb7ae1ae6559c5f1f" }
     }
     assert redline.typescript.task(files, 0, redline.typescript.Expected {}) is .None
     assert redline.typescript.task(files, 401, redline.typescript.Expected {}) is .None

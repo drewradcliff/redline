@@ -83,17 +83,17 @@ FORMLESS = "run %d gave no result of the form that this set needs"
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
 # These are for SCHEMA. A test compares them with the source, and timing.py reads three of them as literals.
 SELECTIONS = {
-    1: (32, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
-    5: (186, 5, "a7ca82068cd8bfcdd3c379d6400e9a89e932c2bbc034cfc3f99b6a1d6070e84a"),
-    15: (499, 15, "4858c31a2c6becba7494d3830bf051f2a1dea44970f23af8d1d0e31badfd5b8b"),
-    60: (1528, 60, "895a5e0dc4259803256ee9ab0ec9253b144ec907d04e9a4edb319a7c2be8c40d"),
-    400: (8949, 245, "f515dbd81f177522456709dc75a6d0e78eb19cfa29fbd6bca86eeefcb19fab2e"),
+    1: (30, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
+    5: (187, 5, "a7ca82068cd8bfcdd3c379d6400e9a89e932c2bbc034cfc3f99b6a1d6070e84a"),
+    15: (443, 15, "ecff1bae8a78a1988b2d6deeb10cdb96ceedf215f3942dc22405fd5f7df887bd"),
+    60: (1505, 60, "4db6cd81cd53c552e2d3ad010d8a4e229f43bd276332e2ffb7ae1ae6559c5f1f"),
+    400: (9311, 296, "4b2b935a6205adde27bc3a2a8d0c5aba89b500afc89cad9468660bd3e42d1eff"),
 }
-COMMIT = "3d0b8166d6e6f19e1e0220c94cc71960fc634cca"
-PACKAGES = "852877715e20d129c423ad243a01abe5370aa0564532d05498f857422058e51d"
-BUNDLE = "303c5e0220fc5c8d7b9474005d32b0650d97bb70970592a400cd524659b25495"
+COMMIT = "08408e0a52dc0d3e9efd61bc356372a9cff520bf"
+PACKAGES = "278b48333d1ed6514a045180e8f6acd2a320d3e022145e7aeade173418b59e0e"
+BUNDLE = "f7a163478b80593e472b01e3f47d33c8a79497e5d205834505f3a985b47daae9"
 # The cases of the edited module's own test file, and how many fail before the logic is fixed.
-ONE_FILE = (32, 4)
+ONE_FILE = (30, 3)
 Fixture = collections.namedtuple("Fixture", "selections commit packages bundle one_file")
 # The same for LIGHT_SCHEMAS. This is history: it never changes, whatever becomes of the project.
 LIGHT = Fixture(

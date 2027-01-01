@@ -6,8 +6,9 @@ namespace redline.project.cases
 /// even ID.
 pub struct End { pub name: redline.project.code.Name, pub path: str, pub status: str }
 
-/// A module that another refers to, and one that people can go on to from there.
-pub struct Target { pub at: End, pub next: Option<End> }
+/// A module that another refers to, one that people can go on to from there, and whether they can also come
+/// back to the first that way.
+pub struct Target { pub at: End, pub next: Option<End>, pub back: bool }
 
 /// The test file for `m`. `path` is where the module is, as the test imports it. `targets` are the first
 /// and the last module it refers to, and `bases` are what the first three add to a cost.
@@ -20,14 +21,19 @@ pub fn text_of(m: redline.project.code.Module, path: str, targets: Vec<Target>, 
     if other is .Some(o) { made.push((o.0.ty.clone(), o.1.clone())) }
     let body = first_cases(m, other, base, bases)
     if redline.project.code.has_pages(m) {
-        let purpose = ""
-        for s in m.sections { if purpose.is_empty() && s.kind == .Card { purpose = s.purpose.clone() } }
-        body.push(link_cases(m, purpose, targets))
-        names.push("$ty${purpose}Card")
         names.push("pageOf$ty")
         let last = targets[targets.len() - 1]
         if targets.len() > 1 { made.push((last.at.name.ty.clone(), last.at.path.clone())) }
         if last.next is .Some(e) { if !(made.any { one => one.0 == e.name.ty }) { made.push((e.name.ty.clone(), e.path.clone())) } }
+        if redline.project.code.has_card(m) {
+            let purpose = ""
+            for s in m.sections { if purpose.is_empty() && s.kind == .Card { purpose = s.purpose.clone() } }
+            body.push(link_cases(m, purpose, targets))
+            names.push("$ty${purpose}Card")
+        } else {
+            body.push(page_case(m, targets))
+        }
+        if last.back { body.push(circle_case(m, last.at)) }
     }
     let round: u64 = 0
     // Every operation is tested once, then again with other items while the file is short.
@@ -44,7 +50,7 @@ pub fn text_of(m: redline.project.code.Module, path: str, targets: Vec<Target>, 
     let out = ""
     // Only a test that shows something needs a page. The others stay as light as they are.
     if body.contains("show(") || body.contains("document.") { out.push("import \"$SETUP\";\n") }
-    out.push(import_of(body, ["findPage"], "route-kit"))
+    out.push(import_of(body, ["findPage", "linkedRecords"], "route-kit"))
     out.push(import_of(body, ["choose", "click", "press", "show", "type"], "screen-kit"))
     out.push(import_of(body, ["redo", "undo"], "store-kit"))
     out.push("import { describe, expect, it } from \"test-kit\";\n")
@@ -78,7 +84,7 @@ pub const SETUP_CODE: str = """
     """
 
 priv fn import_of(body: str, names: [str], package: str) -> str {
-    let used: Vec<str> = [n.clone() for n in names if body.contains(" $n(") || body.contains("($n(")]
+    let used: Vec<str> = [n.clone() for n in names if body.contains(" $n(") || body.contains("($n(") || body.contains("view($n,")]
     if used.is_empty() { "" } else { "import { ${std.text.join(used, ", ")} } from \"$package\";\n" }
 }
 
@@ -139,8 +145,85 @@ priv fn first_cases(m: redline.project.code.Module, other: Option<(redline.proje
     out
 }
 
+/// An item with a link to each of `targets`, and from the last one on, and the titles of what it is linked to.
+priv fn item_with_links(m: redline.project.code.Module, targets: Vec<Target>) -> (str, str) {
+    let links: Vec<str> = []
+    let titles: Vec<str> = []
+    for k in 0..targets.len() {
+        let (name, id): (redline.project.code.Name, u64) = (targets[k].at.name.clone(), if k == 0 { 8 } else { 6 })
+        let on = ""
+        if k + 1 == targets.len() { if targets[k].next is .Some(e) { on = ", { links: { ${e.name.local}: create${e.name.ty}(4) } }" } }
+        links.push("${name.local}: create${name.ty}($id$on)")
+        titles.push("\"${name.file}-$id\"")
+    }
+    ("create${m.name.ty}(9, { links: { ${std.text.join(links, ", ")} } })", std.text.join(titles, ", "))
+}
+
+/// What the page of a service says and where it leads, without showing it: it has no card.
+priv fn page_case(m: redline.project.code.Module, targets: Vec<Target>) -> str {
+    let (item, titles) = item_with_links(m, targets)
+    let me = m.name.file.clone()
+    let last = targets[targets.len() - 1]
+    let to = last.at.name.file.clone()
+    let (file, id, status): (str, u64, str) = match last.next {
+        .Some(e) => (e.name.file.clone(), 4, e.status.clone()),
+        .None => (to.clone(), if targets.len() > 1 { 6 } else { 8 }, last.at.status.clone()),
+    }
+    """
+
+          it("has a page that leads to what it is linked to", () => {
+            const page = pageOf${m.name.ty}($item);
+            expect([page.address, page.title, page.status]).toEqual(["/$me/9", "$me-9", "${m.statuses[1]}"]);
+            expect(page.links().map((link) => link.title)).toEqual([$titles]);
+            const found = ["/$file/$id", "/$to/7"].map((address) => findPage(page, address));
+            expect(found.map((one) => (one.ok ? `$${one.value.title} is $${one.value.status}` : one.error.message))).toEqual([
+              "$file-$id is $status",
+              "there is no ${to.replace("-", " ")} 7 here",
+            ]);
+          });
+
+        """
+}
+
+/// Two items that are linked to each other. The links can only be followed so many times, so that a search
+/// which goes round and round fails instead of never ending.
+priv fn circle_case(m: redline.project.code.Module, there: End) -> str {
+    let (ty, me, to) = (m.name.ty.clone(), m.name.file.clone(), there.name.file.clone())
+    """
+
+          it("goes round a circle of links, and comes back", () => {
+            let followed = 0;
+            const there = create${there.name.ty}(6, {
+              links: {
+                get ${m.name.local}(): ReturnType<typeof create$ty> {
+                  followed += 1;
+                  if (followed > 20) throw new Error("this never ends");
+                  return here;
+                },
+              },
+            });
+            const here = create$ty(9, { links: { ${there.name.local}: there } });
+            const home = pageOf$ty(here);
+            const missing = findPage(home, "/$to/7");
+            expect(missing.ok ? "" : missing.error.message).toBe("there is no ${to.replace("-", " ")} 7 here");
+            const visited: string[] = [];
+            const page = show(view(linkedRecords, { home, onVisit: (address) => visited.push(address) }));
+            click(page.text("Links (1)"));
+            click(page.role("link", "$to-6"));
+            click(page.role("link", "$me-9"));
+            expect(page.texts("heading")).toHaveLength(0);
+            expect(page.texts("link")).toEqual(["$to-6"]);
+            click(page.role("button", "Back"));
+            expect(page.role("article", "$to-6").textContent).toBe("$to-6${there.status}$me-9");
+            expect(visited).toEqual(["/$to/6", "/$me/9", "/$to/6"]);
+          });
+
+        """
+}
+
 /// What a person does with the links of an item: goes to the last one, on from there where that is possible,
-/// back, forward and another way. Then what happens when an address leads nowhere, or no longer does.
+/// back, forward and another way. Then what happens when an address leads nowhere, or no longer does, also when
+/// no link is left.
 /// `purpose` is that of a card.
 priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Target>) -> str {
     let ty = m.name.ty.clone()
@@ -148,20 +231,12 @@ priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Ta
     let last = targets[targets.len() - 1]
     let (two, id): (bool, u64) = if targets.len() > 1 { (true, 6) } else { (false, 8) }
     let (to, to_ty, to_local) = (last.at.name.file.clone(), last.at.name.ty.clone(), last.at.name.local.clone())
-    let links: Vec<str> = []
-    let titles: Vec<str> = []
+    let (item, all) = item_with_links(m, targets)
     let visited: Vec<str> = ["\"/$to/$id\""]
-    if two {
-        let first = targets[0].at.name.clone()
-        links.push("${first.local}: create${first.ty}(8)")
-        titles.push("\"${first.file}-8\"")
-    }
-    titles.push("\"$to-$id\"")
     let (further, onward, beyond, beyond_title) = ("", "", "", "")
     match last.next {
         .Some(e) => {
             let next = e.name.file.clone()
-            links.push("$to_local: create$to_ty($id, { links: { ${e.name.local}: create${e.name.ty}(4) } })")
             further = "$next-4"
             beyond = ", \"/$next/4\""
             beyond_title = ", \"$next-4\""
@@ -176,7 +251,7 @@ priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Ta
                     expect(page.texts("link")).toEqual(["$next-4"]);
                 """
         },
-        .None => links.push("$to_local: create$to_ty($id)"),
+        .None => {},
     }
     visited.push("\"/$me/9\"")
     visited.push("\"/$to/$id\"")
@@ -193,8 +268,6 @@ priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Ta
                 expect(page.role("button", "Forward").matches(":disabled")).toBe(true);
             """
     }
-    let all = std.text.join(titles, ", ")
-    let item = "create$ty(9, { links: { ${std.text.join(links, ", ")} } })"
     let (words, mine) = (to.replace("-", " "), me.replace("-", " "))
     """
 
@@ -202,7 +275,7 @@ priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Ta
             const visited: string[] = [];
             const item = $item;
             const page = show(view($ty${purpose}Card, { item, onOpen: () => visited.push("itself"), onVisit: (address) => visited.push(address) }));
-            click(page.text("Links (${titles.len()})"));
+            click(page.text("Links (${targets.len()})"));
             expect(page.texts("link")).toEqual([$all]);
             expect(page.role("button", "Back").matches(":disabled")).toBe(true);
             click(page.role("link", "$to-$id"));
@@ -235,6 +308,26 @@ priv fn link_cases(m: redline.project.code.Module, purpose: str, targets: Vec<Ta
             expect(page.texts("link")).toEqual(["$to-5"]);
             page.update(view($ty${purpose}Card, { item: create$ty(10, { links: { $to_local: create$to_ty(5) } }), at: "/$to/5" }));
             expect(page.texts("heading")).toEqual(["$me-10", "$to-5"]);
+          });
+
+          it("leads back when no link is left", () => {
+            const page = show(view($ty${purpose}Card, { item: create$ty(10), at: "/invalid" }));
+            expect(page.texts("alert")).toEqual(["/invalid is not an address"]);
+            click(page.role("button", "Back"));
+            expect([...page.texts("alert"), ...page.texts("link")]).toHaveLength(0);
+            page.update(view($ty${purpose}Card, { item: create$ty(9) }));
+            expect(page.texts("group")).toHaveLength(0);
+            const item = $item;
+            page.update(view($ty${purpose}Card, { item }));
+            click(page.text("Links (${targets.len()})"));
+            click(page.role("link", "$to-$id"));
+            page.update(view($ty${purpose}Card, { item: create$ty(9) }));
+            expect(page.texts("alert")).toEqual(["there is no $words $id here"]);
+            click(page.role("button", "Back"));
+            expect([...page.texts("alert"), ...page.texts("link")]).toHaveLength(0);
+            page.update(view($ty${purpose}Card, { item }));
+            click(page.role("button", "Forward"));
+            expect(page.texts("heading")).toEqual(["$me-9", "$to-$id"]);
           });
 
         """
@@ -345,6 +438,8 @@ priv fn case_of(m: redline.project.code.Module, s: redline.project.code.Section,
                 const deep = parse${ty}For$p({ ...saved, tags: ["one", 2] });
                 expect(deep.ok ? "" : deep.error.message).toBe("tags.1: expected a string");
                 expect(parse${ty}For$p(null).ok).toBe(false);
+                const ids = [0, Number.MAX_SAFE_INTEGER, -2, 1.5, 2 ** 53, "$from"].map((id) => parse${ty}For$p({ ...saved, id }));
+                expect(ids.map((one) => (one.ok ? one.value.id : one.error.message))).toEqual([0, Number.MAX_SAFE_INTEGER, ...Array<string>(4).fill("id: expected an ID")]);
               });
             """,
         .Summarize => {

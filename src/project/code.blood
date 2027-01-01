@@ -27,6 +27,8 @@ pub struct Module {
     pub sections: Vec<Section>
     /// Whether it refers to other modules.
     pub linked: bool
+    /// Whether it is a service. Each of their items is a place that people can go to, also without a card.
+    pub service: bool
     /// Whether it may show something: a package with source has no views.
     pub views: bool
     /// The text of the item itself, and that of the operations. What it is linked to stands between them.
@@ -121,7 +123,7 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
     }
     fields.sort()
     fields.dedup()
-    let m = Module { index: i, name, statuses, fields, sections: [], linked: !others.is_empty(), views: part != .Library, item: "", body: "" }
+    let m = Module { index: i, name, statuses, fields, sections: [], linked: !others.is_empty(), service: part == .Core, views: part != .Library, item: "", body: "" }
     m.item = item(m, others, packages, base_of(i, seed))
     let lines = std.text.count(m.item, "\n") + others.len() + packages.len()
     let turn = rng.next() % 40
@@ -132,7 +134,8 @@ pub fn module(i: u64, part: Part, want: u64, seed: u64, others: Vec<u64>, packag
         let round = n / 40
         let purpose = "${redline.project.names.PURPOSES[(turn + n * 7) % 40]}${if round == 0 { "" } else { "${round + 1}" }}"
         let s = Section { kind, purpose, n: 2 + rng.next() % 9 }
-        // One line for each link, and those around them: see `links_of`.
+        // One line for each link, and those around them: see `links_of`. What a service without such an operation
+        // has for its page is not counted, as no operation is the reason for it.
         if m.linked && shows_links(kind) && !shows(m) { lines += others.len() + 6 }
         let text = section(m, s, mut rng)
         lines += std.text.count(text, "\n") + 1
@@ -189,20 +192,23 @@ priv fn item(m: Module, others: Vec<u64>, packages: Vec<redline.project.packages
 /// The operations that show an item to a person, and with it what the item is linked to.
 priv fn shows_links(kind: Kind) -> bool { kind == .Card || kind == .Report || kind == .Describe }
 
-/// Whether `m` shows what it is linked to. Then it needs the title of every such item, and so each module
-/// that it refers to at run time. Otherwise their types are enough.
-pub fn shows(m: Module) -> bool { m.linked && m.sections.any { s => shows_links(s.kind) } }
+/// Whether an operation of `m` shows what it is linked to.
+priv fn shows(m: Module) -> bool { m.linked && m.sections.any { s => shows_links(s.kind) } }
 
-/// Whether the links of `m` can be opened, which needs a card to open them in. Then other modules can go on
-/// from its page to what it is linked to itself.
-pub fn has_pages(m: Module) -> bool { m.linked && m.sections.any { s => s.kind == .Card } }
+/// Whether `m` has a card, in which people can open what it is linked to.
+pub fn has_card(m: Module) -> bool { m.sections.any { s => s.kind == .Card } }
+
+/// Whether an item of `m` has a page that leads on to what it is linked to itself: that of every service, and
+/// what has a card. A page or a title is needed of every such item, and so each module that `m` refers to at
+/// run time. Shared data without a card has nowhere to go on to.
+pub fn has_pages(m: Module) -> bool { m.linked && (m.service || has_card(m)) }
 
 /// What `m` is linked to, for people: as pages where they can be opened, and otherwise as titles. `paged` says
 /// which of `others` have pages themselves.
 priv fn links_of(m: Module, others: Vec<u64>, paged: Vec<bool>) -> str {
-    if !shows(m) { return "" }
     let ty = m.name.ty.clone()
     if !has_pages(m) {
+        if !shows(m) { return "" }
         let out = "\n/** What it is linked to, as people see it. */\nexport function linksOf$ty(item: $ty): Link[] {\n  return linked(item.links, {\n"
         for o in others { let n = name_of(o); out.push("    ${n.local}: titleOf${n.ty},\n") }
         out.push("  });\n}\n")
@@ -279,7 +285,7 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
         .Schema => """
 
             export const ${m.name.local}${p}Schema = object({
-              id: number(),
+              id: recordId(),
               status: oneOf(${quoted(m.statuses, ", ")}),
               tags: list(text()),${checks(m)}
             });
@@ -486,11 +492,8 @@ priv fn section(m: Module, s: Section, mut rng: redline.fixture.Mix) -> str {
             """,
         .Card => {
             let shown = std.text.join(["\"${words_of(FIELDS[f].name)}\": ${FIELDS[f].shown}" for f in facts_of(m)], ", ")
-            let links = if m.linked { """
-
-                      links > 0 && view(disclosure, { title: `Links ($${links})`, open: at !== undefined }, view(recordBrowser, { home, at, onVisit })),
-                """ } else { "" }
-            let found = if m.linked { "\n  const home = pageOf$ty(item);\n  const links = home.links().length;" } else { "" }
+            let links = if m.linked { "\n      view(linkedRecords, { home, at, onVisit })," } else { "" }
+            let found = if m.linked { "\n  const home = pageOf$ty(item);" } else { "" }
             let (browse, asked): (str, str) = if m.linked { (", BrowseProps", "at, onVisit, ") } else { ("", "") }
             """
 
@@ -623,12 +626,12 @@ priv fn holds_word(text: str, part: str) -> bool {
 
 /// The imports of what `text` uses from the packages it calls.
 priv fn kit_imports(text: str) -> str {
-    let out = import_of(text, ["createSelector", "flag", "from", "linked", "list", "number", "object", "oneOf", "pipe", "record", "text", "tuple", "type Link", "type Options", "type Result"], "data-kit")
+    let out = import_of(text, ["createSelector", "flag", "from", "linked", "list", "number", "object", "oneOf", "pipe", "record", "recordId", "text", "tuple", "type Link", "type Options", "type Result"], "data-kit")
     out.push(import_of(text, ["eachLimited", "retry"], "flow-kit"))
-    out.push(import_of(text, ["type BrowseProps", "type RecordPage", "recordBrowser", "recordPage"], "route-kit"))
+    out.push(import_of(text, ["type BrowseProps", "type RecordPage", "linkedRecords", "recordPage"], "route-kit"))
     out.push(import_of(text, ["Emitter", "undoable"], "store-kit"))
     out.push(import_of(text, ["few", "matches", "moment", "table", "wordsOf"], "text-kit"))
-    out.push(import_of(text, ["type Component", "type ItemViewProps", "choiceField", "disclosure", "facts", "flagField", "form", "itemButton", "itemCard", "label", "listOf", "message", "plainList", "textField", "useEffect", "useState", "view"], "view-kit"))
+    out.push(import_of(text, ["type Component", "type ItemViewProps", "choiceField", "facts", "flagField", "form", "itemButton", "itemCard", "label", "listOf", "message", "plainList", "textField", "useEffect", "useState", "view"], "view-kit"))
     out
 }
 
@@ -637,11 +640,12 @@ priv fn kit_imports(text: str) -> str {
 pub fn text_of(m: Module, others: Vec<u64>, paged: Vec<bool>, paths: Vec<str>, packages: Vec<redline.project.packages.Id>) -> str {
     let text = "${m.item}${links_of(m, others, paged)}${m.body}"
     let out = kit_imports(text)
-    let (titles, pages) = (shows(m), has_pages(m))
+    let pages = has_pages(m)
+    let titles = pages || shows(m)
     for p in packages { out.push("import type { ${p.ty}Event, ${p.ty}Options } from \"${p.name}\";\n") }
     for k in 0..others.len() {
         let n = name_of(others[k])
-        // The first three are called for a cost, and all of them for a title or a page when links are shown.
+        // The first three are called for a cost, and all of them for a title or a page when people can see links.
         // What is left is referred to by its type alone.
         let title = if pages && paged[k] { "pageOf${n.ty}, " } else if titles { "titleOf${n.ty}, " } else { "" }
         out.push(if k < 3 { "import { costOf${n.ty}, create${n.ty}, ${title}type ${n.ty} } from \"${paths[k]}\";\n" }

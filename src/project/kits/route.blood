@@ -5,7 +5,8 @@ namespace redline.project.kits.route
 /// Its files: the path within the package, and the text.
 pub const FILES: [(str, str); 12] = [
     ("address/read.js", """
-        import { isId, isKind } from "./rules.js";
+        import { isId } from "data-kit";
+        import { isKind } from "./rules.js";
 
         /** The kind and the ID that an address names, or null. It reads only what `addressOf` writes, so that
          *  a record never has a second address. */
@@ -21,12 +22,10 @@ pub const FILES: [(str, str); 12] = [
         /** Small letters and digits, in words with a hyphen between them. None of it means anything in an address. */
         export const isKind = (kind) => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$$/.test(kind);
 
-        /** A number that is still the same after it was written and read again. */
-        export const isId = (id) => Number.isSafeInteger(id) && id >= 0;
-
         """),
     ("address/write.js", """
-        import { isId, isKind } from "./rules.js";
+        import { isId } from "data-kit";
+        import { isKind } from "./rules.js";
 
         /** Where a record is found: `/open-invoice/41`. */
         export function addressOf(kind, id) {
@@ -66,14 +65,15 @@ pub const FILES: [(str, str); 12] = [
           /** Is told every address that a person goes to. */
           readonly onVisit?: (address: string) => void;
         }
-        /** Shows what `home` is linked to, opens what a person follows, and goes back and forward. */
-        export declare const recordBrowser: Component<BrowseProps & { readonly home: RecordPage }>;
+        /** Shows what `home` is linked to when a person asks for it, opens what they follow, and goes back and
+         *  forward. Shows nothing while there is no link and no address was asked for. */
+        export declare const linkedRecords: Component<BrowseProps & { readonly home: RecordPage }>;
 
         """),
     ("index.js", """
         export { findPage } from "./records/find-page.js";
         export { recordPage } from "./records/record-page.js";
-        export { recordBrowser } from "./views/record-browser.js";
+        export { linkedRecords } from "./views/linked-records.js";
 
         """),
     ("records/find-page.js", """
@@ -101,14 +101,16 @@ pub const FILES: [(str, str); 12] = [
     ("records/record-page.js", """
         import { addressOf } from "../address/write.js";
 
-        /** The pages of its links are only made when somebody asks for them, because links can form a circle. */
+        /** The pages of its links are only made when somebody asks for them, because links can form a circle,
+         *  and then kept. */
         export function recordPage(kind, item, title, links = {}, pages = {}) {
-          return {
-            address: addressOf(kind, item.id),
-            title,
-            status: item.status,
-            links: () => Object.entries(pages).flatMap(([name, pageOf]) => (links[name] === undefined ? [] : [pageOf(links[name])])),
-          };
+          let made;
+          const make = () =>
+            Object.entries(pages).flatMap(([name, pageOf]) => {
+              const linked = links[name];
+              return linked === undefined ? [] : [pageOf(linked)];
+            });
+          return { address: addressOf(kind, item.id), title, status: item.status, links: () => (made ??= make()) };
         }
 
         """),
@@ -120,6 +122,46 @@ pub const FILES: [(str, str); 12] = [
 
         /** Goes to an address. After going back, that is another way, and the one before is forgotten. */
         export const visit = undoable((_, address) => address, "", 50);
+
+        """),
+    ("views/linked-records.js", """
+        import { disclosure, message, useState, view } from "view-kit";
+        import { findPage } from "../records/find-page.js";
+        import { startAt, visit } from "../visits.js";
+        import { openRecord } from "./open-record.js";
+        import { recordLinks } from "./record-links.js";
+        import { visitButtons } from "./visit-buttons.js";
+
+        /** Only the address is remembered. What is there is looked up each time, as it may have changed or gone. */
+        const records = ({ home, at, onVisit }) => {
+          const first = startAt(home.address);
+          const [visits, setVisits] = useState(at === undefined ? first : visit(first, at));
+          const go = (next) => {
+            setVisits(next);
+            onVisit?.(next.present);
+          };
+          const onFollow = (address) => go(visit(visits, address));
+          const pages = home.links();
+          const found = findPage(home, visits.present);
+          // Who has gone somewhere needs the way back, also when the last link is gone.
+          const moved = visits.past.length + visits.future.length > 0;
+          return view(
+            "div",
+            {},
+            (pages.length > 0 || moved) &&
+              view(
+                disclosure,
+                { title: `Links ($${pages.length})`, open: at !== undefined },
+                view(visitButtons, { visits, onGo: go }),
+                !found.ok && view(message, { text: found.error.message, urgent: true }),
+                found.ok && found.value !== home && view(openRecord, { page: found.value, onFollow }),
+                found.value === home && view(recordLinks, { pages, onFollow }),
+              ),
+          );
+        };
+
+        /** Another record starts again from its own links. */
+        export const linkedRecords = (props) => view(records, { ...props, key: props.home.address });
 
         """),
     ("views/open-record.js", """
@@ -135,38 +177,6 @@ pub const FILES: [(str, str); 12] = [
             view(label, { title: page.status }),
             view(recordLinks, { pages: page.links(), onFollow }),
           );
-
-        """),
-    ("views/record-browser.js", """
-        import { message, useState, view } from "view-kit";
-        import { findPage } from "../records/find-page.js";
-        import { startAt, visit } from "../visits.js";
-        import { openRecord } from "./open-record.js";
-        import { recordLinks } from "./record-links.js";
-        import { visitButtons } from "./visit-buttons.js";
-
-        /** Only the address is remembered. What is there is looked up each time, as it may have changed or gone. */
-        const browser = ({ home, at, onVisit }) => {
-          const first = startAt(home.address);
-          const [visits, setVisits] = useState(at === undefined ? first : visit(first, at));
-          const go = (next) => {
-            setVisits(next);
-            onVisit?.(next.present);
-          };
-          const onFollow = (address) => go(visit(visits, address));
-          const found = findPage(home, visits.present);
-          return view(
-            "div",
-            {},
-            view(visitButtons, { visits, onGo: go }),
-            !found.ok && view(message, { text: found.error.message, urgent: true }),
-            found.ok && found.value !== home && view(openRecord, { page: found.value, onFollow }),
-            found.value === home && view(recordLinks, { pages: home.links(), onFollow }),
-          );
-        };
-
-        /** Another record starts again from its own links. */
-        export const recordBrowser = (props) => view(browser, { ...props, key: props.home.address });
 
         """),
     ("views/record-links.js", """

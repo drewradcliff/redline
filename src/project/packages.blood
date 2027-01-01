@@ -303,6 +303,9 @@ priv const DATA_TYPES: str = """
     export declare function text(): Schema<string>;
     export declare function number(): Schema<number>;
     export declare function flag(): Schema<boolean>;
+    /** What can name a record: a whole number from zero on that JavaScript holds exactly. */
+    export declare function isId(input: unknown): input is number;
+    export declare function recordId(): Schema<number>;
     export declare function oneOf<const V extends readonly (string | number)[]>(...values: V): Schema<V[number]>;
     export declare function list<T>(item: Schema<T>): Schema<T[]>;
     /** A list of exactly these, in this order. */
