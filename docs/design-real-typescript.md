@@ -19,7 +19,7 @@ The exploratory breakdown groups [distinct V8 scripts](design-test-cost.md#what-
 2. Prefer MIT, BSD or Apache-2.0 projects. Review the exact license of the source, assets, dependencies and native tools. Record obligations and notices. Ship only a manifest and Redline's own instructions by default. Fetch from approved upstreams during explicit setup. Redistributing any source, patches, binaries or caches requires separate review. Reject unclear rights.
 3. Publish the ordered shortlist, exclusions, feature, edit, test selection rule and commands before collecting counts or times. Try the first eligible candidate. Record any failed gate before considering the next. If none qualifies, stop for review. Never choose by speed or proximity to element-web's counts.
 
-The [first screen](typescript-app-screen.md) recommends an edit for review. Offline replay still needs approval.
+The [first screen](typescript-app-screen.md) led to an [asset review](excalidraw-replay.md). A [proposed rule for private local use](local-application-rights.md) would narrow the rights review in item 2. The original rule stands pending approval.
 
 ## What must work
 
