@@ -99,7 +99,9 @@ The patch is compared with the original commit, not with the index. Redline work
 
 ### Experimental results
 
-`redline run --workload typescript` writes `redline.experimental.typescript/1`, not `redline.result/3`, with a null version. Nothing can take it for a finished benchmark, and the Git workload's results stay as they are. The format may change without notice until version 1 of the workload. The number after the slash only tells formats apart: in `/0`, the power mode on Linux [was the governor](methodology.md#steps).
+`redline run --workload typescript` writes `redline.experimental.typescript/2`, not `redline.result/3`, with a null version. Nothing can take it for a finished benchmark, and the Git workload's results stay as they are. The format may change without notice until version 1 of the workload. The number after the slash only tells formats apart: in `/0`, the power mode on Linux [was the governor](methodology.md#steps), and `/0` and `/1` lack `test_related_timeout_ms`.
+
+**Every command may run for 120 s, and `test-related` for 30 minutes when it runs 400 files.** `configuration` has both limits: `command_timeout_ms`, and `test_related_timeout_ms` for that step. Redline takes the second from the same place for the step and for the result, by the number of test files that it really selected. With 400 files, Ctrl-C can therefore wait for up to 30 minutes, because Redline finishes the step in progress.
 
 ## Where the time goes
 

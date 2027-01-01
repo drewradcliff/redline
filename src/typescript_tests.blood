@@ -534,6 +534,41 @@ test "a test run or build that hangs is killed" {
     }
 }
 
+/// `s.task` as if it had selected `count` test files. The stand-in for Node.js reports the same for any number above one.
+priv fn select(mut s: redline.typescript.Setup, count: u64) {
+    s.task.related = [redline.typescript.TEST.clone() for _ in 0..count]
+}
+
+test "only the related tests of 400 files may run for 30 minutes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("redline-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = setup(dir.path(), "")?
+        for count in [1u64, 3, 5, 15, 60, 399, 400, 401] {
+            select(mut s, count)
+            let want: u64 = if count == 400 { 1_800_000_000_000 } else { 120_000_000_000 }
+            let related = redline.typescript.related_node(s)
+            assert related.timeout_ns == want
+            assert related.program == s.node.program && related.name == s.node.name && related.env == s.node.env
+            for other in [s.node.timeout_ns, s.compiler.timeout_ns, s.bundler.timeout_ns, s.project.git.timeout_ns] { assert other == 120_000_000_000 }
+        }
+        // That the steps really run with it: every other limit is now one second, and the tests take two.
+        s.node.timeout_ns = 1_000_000_000
+        redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = related ]; then sleep 2; fi")?
+        for count in [60u64, 399, 401] {
+            select(mut s, count)
+            assert fails_in(s, "test-related", "timed_out")?
+        }
+        select(mut s, 400)
+        let it = redline.typescript.run(s, "a", { => false })
+        assert it.outcome is .Completed && it.samples[9].step == "test-related" && it.samples[9].duration_ns > 2_000_000_000
+        for (step, id) in [("broken", "test-one-broken"), ("fixed", "test-one-fixed")] {
+            redline.testing.fake_node(s.node.program, dir.path(), s.task, "if [ $$step = $step ]; then sleep 2; fi")?
+            assert fails_in(s, id, "timed_out")?
+        }
+    }
+}
+
 test "the compiler's environment holds nothing of the caller's" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("redline-test")?

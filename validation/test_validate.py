@@ -24,9 +24,26 @@ import validate as v
 
 with open(os.path.join(v.HERE, "testdata", "result.json"), "rb") as f:
     REAL = v.parse(f.read())
-# The real one is older. What changed since is only what it calls itself, and what it says about power on Linux.
-OLD_RESULT, RESULT = REAL["schema"], "redline.experimental.typescript/1"
-REAL["schema"] = RESULT
+# The real one is older. What changed since is only what it calls itself, what it says about power on
+# Linux, and that it also says how long `test-related` may run.
+OLD_RESULT, ONE_LIMIT_RESULT, RESULT = REAL["schema"], "redline.experimental.typescript/1", "redline.experimental.typescript/2"
+# For each number of test files: the limits of every command and of `test-related`, in ms.
+LIMITS = {1: (120000, 120000), 5: (120000, 120000), 15: (120000, 120000), 60: (120000, 120000), 400: (120000, 1800000)}
+
+
+def renew(r, files):
+    """Makes an older result one of the present form, for a run with this many files."""
+    r["schema"] = RESULT
+    r["configuration"]["test_related_timeout_ms"] = LIMITS[files][1]
+
+
+def one_limit(r, schema=ONE_LIMIT_RESULT):
+    """The same result as a Redline made it that had one limit for everything."""
+    r["schema"] = schema
+    del r["configuration"]["test_related_timeout_ms"]
+
+
+renew(REAL, 1)
 with open(os.path.join(v.HERE, "testdata", "linux-power.json"), encoding="utf-8") as f:
     POWER = json.load(f)
 PATHS = ["test/a/t-%03d.test.ts" % n for n in range(400)]
@@ -68,6 +85,7 @@ def result(files, warmup, iterations, duration):
     r = copy.deepcopy(REAL)
     r["environment"]["load_average_before"] = 1.0
     r["configuration"].update(iterations=iterations, warmup_iterations=warmup)
+    renew(r, files)
     r["tests"]["related"] = {"files": files, "paths": PATHS[:files]}
     about(r, PROJECT)
     r["iterations"] = []
@@ -160,6 +178,37 @@ class Case(unittest.TestCase):
         self.assertEqual(v.read_set(target)[2], [])
         return target
 
+    def older(self, home, m, schema=v.GOVERNOR_SCHEMA, governor="powersave"):
+        """The same set as an older tool and an older Redline made it."""
+        m["schema"] = schema
+        for a in m["attempts"]:
+            for state in (a["before"], a["after"]):
+                if state["linux_power"]:
+                    del state["linux_power"]["platform_profile_unreadable"]
+                if schema == v.FIRST_SCHEMA:
+                    del state["linux_power"]
+        host = m["machine"]["host"]
+        if host["os"] == "linux":
+            host.update(power_source=None, power_mode=governor)
+        for a in m["attempts"]:
+            self.change(home, m, a["number"], lambda r: (one_limit(r, OLD_RESULT), r["environment"].update(host=dict(host)), about(r, LIGHT)))
+
+    def light(self, home, m):
+        """The same set as the tool made it that still had the first project."""
+        m["schema"] = v.LIGHT_SCHEMA
+        for a in m["attempts"]:
+            self.change(home, m, a["number"], lambda r: (one_limit(r), about(r, LIGHT)))
+
+    def one_limit(self, home, m):
+        """The same set as the tool made it that had the present project, and one limit for everything."""
+        m["schema"] = v.ONE_LIMIT_SCHEMA
+        for a in m["attempts"]:
+            self.change(home, m, a["number"], one_limit)
+
+    def ages(self):
+        """For every schema: what makes a present set one of it."""
+        return [(schema, lambda home, m, schema=schema: self.older(home, m, schema)) for schema in v.OLD_SCHEMAS] + [(v.LIGHT_SCHEMA, self.light), (v.ONE_LIMIT_SCHEMA, self.one_limit), (v.SCHEMA, lambda home, m: None)]
+
     def assertProblem(self, home, pattern):
         problems = v.read_set(home)[2]
         self.assertTrue(any(re.search(pattern, p) for p in problems), "%s not in %s" % (pattern, problems))
@@ -193,6 +242,9 @@ class Protocol(unittest.TestCase):
         self.assertEqual(source("project/project.blood", r'PACKAGES_SHA256: str = "(.*)"'), v.PACKAGES)
         self.assertEqual(source("typescript.blood", r'BUNDLE_SHA256: str = "(.*)"'), v.BUNDLE)
         self.assertEqual([int(n) for n in source("typescript.blood", r"SELECTIONS: \[u64; 5\] = \[(.*)\]").split(", ")], list(v.SIZES))
+        default, chosen, limit = (int(source(name, pattern).replace("_", "")) for name, pattern in (("exec.blood", r"DEFAULT_TIMEOUT_NS: u64 = ([0-9_]+)"), ("typescript.blood", r"LONG_SELECTION: u64 = ([0-9_]+)"), ("typescript.blood", r"LONG_TIMEOUT_NS: u64 = ([0-9_]+)")))
+        self.assertEqual((v.TIMEOUT_MS * 10**6, {n: ms * 10**6 for n, ms in v.RELATED_TIMEOUT_MS.items()}), (default, {n: limit if n == chosen else default for n in v.SIZES}))
+        self.assertEqual({n: (v.TIMEOUT_MS, ms) for n, ms in v.RELATED_TIMEOUT_MS.items()}, LIMITS)
         # The real result is one of the first project, which no longer has to be the one in the source.
         self.assertEqual(REAL["tests"]["related"]["sha256"], v.LIGHT.selections[1][2])
         self.assertEqual(v.result_problems(REAL, 1, v.REHEARSAL, v.LIGHT), [])
@@ -402,27 +454,6 @@ class Conditions(Case):
         for a in m["attempts"]:
             a.update(before=copy.deepcopy(state), after=copy.deepcopy(state))
             self.change(home, m, a["number"], lambda r: r["environment"].update(host=dict(m["machine"]["host"])))
-
-    def older(self, home, m, schema=v.GOVERNOR_SCHEMA, governor="powersave"):
-        """The same set as an older tool and an older Redline made it."""
-        m["schema"] = schema
-        for a in m["attempts"]:
-            for state in (a["before"], a["after"]):
-                if state["linux_power"]:
-                    del state["linux_power"]["platform_profile_unreadable"]
-                if schema == v.FIRST_SCHEMA:
-                    del state["linux_power"]
-        host = m["machine"]["host"]
-        if host["os"] == "linux":
-            host.update(power_source=None, power_mode=governor)
-        for a in m["attempts"]:
-            self.change(home, m, a["number"], lambda r: (r.update(schema=OLD_RESULT), r["environment"].update(host=dict(host)), about(r, LIGHT)))
-
-    def light(self, home, m):
-        """The same set as the present tool made it with the first project."""
-        m["schema"] = v.LIGHT_SCHEMA
-        for a in m["attempts"]:
-            self.change(home, m, a["number"], lambda r: about(r, LIGHT))
 
     def test_every_run_needs_mains_power_and_no_low_power_mode(self):
         for n, (when, edit, pattern) in enumerate([
@@ -739,28 +770,28 @@ class Conditions(Case):
     def test_no_set_passes_as_one_of_another_schema(self):
         number = itertools.count(1)
         for make in (lambda n: self.build(number=n), self.linux):
-            for schema in v.OLD_SCHEMAS + (v.SCHEMA,):
-                # A result of the other kind, in all runs or in one.
-                for runs in (range(1, 6), (4,)):
-                    home, m = make(next(number))
-                    if schema != v.SCHEMA:
-                        self.older(home, m, schema)
-                    for n in runs:
-                        self.change(home, m, n, lambda r: r.update(schema=RESULT if schema != v.SCHEMA else OLD_RESULT))
-                    self.assertProblem(home, "attempt 4.schema is not an allowed value")
+            for schema, age in self.ages():
+                ours = {v.SCHEMA: RESULT, v.ONE_LIMIT_SCHEMA: ONE_LIMIT_RESULT, v.LIGHT_SCHEMA: ONE_LIMIT_RESULT}.get(schema, OLD_RESULT)
+                # A result that calls itself one of another kind, in all runs or in one.
+                for other in {OLD_RESULT, ONE_LIMIT_RESULT, RESULT} - {ours}:
+                    for runs in (range(1, 6), (4,)):
+                        home, m = make(next(number))
+                        age(home, m)
+                        for n in runs:
+                            self.change(home, m, n, lambda r: r.update(schema=other))
+                        self.assertProblem(home, "attempt 4.schema is not an allowed value")
                 # The same set under another name.
-                for other in v.OLD_SCHEMAS + (v.SCHEMA, "redline.validation/5", "redline.validation/", None, [], 3):
+                for other in v.PAST_SCHEMAS + (v.SCHEMA, "redline.validation/6", "redline.validation/", None, [], 3):
                     home, m = make(next(number))
-                    if schema != v.SCHEMA:
-                        self.older(home, m, schema)
+                    age(home, m)
                     m["schema"] = other
                     self.manifest(home, m)
                     if other != schema:
-                        self.assertProblem(home, "not an allowed value|expected fields")
+                        self.assertProblem(home, "not an allowed value|expected fields|another fixture")
 
     def test_an_old_and_a_new_set_are_not_compared(self):
         a, _ = self.build("mix", label="mac-a")
-        for n, age in enumerate((self.older, self.light)):
+        for n, age in enumerate((self.older, self.light, self.one_limit)):
             b, m = self.build("mix", label="other-%d" % n)
             age(b, m)
             self.assertEqual(v.read_set(b)[2], [])
@@ -769,10 +800,9 @@ class Conditions(Case):
                     v.compare(*pair)
 
     def test_each_schema_is_about_one_project_and_refuses_every_part_of_the_other(self):
-        ages = [(schema, lambda home, m, schema=schema: self.older(home, m, schema)) for schema in v.OLD_SCHEMAS] + [(v.LIGHT_SCHEMA, self.light), (v.SCHEMA, lambda home, m: None)]
         number = itertools.count(1)
-        for schema, age in ages:
-            ours, other = (PROJECT, LIGHT) if schema == v.SCHEMA else (LIGHT, PROJECT)
+        for schema, age in self.ages():
+            ours, other = (LIGHT, PROJECT) if schema in v.LIGHT_SCHEMAS else (PROJECT, LIGHT)
             home, m = self.build(number=next(number))
             age(home, m)
             self.assertEqual((m["schema"], v.read_set(home)[2]), (schema, []))
@@ -791,15 +821,125 @@ class Conditions(Case):
             self.assertProblem(home, "attempt 5: another fixture")
 
     def test_a_set_does_not_change_its_project_with_its_schema(self):
-        home, m = self.build(number=1)
-        m["schema"] = v.LIGHT_SCHEMA
-        self.manifest(home, m)
-        self.assertProblem(home, "another fixture")
-        home, m = self.build(number=2)
-        self.light(home, m)
-        m["schema"] = v.SCHEMA
-        self.manifest(home, m)
-        self.assertProblem(home, "another fixture")
+        for n, (age, other) in enumerate(((self.one_limit, v.LIGHT_SCHEMA), (self.light, v.ONE_LIMIT_SCHEMA))):
+            home, m = self.build(number=n + 1)
+            age(home, m)
+            m["schema"] = other
+            self.manifest(home, m)
+            self.assertProblem(home, "another fixture")
+
+
+class Limits(Case):
+    """How long Redline lets a command run. In a present set and in one of ONE_LIMIT_SCHEMA, every result has
+    to say exactly what its number of files requires, whether the run completed or not. Sets of LIGHT_SCHEMAS
+    are read as before that: one whole number, whichever it is."""
+    # Whatever is no whole number, or no number at all, and a field that is not there.
+    WRONG = (None, True, False, "120000", 120000.0, 1800000.0, -1, [], {}, [120000])
+
+    def ends(self, number, files, state, age=None, edit=None):
+        """A set of this schema whose first and last run ended as STATE says."""
+        home, m = self.build(files=files, number=number, attempts=None if state == "completed" else 1)
+        if age:
+            age(home, m)
+        if state != "completed":
+            self.change(home, m, 1, lambda r: r.update(status=state))
+            m["attempts"][0].update(state=state, exit_status=130 if state == "interrupted" else 1)
+            m.update(state="void", void_reason="run 1 was interrupted" if state == "interrupted" else "run 1 failed")
+            self.manifest(home, m)
+        if edit:
+            self.change(home, m, 1, lambda r: edit(r["configuration"]))
+        return home
+
+    def test_each_number_of_files_has_exactly_its_two_limits(self):
+        number = itertools.count(1)
+        for files, (every, related) in LIMITS.items():
+            other = 120000 if related != 120000 else 1800000
+            pairs = [(every, other), (related, every) if related != every else (1800000, every), (1800000, 1800000), (every, related + 1), (every - 1, related), (every, 0), (0, related), (0, 0), (120, related // 1000)]
+            for state in ("completed", "failed", "interrupted"):
+                with self.subTest(files=files, state=state):
+                    self.assertEqual(v.read_set(self.ends(next(number), files, state))[2], [])
+                    for pair in pairs:
+                        home = self.ends(next(number), files, state, edit=lambda c: c.update(command_timeout_ms=pair[0], test_related_timeout_ms=pair[1]))
+                        self.assertProblem(home, "attempt 1: other time limits")
+
+    def test_a_limit_is_a_whole_number_and_is_there(self):
+        number = itertools.count(1)
+        for files, state in ((60, "completed"), (400, "completed"), (400, "failed"), (400, "interrupted")):
+            for field in ("command_timeout_ms", "test_related_timeout_ms"):
+                for wrong in self.WRONG:
+                    self.assertProblem(self.ends(next(number), files, state, edit=lambda c: c.update({field: wrong})), "attempt 1.configuration.%s is not an allowed value" % field)
+                self.assertProblem(self.ends(next(number), files, state, edit=lambda c: c.pop(field)), "attempt 1.configuration does not have exactly the expected fields")
+            self.assertProblem(self.ends(next(number), files, state, edit=lambda c: c.update(build_timeout_ms=120000)), "attempt 1.configuration does not have exactly the expected fields")
+
+    def test_sets_from_before_have_one_limit(self):
+        number = itertools.count(1)
+        for schema, age in self.ages()[:-1]:
+            for files, state in ((15, "completed"), (400, "completed"), (400, "failed"), (400, "interrupted")):
+                with self.subTest(schema=schema, files=files, state=state):
+                    self.assertEqual(v.read_set(self.ends(next(number), files, state, age))[2], [])
+                    for other in (1800000, 119999, 0):
+                        home = self.ends(next(number), files, state, age)
+                        with open(os.path.join(home, "manifest.json")) as f:
+                            m = json.load(f)
+                        for a in m["attempts"]:
+                            self.change(home, m, a["number"], lambda r: r["configuration"].update(command_timeout_ms=other))
+                        if schema == v.ONE_LIMIT_SCHEMA:
+                            self.assertProblem(home, "attempt 1: other time limits")
+                        else:
+                            self.assertEqual(v.read_set(home)[2], [])
+                    for wrong in self.WRONG:
+                        self.assertProblem(self.ends(next(number), files, state, age, lambda c: c.update(command_timeout_ms=wrong)), "command_timeout_ms is not an allowed value")
+                    # It does not get a second one by saying so.
+                    for related in (120000, 1800000):
+                        self.assertProblem(self.ends(next(number), files, state, age, lambda c: c.update(test_related_timeout_ms=related)), "configuration does not have exactly the expected fields")
+
+    def test_sets_of_the_first_project_are_still_compared_by_their_one_limit(self):
+        for schema, age in self.ages()[:3]:
+            with self.subTest(schema=schema):
+                sets = []
+                for n, limit in enumerate((120000, 120000, 90000)):
+                    home, m = self.build("mix", label="%s-%d" % ("abc"[v.LIGHT_SCHEMAS.index(schema)], n))
+                    age(home, m)
+                    for p in m["plan"]:
+                        self.change(home, m, p["number"], lambda r: r["configuration"].update(command_timeout_ms=limit))
+                    self.assertEqual(v.read_set(home)[2], [])
+                    sets.append(home)
+                self.assertIsNotNone(v.compare(*sets[:2])["variation"])
+                with self.assertRaisesRegex(v.Stop, "do not have the same workload$"):
+                    v.compare(sets[0], sets[2])
+                # Within one set, all runs of one size still need the same limit.
+                self.change(home, m, 1, lambda r: r["configuration"].update(command_timeout_ms=90001))
+                self.assertProblem(home, "not of one workload")
+
+    def test_a_set_gets_no_other_schema_by_changing_only_names(self):
+        """Neither an older set as a present one, nor the other way round, also when its results follow."""
+        for n, (age, schema, result) in enumerate(((self.one_limit, v.SCHEMA, RESULT), (None, v.ONE_LIMIT_SCHEMA, ONE_LIMIT_RESULT))):
+            home, m = self.build(files=400, number=n + 1)
+            if age:
+                age(home, m)
+            m["schema"] = schema
+            for number in range(1, 6):
+                self.change(home, m, number, lambda r: r.update(schema=result))
+            self.assertProblem(home, "attempt 5.configuration does not have exactly the expected fields")
+
+    def test_sets_with_other_limits_are_never_compared(self):
+        a, _ = self.build("mix", label="mac-a")
+        same, _ = self.build("mix", label="same")
+        self.assertIsNotNone(v.compare(a, same)["variation"])
+        older, m = self.build("mix", label="older")
+        self.one_limit(older, m)
+        self.assertEqual(v.read_set(older)[2], [])
+        wrong, m = self.build("mix", label="wrong")
+        for p in m["plan"]:
+            if p["test_files"] == 400:
+                self.change(wrong, m, p["number"], lambda r: r["configuration"].update(test_related_timeout_ms=120000))
+        for b, said in ((older, "do not have the same workload$"), (wrong, "cannot be used:\n.*other time limits")):
+            for pair in ((a, b), (b, a)):
+                with self.assertRaisesRegex(v.Stop, said):
+                    v.compare(*pair)
+        # The schema of the set and its results alone keep them apart, whatever the sources were.
+        ours, theirs = (v.identity(*v.read_set(home)[:2]) for home in (a, older))
+        self.assertEqual([k for k in ours if ours[k] != theirs[k]], ["workload"])
 
 
 class Privacy(Case):
@@ -1163,7 +1303,8 @@ def replayed():
     home, out = os.path.join(v.HERE, "results", "2026-12-26-mac-m4-mix-1"), {}
     for p in v.mix_plan(1):
         with open(os.path.join(home, "attempt-%02d.json" % p["number"]), "rb") as f:
-            out[p["test_files"]] = dict(v.parse(f.read()), schema=RESULT)
+            out[p["test_files"]] = v.parse(f.read())
+        renew(out[p["test_files"]], p["test_files"])
     return out
 
 
@@ -1364,12 +1505,12 @@ class Source(unittest.TestCase):
 
         def older(r):
             """As the Redline before this one made it, on Linux."""
-            r["schema"] = OLD_RESULT
+            one_limit(r, OLD_RESULT)
             r["environment"]["host"] = dict(r["environment"]["host"], power_mode="powersave", power_source=None)
 
         def without_source(r):
             r["environment"]["host"] = {k: x for k, x in r["environment"]["host"].items() if k != "power_source"}
-        cases = [(number, change, why) for number in (1, 3, 5) for change, why in ((older, "schema is not an allowed value"), (without_source, "host does not have exactly the expected fields"), (None, "not a JSON document"))]
+        cases = [(number, change, why) for number in (1, 3, 5) for change, why in ((older, "schema is not an allowed value"), (one_limit, "schema is not an allowed value"), (without_source, "host does not have exactly the expected fields"), (None, "not a JSON document"))]
         for n, (number, change, why) in enumerate(cases):
             with self.subTest(number=number, why=why):
                 self.fresh("form-%d" % n, laptop, os="linux", power_source="ac", power_mode="normal")

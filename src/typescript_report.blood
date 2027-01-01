@@ -4,7 +4,7 @@ namespace redline.typescript_report
 
 /// The format may still change without notice. The number says which one this is, not that the workload
 /// is finished: its version stays null.
-pub const SCHEMA: str = "redline.experimental.typescript/1"
+pub const SCHEMA: str = "redline.experimental.typescript/2"
 
 @derive(Eq, Show, std.Json)
 pub struct Result {
@@ -13,7 +13,7 @@ pub struct Result {
     pub status: redline.report.Status
     pub started_at: str
     pub workload: Workload
-    pub configuration: redline.report.Configuration
+    pub configuration: Configuration
     pub fixture: Fixture
     pub tests: Tests
     pub bundle: Bundle
@@ -40,6 +40,19 @@ pub struct Workload {
     pub version: Option<u64>
     /// `continuous`: steps run back to back, which real agents do not do.
     pub activity: str
+}
+
+/// [[redline.report.Configuration]], and the one time limit that only this workload has.
+@derive(Eq, Show, std.Json)
+pub struct Configuration {
+    pub iterations: u64
+    pub warmup_iterations: u64
+    pub concurrency: u64
+    pub cache_state: str
+    /// The limit of every command but the one of `test-related`.
+    pub command_timeout_ms: u64
+    /// See [[redline.typescript.related_node]].
+    pub test_related_timeout_ms: u64
 }
 
 /// What identifies the generated project and the edit made to it.
@@ -108,6 +121,7 @@ pub struct Inputs {
     pub status: redline.report.Status
     pub started_at: str
     pub config: redline.report.Configuration
+    pub test_related_timeout_ns: u64
     pub fixture: Fixture
     pub tests: Tests
     pub bundle: Bundle
@@ -169,7 +183,14 @@ pub fn assemble(move i: Inputs) -> Result {
         status: i.status,
         started_at: i.started_at.clone(),
         workload: Workload { name: redline.typescript.NAME, experimental: true, version: .None, activity: "continuous" },
-        configuration: i.config.clone(),
+        configuration: Configuration {
+            iterations: i.config.iterations,
+            warmup_iterations: i.config.warmup_iterations,
+            concurrency: i.config.concurrency,
+            cache_state: i.config.cache_state.clone(),
+            command_timeout_ms: i.config.command_timeout_ms,
+            test_related_timeout_ms: i.test_related_timeout_ns / 1_000_000,
+        },
         fixture: i.fixture.clone(),
         tests: i.tests.clone(),
         bundle: i.bundle.clone(),
@@ -182,6 +203,17 @@ pub fn assemble(move i: Inputs) -> Result {
         summary,
         resources: [Resources { step: step.id.clone() } for step in redline.typescript.STEPS if step.category is .Typecheck || step.category is .Test || step.category is .Build],
         warnings,
+    }
+}
+
+/// The part that every workload's result has.
+priv fn common(c: Configuration) -> redline.report.Configuration {
+    redline.report.Configuration {
+        iterations: c.iterations,
+        warmup_iterations: c.warmup_iterations,
+        concurrency: c.concurrency,
+        cache_state: c.cache_state.clone(),
+        command_timeout_ms: c.command_timeout_ms,
     }
 }
 
@@ -200,6 +232,6 @@ pub fn to_text(r: Result) -> str {
     out.push(redline.report.row("Tests", "${r.tests.related.files} files (${r.tests.related.loading_edited_module} load the edited module) with ${r.tests.related.cases} cases; this number is not decided"))
     let count = if r.parallelism.available_parallelism is .Some(n) { "$n" } else { "an unknown number of" }
     out.push(redline.report.row("Parallelism", "each tool's default, with $count CPUs available"))
-    out.push(redline.report.outcome_text(r.status, r.configuration, r.git_start, r.iterations, r.summary, r.warnings))
+    out.push(redline.report.outcome_text(r.status, common(r.configuration), r.git_start, r.iterations, r.summary, r.warnings))
     out
 }

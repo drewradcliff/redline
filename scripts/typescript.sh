@@ -55,8 +55,13 @@ hostile "$redline" run --workload typescript -n 1 --warmup 1 --json --workdir "$
 [ ! -e "$tmp/ran" ] || fail "the caller's settings reached a tool"
 [ -z "$(ls -A "$tmp/work")" ] || fail "files were left behind"
 if grep -q -e "$tmp" -e "$HOME" -e "$root" "$tmp/result"; then fail "a private path is in the result"; fi
-# value KEY: of the only line in the result that has it.
-value() { sed -n "s/^ *\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$tmp/result"; }
+# value KEY [RESULT]: of the only line in the result that has it.
+value() { sed -n "s/^ *\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "${2:-$tmp/result}"; }
+# limits RESULT MS: the time limit of every command is two minutes, and that of `test-related` is MS.
+limits() {
+  [ "$(value command_timeout_ms "$1")" = 120000 ] && [ "$(value test_related_timeout_ms "$1")" = "$2" ] || fail "not the expected time limits"
+}
+limits "$tmp/result" 120000
 [ "$(value packages_sha256)" = "$(sed -n 's/.*PACKAGES_SHA256: str = "\(.*\)"/\1/p' src/project/project.blood)" ] &&
   [ "$(value commit)" = "$(sed -n 's/.* COMMIT: str = "\(.*\)"/\1/p' src/project/project.blood)" ] || fail "not the recorded project"
 [ "$(value expected_diagnostics)" = 17 ] && [ "$(value one_cases)" = 30 ] && [ "$(value one_expected_failures)" = 3 ] &&
@@ -74,6 +79,7 @@ for want in 1:30 5:187 15:443 400:9311; do
   files=${want%:*}
   REDLINE_DEV_TEST_FILES=$files "$redline" run --workload typescript -n 1 --warmup 0 --json --workdir "$tmp/work" >"$tmp/result.$files" 2>"$tmp/err" || { cat "$tmp/err" >&2; failed "$tmp/result.$files" "the workload failed with $files test files"; }
   grep -q "\"files\": $files,\$" "$tmp/result.$files" && grep -q "\"cases\": ${want#*:},\$" "$tmp/result.$files" || fail "not the expected selection of $files test files"
+  case $files in 400) limits "$tmp/result.$files" 1800000 ;; *) limits "$tmp/result.$files" 120000 ;; esac
 done
 status=0; REDLINE_DEV_TEST_FILES=7 "$redline" run --workload typescript --workdir "$tmp/work" >"$tmp/out" 2>"$tmp/err" || status=$?
 [ $status = 2 ] && [ ! -s "$tmp/out" ] && grep -q '1, 5, 15, 60 or 400' "$tmp/err" || fail "an unknown number of test files was accepted"
@@ -92,7 +98,8 @@ testing() { grep -q 'tagWeight = 1)' "$1/worktrees/agent-0/$(value edited_file)"
 built() { [ -e "$1/builds/agent-0/app.mjs" ]; }
 interrupt created
 interrupt testing
-interrupt built
+# With one related test file, so that the wait for the bundle is not spent on the 60 default ones.
+(export REDLINE_DEV_TEST_FILES=1; interrupt built)
 echo "ok   an interrupt leaves nothing behind"
 
 # The same edits, made here with sed: the blob IDs show that they give the files the workload had.

@@ -9,12 +9,17 @@ priv fn installed(dir: str, pin: redline.toolchain.Pin) -> redline.toolchain.Pin
 
 /// A quick run in `dir` with three related test files, whose tools are in `tools` and whose compiler first runs `body`.
 priv fn small(dir: str, tools: str, body: str) -> redline.runner.TypeScript needs { std.sys.Fs } fails { std.sys.IoError } {
+    selecting(3, redline.testing.SMALL_PROJECT, dir, tools, body)?
+}
+
+/// The same with `count` related test files of a project of `shape`.
+priv fn selecting(count: u64, shape: redline.project.Shape, dir: str, tools: str, body: str) -> redline.runner.TypeScript needs { std.sys.Fs } fails { std.sys.IoError } {
     let pins = redline.toolchain.PINS
     std.sys.Fs.make_dir_all(std.path.join(tools, "typescript-7.1.2/lib"))?
     std.sys.Fs.make_dir_all(std.path.join(tools, "node-24.24.0/bin"))?
     redline.testing.fake_compiler(redline.toolchain.program(tools, pins, "typescript"), body)?
     std.sys.Fs.make_dir_all(std.path.join(tools, "esbuild-0.28.2/bin"))?
-    let .Some(task) = redline.typescript.task(redline.project.files(redline.testing.SMALL_PROJECT).repo, 3, redline.testing.expected()) else { fail std.sys.io(std.sys.IoKind.Invalid, "task") }
+    let .Some(task) = redline.typescript.task(redline.project.files(shape).repo, count, redline.testing.expected()) else { fail std.sys.io(std.sys.IoKind.Invalid, "task") }
     redline.testing.fake_node(redline.toolchain.program(tools, pins, "node"), tools, task, "")?
     redline.testing.fake_bundler(redline.toolchain.program(tools, pins, "esbuild"), "")?
     redline.runner.TypeScript {
@@ -23,10 +28,10 @@ priv fn small(dir: str, tools: str, body: str) -> redline.runner.TypeScript need
         workdir: dir.clone(),
         toolchain: tools.clone(),
         pins: [installed(tools, pins[0]), installed(tools, pins[1]), installed(tools, pins[2])],
-        shape: redline.testing.SMALL_PROJECT,
+        shape,
         commit: "",
         packages_sha256: "",
-        test_files: 3,
+        test_files: count,
         expected: redline.testing.expected(),
     }
 }
@@ -61,13 +66,35 @@ test "a run is marked experimental and keeps each step's samples apart" {
 
         let json = redline.typescript_report.to_json(r)?
         assert std.json.decode<redline.typescript_report.Result>(json)? == r
-        for part in ["\"schema\": \"redline.experimental.typescript/1\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
+        for part in ["\"schema\": \"redline.experimental.typescript/2\"", "\"version\": null", "\"requested\": null", "\"observed\": null", "\"peak_rss_bytes\": null"] { assert json.contains(part) }
         for text in [json, redline.typescript_report.to_text(r)] { assert !text.contains(dir.path()) && !text.contains(tools.path()) }
         // A selection can hold files that have nothing to do with the edited module, and must say so.
         r.tests.related.files = 400
         r.tests.related.loading_edited_module = 85
         let text = redline.typescript_report.to_text(r)
         assert text.contains("EXPERIMENTAL") && text.contains("400 files (85 load the edited module) with ")
+    }
+}
+
+test "the result says how long each command could run, also when it failed" {
+    provide { std.sys.Host } {
+        // With a compiler that works, and with one that fails in the first iteration.
+        for (body, completed) in [("", true), ("exit 0", false)] {
+            for (count, want) in [(3u64, 120_000u64), (400, 1_800_000)] {
+                let dir = std.r#test.TempDir.with_prefix("redline-test")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let tools = std.r#test.TempDir.with_prefix("redline-test")?
+                defer std.r#test.TempDir.close_quiet(move tools)
+                let shape = redline.project.Shape { tests: 400, ..redline.testing.SMALL_PROJECT }
+                let .Ok(r) = outcome(selecting(count, shape, dir.path(), tools.path(), body)?) else { assert false; return }
+                assert (r.status is .Completed) == completed && r.tests.related.files == count
+                let c = r.configuration.clone()
+                assert c == redline.typescript_report.Configuration { iterations: 2, warmup_iterations: 1, concurrency: 1, cache_state: "warm_uncontrolled", command_timeout_ms: 120_000, test_related_timeout_ms: want }
+                let json = redline.typescript_report.to_json(r)?
+                assert json.contains("\"command_timeout_ms\": 120000,") && json.contains("\"test_related_timeout_ms\": $want\n")
+                assert std.json.decode<redline.typescript_report.Result>(json)? == r
+            }
+        }
     }
 }
 

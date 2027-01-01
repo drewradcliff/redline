@@ -47,7 +47,7 @@ LOCAL = os.path.join(ROOT, "results", "validation")
 BINARY = os.path.join(ROOT, "build", "redline")
 # The files of this repository that decide what a set measures. This program loads no other.
 INPUTS = ("src", "package.blood", "Makefile", "scripts", "validation/validate.py")
-SCHEMA = "redline.validation/4"
+SCHEMA = "redline.validation/5"
 # Sets made before 2026-12-28. They lack `linux_power`, so none from Linux can show its power mode.
 FIRST_SCHEMA = "redline.validation/1"
 # Sets whose Redline still named the governor of Linux as its power mode, and no source.
@@ -56,6 +56,9 @@ OLD_SCHEMAS = (FIRST_SCHEMA, GOVERNOR_SCHEMA)
 # Sets of the present form, but still of the first generated project, whose tests load little.
 LIGHT_SCHEMA = "redline.validation/3"
 LIGHT_SCHEMAS = OLD_SCHEMAS + (LIGHT_SCHEMA,)
+# Sets of the present project, but whose Redline still gave `test-related` no time limit of its own.
+ONE_LIMIT_SCHEMA = "redline.validation/4"
+PAST_SCHEMAS = LIGHT_SCHEMAS + (ONE_LIMIT_SCHEMA,)
 # What `redline doctor` has to call its report. Before this one, it had another meaning of the power mode.
 DOCTOR = "redline.doctor/2"
 
@@ -81,7 +84,7 @@ WAIT_SLACK_S = 1
 FORMLESS = "run %d gave no result of the form that this set needs"
 
 # What the workload must be. Files: cases, files that load the edited module, digest of the paths.
-# These are for SCHEMA. A test compares them with the source, and timing.py reads three of them as literals.
+# These are for SCHEMA and ONE_LIMIT_SCHEMA. A test compares them with the source, and timing.py reads three of them as literals.
 SELECTIONS = {
     1: (30, 1, "3a84721476324efa8dcb95652ac62d26570156d58cfdaee387df26bfe0bb988e"),
     5: (187, 5, "a7ca82068cd8bfcdd3c379d6400e9a89e932c2bbc034cfc3f99b6a1d6070e84a"),
@@ -114,6 +117,11 @@ STEPS = [("create-worktree", "worktree_add"), ("find-code", "search"), ("change-
          ("typecheck-fixed", "typecheck"), ("test-one-broken", "test"), ("fix-logic", "edit"), ("test-one-fixed", "test"), ("test-related", "test"),
          ("build", "build"), ("review-diff", "diff"), ("remove-worktree", "worktree_remove")]
 MEASURES = [step for step, _ in STEPS] + ["total"]
+# How long Redline lets a command run, in ms: every one, and that of `test-related` by its number of
+# files. Sets of ONE_LIMIT_SCHEMA have only the first. Those of LIGHT_SCHEMAS have only that field too, but
+# its value was never checked. A test compares these numbers with the source.
+TIMEOUT_MS = 120_000
+RELATED_TIMEOUT_MS = {1: 120_000, 5: 120_000, 15: 120_000, 60: 120_000, 400: 1_800_000}
 
 
 class Stop(Exception):
@@ -143,9 +151,9 @@ HOST = {"os": re.compile("macos|linux"), "os_version": Maybe(WORDS), "kernel_ver
         "logical_cpus": Maybe(WHOLE), "performance_cpus": Maybe(WHOLE), "efficiency_cpus": Maybe(WHOLE), "memory_bytes": Maybe(WHOLE),
         "power_mode": Maybe(WORDS), "power_source": Maybe(re.compile("ac|battery"))}
 RESULT = {
-    "schema": re.compile(r"redline\.experimental\.typescript/1"), "redline_version": WORDS, "status": re.compile("completed|failed|interrupted"), "started_at": TIME,
+    "schema": re.compile(r"redline\.experimental\.typescript/2"), "redline_version": WORDS, "status": re.compile("completed|failed|interrupted"), "started_at": TIME,
     "workload": {"name": WORDS, "experimental": BOOLEAN, "version": Maybe(WHOLE), "activity": WORDS},
-    "configuration": {"iterations": WHOLE, "warmup_iterations": WHOLE, "concurrency": WHOLE, "cache_state": WORDS, "command_timeout_ms": WHOLE},
+    "configuration": {"iterations": WHOLE, "warmup_iterations": WHOLE, "concurrency": WHOLE, "cache_state": WORDS, "command_timeout_ms": WHOLE, "test_related_timeout_ms": WHOLE},
     "fixture": {"commit": GIT_ID, "packages_sha256": SHA256, "shape": {k: WHOLE for k in ("sources", "tests", "packages", "declaration_lines", "library_modules", "seed")},
                 "files": WHOLE, "bytes": WHOLE, "edited_file": re.compile(r"src(/[a-z0-9-]+)+\.ts"), "broken_blob": GIT_ID, "fixed_blob": GIT_ID, "corrected_blob": GIT_ID,
                 "search_matches": WHOLE, "expected_diagnostics": WHOLE},
@@ -166,7 +174,8 @@ RESULT = {
     "resources": [{"step": WORDS, "cpu_time_ns": Maybe(WHOLE), "cpus_kept_busy": Maybe(NUMBER), "peak_rss_bytes": Maybe(WHOLE)}],
     "warnings": [SENTENCE],
 }
-OLD_RESULT = dict(RESULT, schema=re.compile(r"redline\.experimental\.typescript/0"))
+ONE_LIMIT_RESULT = dict(RESULT, schema=re.compile(r"redline\.experimental\.typescript/1"), configuration={k: x for k, x in RESULT["configuration"].items() if k != "test_related_timeout_ms"})
+OLD_RESULT = dict(ONE_LIMIT_RESULT, schema=re.compile(r"redline\.experimental\.typescript/0"))
 # What Linux says about its power, each the same on every CPU or null. See `linux_mode`. A machine may
 # have no platform profile. One that is there and could not be read is null too, and says so.
 GOVERNOR_POWER = {"driver": Maybe(WORDS), "governor": Maybe(WORDS), "energy_preference": Maybe(WORDS), "platform_profile": Maybe(WORDS), "battery": Maybe(BOOLEAN)}
@@ -189,7 +198,9 @@ MANIFEST = {
     "plan": [PLANNED], "attempts": [ATTEMPT], "state": re.compile("in_progress|complete|void"), "void_reason": Maybe(WORDS),
 }
 # For each schema of a set: its manifest, and the only kind of result that may be in it.
-FORMS = {SCHEMA: (MANIFEST, RESULT), LIGHT_SCHEMA: (dict(MANIFEST, schema=re.compile(re.escape(LIGHT_SCHEMA))), RESULT)}
+FORMS = {SCHEMA: (MANIFEST, RESULT)}
+for old in (LIGHT_SCHEMA, ONE_LIMIT_SCHEMA):
+    FORMS[old] = dict(MANIFEST, schema=re.compile(re.escape(old))), ONE_LIMIT_RESULT
 for old, seen in ((FIRST_SCHEMA, FIRST_CONDITIONS), (GOVERNOR_SCHEMA, GOVERNOR_CONDITIONS)):
     FORMS[old] = dict(MANIFEST, schema=re.compile(re.escape(old)), attempts=[dict(ATTEMPT, before=seen, after=seen)]), OLD_RESULT
 
@@ -296,6 +307,18 @@ def result_problems(result, files, protocol, fixture):
         if not out:
             need(all(abs(summary[m]["median_ns"] - median(samples_of(result, m))) < 1 and summary[m]["samples"] == protocol["iterations"] for m in MEASURES), "the summary does not follow from the samples")
     return out
+
+
+def limits_problem(config, files, schema):
+    """Whether Redline's time limits were other ones than those for a run with this many files, in a set
+    of this schema. A run that failed had them too, so its result has to say the same. Sets of LIGHT_SCHEMAS
+    are read as they always were: any whole number, which only has to be the same in all runs of one size."""
+    if schema in LIGHT_SCHEMAS:
+        return None
+    want = {"command_timeout_ms": TIMEOUT_MS}
+    if schema != ONE_LIMIT_SCHEMA:
+        want["test_related_timeout_ms"] = RELATED_TIMEOUT_MS[files]
+    return None if {k: x for k, x in config.items() if k.endswith("_timeout_ms")} == want else "other time limits"
 
 
 def mix_plan(rounds):
@@ -493,7 +516,7 @@ def read_set(directory):
         return None, {}, ["manifest.json cannot be read: %s" % type(e).__name__]
     # A schema that is not known is refused as a wrong one of the present form.
     schema = manifest.get("schema") if isinstance(manifest, dict) else None
-    form, expected = FORMS[schema if schema in LIGHT_SCHEMAS else SCHEMA]
+    form, expected = FORMS[schema if schema in PAST_SCHEMAS else SCHEMA]
     fixture = fixture_of(schema)
     wrong = mismatch(manifest, form, "manifest")
     if wrong:
@@ -551,6 +574,9 @@ def read_set(directory):
         if a["test_files"] not in fixture.selections:
             problems.append("%s: an unknown number of test files" % what)
             continue
+        limits = limits_problem(result["configuration"], a["test_files"], schema)
+        if limits:
+            problems.append("%s: %s" % (what, limits))
         wrong = result_problems(result, a["test_files"], protocol, fixture)
         if a["state"] == "completed":
             problems += ["%s: %s" % (what, w) for w in wrong]
