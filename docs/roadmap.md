@@ -19,6 +19,8 @@ Today's fixture has 2,000 files, 3.7 MB of source and 16 edited files, with no d
 
 This is **2.1**, done when it meets [the design's conditions](design-typescript-workload.md#done-when). All its steps are built. [Validation](validation.md) is incomplete: it needs tests that [load what real ones do](design-test-cost.md), which [the present ones do not](calibration.md#what-the-tests-load), and then sets from the Mac and from a physical Linux machine, which is ready. **2.2** adds offline package installation, before any concurrency. A Python workload follows, before any claim about agents in general.
 
+A [separate proposal for a pinned TypeScript application](design-real-typescript.md) would add one real example alongside the generated project. The conditions for 2.1 stay in place.
+
 ## Then
 
 - **3. Concurrent execution and scheduling.** `--agents N`, bounded by CPUs, memory and free space. Record start times, treat a round of agents as the unit of comparison, and measure Redline's own overhead: without these, a concurrent result cannot be trusted. Add an activity profile with idle periods, kept apart from the continuous workloads: they answer different questions.
