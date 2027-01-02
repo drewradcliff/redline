@@ -5,6 +5,7 @@
 request for a stranger, so a test can tell a refusal by the kernel from a guard that never asked.
 """
 import ast
+import errno
 import itertools
 import os
 import signal
@@ -26,7 +27,7 @@ class World:
     """Stands in for `guard.Kernel` and `subprocess.Popen`."""
 
     def __init__(self, test):
-        self.test, self.numbers, self.processes, self.zombies = test, itertools.count(100), {}, set()
+        self.test, self.numbers, self.processes, self.zombies = test, itertools.count(os.getpid() + 100), {}, set()
         self.asked, self.refused, self.direct, self.commands = [], [], [], []
         self.kernel_protects, self.shell_works, self.listing_works = True, True, True
         self.on_scan, self.answers, self.command, self.shell_stays = [], {}, lambda child: None, False
@@ -529,6 +530,18 @@ class GuardTest(unittest.TestCase):
 
 
 class ElsewhereTest(unittest.TestCase):
+    def test_only_a_missing_process_counts_as_gone(self):
+        kernel = object.__new__(guard.Kernel)
+        kernel.proc = mock.Mock()
+        with mock.patch.object(guard.ctypes, "get_errno") as error:
+            kernel.proc.proc_pidinfo.return_value = 0
+            error.return_value = errno.ESRCH
+            self.assertIsNone(kernel.identify(10))
+            for code in (0, errno.EPERM, errno.EINVAL):
+                error.return_value = code
+                with self.assertRaises(guard.CleanupFailed):
+                    kernel.identify(10)
+
     def test_other_systems_are_refused(self):
         for system, machine in (("Linux", "arm64"), ("Darwin", "x86_64")):
             with mock.patch.object(guard.platform, "system", lambda: system), mock.patch.object(guard.platform, "machine", lambda: machine):

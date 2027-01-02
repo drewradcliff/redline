@@ -29,3 +29,21 @@ python3 -I -B validation/excalidraw/compare.py "$stage" "$first" "$second" "$wor
 ```
 
 Require six successful comparisons. Exit 0 reports manifest digests and which fields varied. Exit 1 rejects the pair and exit 2 indicates incorrect usage. An exception, missing comparison or any other nonzero status also blocks the replay.
+
+## Verify cleanup on the Mac
+
+Use [Guard](../validation/excalidraw/guard.py) for each offline command, in the main thread of the private launcher. Supply the reviewed default-deny profile and fixed environment. A profile is trusted input. The guard checks process identity and cleanup. It cannot verify the profile's network or filesystem restrictions. Repeat the containment probes before running application code.
+
+```python
+with Guard(profile) as command:
+    command.start(argv, cwd=worktree, env=environment)
+    result = command.wait(timeout=limit)
+```
+
+Retain the result privately. Reject any exception, unexpected exit, timeout, interruption, excess output or leftover, even if cleanup succeeded. Apply this to expected test failures too. Keep the 600-second install and 900-second command limits. Never fall back to an unsupervised launch.
+
+A helper shell inside the command's sandbox can signal only that sandbox's processes. The launcher can stop its own unreaped child. It never signals a PID from a scan. The guard checks two random sandbox permissions in a fixed order and checks process identity on both sides of the query. For each candidate the helper checks signal permission before requesting termination. The kernel enforces the sandbox boundary again at delivery. This also covers a grandchild that starts another session or closes its pipes.
+
+Before each command the guard tests the boundary with two children it owns. Only the one inside may be stopped by the helper. It repeats process scans during cleanup and rejects unresolved observations. This relies on undocumented macOS interfaces, including `sandbox_check`. Loss of the helper can prevent cleanup. Killing the launcher itself with SIGKILL can leave processes behind. In either case stop for inspection. This procedure establishes no CPU or memory accounting.
+
+`make test-validation` uses invented captures and a simulated process table. The private Mac check also exercised seven stand-ins with known PIDs across three groups. They covered a successful and a failing parent leaving children, inherited pipes, a detached orphan, two timeouts and launcher interruption. The independent PID checks found no survivors and an unrelated control stayed alive.
