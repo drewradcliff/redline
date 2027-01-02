@@ -113,6 +113,7 @@ test-validation:
 	python3 -B validation/test_validate.py
 	python3 -B validation/test_costs.py
 	python3 -I -B validation/excalidraw/test_compare.py
+	python3 -I -B validation/excalidraw/test_guard.py
 
 # Exploratory: what the generated tests cost, and what element-web's do. Needs `make calibrate` once.
 .PHONY: validation-coverage validation-costs
