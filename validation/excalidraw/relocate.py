@@ -12,10 +12,12 @@ Here both replays must have the one tree that PINS has for the track and stage, 
 
 - The values that compare.py lets differ are checked as there. Each is then replaced with a byte SOH.
 - The root is replaced with a byte NUL, only in the places of SLOTS and only as often as it says.
+- One source in the map of the main script is a relative path up to `/`, so it has one `../` for each directory
+  above. That source must be exactly the path from this root. It is then spelled as in the replays of PINS.
 - Each of these files then has the size and SHA-256 of its canonical bytes in the manifest. Every other row
   stays as it is. PINS has the SHA-256 of that manifest.
 
-Neither byte may be in a file before. So a file has a canonical form only if it has exactly its root and values
+Neither of these bytes may be in a file before. So a file has a canonical form only if it has exactly its root and values
 in those places, and a change is refused even if both replays have it.
 """
 import fcntl
@@ -42,6 +44,15 @@ SLOTS = {
     "node_modules/.pnpm-workspace-state-v1.json": (15, r'(?<=")%s(?=/wt(?:/[^"\n]+)?": \{|/store/v11")'),
     BUILD + "sw.js.map": (10, r"(?<= from ')%s(?=/wt/node_modules/\.pnpm/workbox-[^'\n]+\.mjs')"),
 }
+# The map of the main script of each track. Its name has a hash of the script, so it is another for each.
+INDEX = {"baseline": "assets/index-CGHvoZ1r.js.map", "app": "assets/index-SVXNe0il.js.map"}
+INDEX_AT = {"installed": {}, "build": INDEX, "tested": {track: BUILD + path for track, path in INDEX.items()}}
+# Everything before `sources[10]`, from the first byte on, and then that source. Nothing there is escaped, so the
+# source is the eleventh string of the array and the bytes are its value.
+INDEX_SOURCE = re.compile(rb'\A\{"version":3,"mappings":"[^"\\]*","names":\[(?:"[^"\\]*"(?:,"[^"\\]*")*)?\],"ignoreList":\[[0-9,]*\],"sources":\[(?:"[^"\\]*",){10}"([^"\\]*)"[],]')
+PLUGIN = "@vite-plugin-pwa/virtual:pwa-register"
+PINNED_SOURCE = "../" * 8 + PLUGIN
+
 LAUNCHER_SLOTS = 7, r"(?m)(?:(?<=export NODE_PATH=')|(?<=:)|(?<=^# cmd-shim-target=))%s(?=/wt/)"
 
 # From two replays of each track on 2027-01-02. The edit comes after the installation, so that has one pin.
@@ -109,6 +120,7 @@ def capture(stage, tree, destination):
     require(compare.read(worktree + "/" + GIT, GIT, 4096) == b"gitdir: %s/repo/.git/worktrees/wt\n" % root.encode(), "the worktree belongs to another repository")
     digest = compare.capture(stage, tree, destination)
     rows = compare.parse_manifest(compare.read(os.path.join(destination, compare.MANIFEST), "a manifest"))
+    require(stage == "installed" or sum(path in rows for path in INDEX_AT[stage].values()) == 1, "the build does not have one known index map")
     for path in rows:
         if special(stage, path) and path not in compare.FIELDS[stage]:
             at = os.path.join(destination, compare.FILES, path)
@@ -124,9 +136,10 @@ def write(at, data):
         f.write(data)
 
 
-def special(stage, path):
-    """Whether `path` has a canonical form other than its own bytes."""
-    return path in compare.FIELDS[stage] or stage != "build" and (path == GIT or LAUNCHER.fullmatch(path) is not None)
+def special(stage, path, track=None):
+    """Whether `path` has a canonical form other than its own bytes, in this track or in any."""
+    index = INDEX_AT[stage]
+    return path in compare.FIELDS[stage] or path in (index.values() if track is None else (index.get(track),)) or stage != "build" and (path == GIT or LAUNCHER.fullmatch(path) is not None)
 
 
 # --- Comparing ---
@@ -146,8 +159,18 @@ def mark_root(path, text, root):
     return marked
 
 
+def pin_index_source(data, root):
+    """The index map with the source that depends on how deep the root is as in the pinned replays."""
+    expected = os.path.relpath("/" + PLUGIN, root + "/wt/" + BUILD + "assets").encode()
+    found = INDEX_SOURCE.match(data)
+    require(found and found[1] == expected and data.count(b'"%s"' % expected) == 1, "the eleventh source is not the one of this root")
+    return data[:found.start(1)] + PINNED_SOURCE.encode() + data[found.end(1):]
+
+
 def canonical_file(stage, path, data, root):
-    require(not {0, 1} & set(data), "a file has a reserved byte")
+    require(b"\0" not in data and b"\1" not in data, "a file has a reserved byte")
+    if path in INDEX_AT[stage].values():
+        return pin_index_source(data, root)
     full = BUILD + path if stage == "build" else path
     if path in compare.FIELDS[stage]:
         text = "\1".join(compare.split(data, compare.FIELDS[stage][path], root + "/wt")[0])
@@ -159,13 +182,14 @@ def canonical_file(stage, path, data, root):
     return (mark_root(full, text, root) if full in SLOTS or LAUNCHER.fullmatch(full) else text).encode("utf-8")
 
 
-def canonical(stage, rows, directory, root):
+def canonical(track, stage, rows, directory, root):
     """The SHA-256 of the canonical manifest of a capture."""
+    require(stage == "installed" or INDEX_AT[stage][track] in rows, "%s: the index map of this track is missing" % stage)
     require(stage == "build" or sum(LAUNCHER.fullmatch(path) is not None for path in rows) == LAUNCHERS, "there are not %d launchers" % LAUNCHERS)
     lines = []
     for path, row in rows.items():
         payload = row.payload
-        if special(stage, path):
+        if special(stage, path, track):
             at = os.path.join(directory, compare.FILES, path)
             what = "a launcher" if LAUNCHER.fullmatch(path) else path
             require(os.path.realpath(os.path.dirname(at)) == os.path.dirname(at), what + " has a linked parent")
@@ -187,7 +211,7 @@ def check_replay(track, at, root):
         data = compare.read(os.path.join(directory, compare.MANIFEST), "a manifest")
         trees[stage], hashes[stage] = compare.parse_manifest(data), hashlib.sha256(data).hexdigest()
         origins.add(compare.read(os.path.join(directory, ORIGIN), "an origin", 4096))
-        require(canonical(stage, trees[stage], directory, root) == PINS[track][stage], "%s: not the pinned tree of this track" % stage)
+        require(canonical(track, stage, trees[stage], directory, root) == PINS[track][stage], "%s: not the pinned tree of this track" % stage)
     require(len(origins) == 1, "the stages are of different worktrees")
     where = origins.pop()
     identity = re.fullmatch(rb"%s/wt\n(0|[1-9][0-9]{0,9}) ([1-9][0-9]{0,19})\n" % re.escape(root.encode()), where)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of relocate.py. Every file here is made up, with only the structure that the comparison needs.
 
-The files are templates with NUL for the root and SOH for a value. `manifest` turns them into the expected
+The files are templates with NUL for the root and SOH for a value. In the index map UP stands for the way from its
+directory to `/`. `manifest` turns them into the expected
 canonical manifests without using relocate.py, and the same templates filled in are what gets captured.
 """
 import contextlib
@@ -24,6 +25,8 @@ import relocate
 MODULES, STATE, RESULTS = "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json", "node_modules/.vite/results.json"
 BUILD = "excalidraw-app/build/"
 MAP, SITEMAP = BUILD + "sw.js.map", BUILD + "sitemap.xml"
+INDEX = {"baseline": BUILD + "assets/index-CGHvoZ1r.js.map", "app": BUILD + "assets/index-SVXNe0il.js.map"}
+UP, PLUGIN = "../" * 8, "@vite-plugin-pwa/virtual:pwa-register"  # As in the expected manifests.
 SHIM = "node_modules/.bin/tool0"
 STAGES = ("installed", "build", "tested")
 SHA = lambda data: hashlib.sha256(data).hexdigest()
@@ -47,6 +50,8 @@ def templates(track):
         SITEMAP: '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><lastmod>\1</lastmod></url></urlset>',
         RESULTS: '{"version":"3.0.6","results":[%s]}' % ",".join('["%s",{"duration":\1,"failed":false}]' % name for name in sorted(compare.TESTS)),
     }
+    sources = ["../a%d.ts" % i for i in range(10)] + [UP + PLUGIN, "../a11.ts"]
+    files[INDEX[track]] = '{"version":3,"mappings":"AAAA;BBBB","names":["a","b"],"ignoreList":[1,2],"sources":%s,"sourcesContent":["let \\"%s\\";"],"file":"index.js"}' % (json.dumps(sources, separators=(",", ":")), track)
     for i in range(relocate.LAUNCHERS):
         package = "node_modules/.pnpm/p%d/node_modules" % i
         paths = "\0/wt/%s/p/node_modules:\0/wt/%s:\0/wt/node_modules/.pnpm/node_modules" % (package, package)
@@ -83,7 +88,14 @@ def values(n):
 def fill(path, text, root, n):
     for value in values(n).get(path, ()):
         text = text.replace("\1", value, 1)
+    if path in INDEX.values():
+        text = text.replace(UP, up(root))
     return text.replace("\0", root)
+
+
+def up(root):
+    """One step for each directory from `/` to the one of the index map."""
+    return "../" * len([part for part in (root + "/wt/" + BUILD + "assets").split("/") if part])
 
 
 def put(at, text):
@@ -149,7 +161,8 @@ class RelocateTest(unittest.TestCase):
                         before[rows] = f.read()
                     with open(at, newline="") as f:
                         before[at] = f.read()
-                    text = change(before[at].replace(self.roots[side], "\0")).replace("\0", self.roots[side])
+                    text = change(before[at].replace(self.roots[side], "\0").replace(up(self.roots[side]), UP)).replace("\0", self.roots[side])
+                    text = text.replace(UP, up(self.roots[side]))
                     self.assertNotEqual(text, before[at])
                     data = text.encode()
                     with open(at, "wb") as f:
@@ -198,9 +211,10 @@ class RelocateTest(unittest.TestCase):
             with open("%s/baseline-%s/manifest" % (self.sides[0], stage), "rb") as f:
                 rows = compare.parse_manifest(f.read())
             files = {os.path.relpath(os.path.join(d, name), "%s/baseline-%s/files" % (self.sides[0], stage)) for d, _, names in os.walk("%s/baseline-%s/files" % (self.sides[0], stage)) for name in names}
-            extra = {path for path in rows if path == ".git" or "node_modules/.bin/" in path and rows[path].kind == "F"}
+            index = INDEX["baseline"][len(BUILD) if stage == "build" else 0:]
+            extra = {path for path in rows if path in (".git", index) or "node_modules/.bin/" in path and rows[path].kind == "F"}
             self.assertEqual(files, set(compare.FIELDS[stage]) | extra)
-            self.assertEqual(len(extra), 0 if stage == "build" else 251)
+            self.assertEqual(len(extra), {"installed": 251, "build": 1, "tested": 252}[stage])
 
     def test_wrong_track(self):
         self.refuse("no such track", track="other")
@@ -209,6 +223,17 @@ class RelocateTest(unittest.TestCase):
             for side, to in zip(self.sides, sides):
                 for stage in STAGES:
                     shutil.copytree("%s/app-%s" % (side, stage), "%s/baseline-%s" % (to, stage))
+            self.refuse("^build: the index map of this track is missing", sides=sides)
+            # Also if the map has the name that it has in the other track.
+            for to in sides:
+                for stage in ("build", "tested"):
+                    directory = "%s/baseline-%s/" % (to, stage)
+                    old, new = [INDEX[track][len(BUILD) if stage == "build" else 0:] for track in ("app", "baseline")]
+                    os.rename(directory + "files/" + old, directory + "files/" + new)
+                    with open(directory + "manifest") as f:
+                        text = f.read()
+                    with open(directory + "manifest", "w") as f:
+                        f.write(text.replace("\t%s\n" % old, "\t%s\n" % new))
             self.refuse("^build: not the pinned tree", sides=sides)
 
     def test_roots(self):
@@ -265,9 +290,36 @@ class RelocateTest(unittest.TestCase):
         with self.changed(RESULTS, reverse):
             self.refuse("^tested: not the pinned")
 
+    def test_depth_of_the_index_source(self):
+        path, token = INDEX["baseline"], '"%s"' % (UP + PLUGIN)
+        wrong = "the eleventh source is not"
+        # One step more or less, other spellings of the same path, and what only looks like it.
+        for new in ('"../%s"' % (UP + PLUGIN), '"%s"' % (UP[3:] + PLUGIN), '"./%s"' % (UP + PLUGIN), '"/%s"' % PLUGIN, '"%s/%s"' % (UP, PLUGIN), token.replace("@", "\\u0040"), token.replace("/@", "\\/@"), '"%sx/../%s"' % (UP, PLUGIN), '"%s"' % (UP + PLUGIN + "s"),
+                    '"%s"' % (UP + "@vite-plugin-pwa/virtual:pwa-info"), '"%s"' % (UP + PLUGIN.upper()), "null", "[%s]" % token):
+            self.everywhere(wrong, path, token, new)
+        # The right source in another place, twice, or where a parser would not take it from.
+        for old, new in (('"../a9.ts",' + token, token + ',"../a9.ts"'), (token + ',"../a11.ts"', '"../a11.ts",' + token), ('"../a11.ts"', token), ('"names":["a"', '"names":[' + token), ('"../a3.ts"', '"../a\\u0033.ts"'), ('"sources":', '"x":[],"sources":'),
+                         ('"version":3', '"version": 3'), ('"version":3', '"sources":[],"version":3'), ('{"version"', ' {"version"'), ('"ignoreList":[1,2],', ""), ('"sourcesContent":["', '"sourcesContent":[%s,"' % token)):
+            self.everywhere(wrong, path, old, new)
+
+    def test_the_rest_of_the_index_map(self):
+        for old, new in (("AAAA", "AAAB"), ('"names":["a"', '"names":["c"'), ("[1,2]", "[1,3]"), ('"../a3.ts"', '"../a4.ts"'), ('"../a11.ts"', '"../a12.ts"'), ("let ", "var "), ('"file":"index.js"', '"file":"index.js","sources":[]'), ('"index.js"}', '"index.js"}\n')):
+            self.everywhere("^build: not the pinned", INDEX["baseline"], old, new)
+
+    def test_index_source_at_each_depth(self):
+        text = templates("baseline")[INDEX["baseline"]]
+        for stage, path in (("build", INDEX["baseline"][len(BUILD):]), ("tested", INDEX["baseline"])):
+            for root in ("/a/b", "/a/b/c/d", "/a/b/c/d/e/f/g"):
+                right = text.replace(UP, up(root))
+                self.assertEqual(relocate.canonical_file(stage, path, right.encode(), root), text.encode())
+                # Also the source as it is in the expected manifests, unless this root is as deep.
+                for other in {"/a", "/a/b/c", "/a/b/c/d", "/a/b/c/d/e"} - {root}:
+                    with self.assertRaisesRegex(compare.Mismatch, "eleventh source"):
+                        relocate.canonical_file(stage, path, text.replace(UP, up(other)).encode(), root)
+
     def test_reserved_bytes(self):
         # A marker in place of what it stands for would give the same canonical bytes.
-        for path, old in ((SHIM, "#!/bin/sh"), (MODULES, "v11"), (MAP, "AAAA"), (SITEMAP, "<url>"), (RESULTS, "3.0.6"), (".git", "gitdir")):
+        for path, old in ((SHIM, "#!/bin/sh"), (MODULES, "v11"), (MAP, "AAAA"), (SITEMAP, "<url>"), (RESULTS, "3.0.6"), (".git", "gitdir"), (INDEX["baseline"], "AAAA")):
             self.everywhere("launcher is not" if path == SHIM else "reserved byte", path, old, old + "\1")
         for reserved in (b"\0", b"\1"):
             with self.assertRaisesRegex(compare.Mismatch, "reserved byte"):
@@ -298,7 +350,7 @@ class RelocateTest(unittest.TestCase):
                                 f.write(text)
 
     def test_kept_files_are_bound_to_the_manifest(self):
-        for path in (SHIM, ".git", MODULES, MAP):
+        for path in (SHIM, ".git", MODULES, MAP, INDEX["baseline"]):
             with self.subTest(path), self.changed(path, lambda text: text + " ", sides=(1,), rehash=False):
                 self.refuse("launcher is not|not the file of its manifest")
 
@@ -395,6 +447,31 @@ class RelocateTest(unittest.TestCase):
         digest = relocate.capture("installed", root + "/wt", self.at + "/quiet-evidence")
         self.assertEqual(digest, SHA(compare.manifest(root + "/wt")))
         self.assertEqual(compare.manifest(root), before)
+
+    def test_index_map_is_needed(self):
+        for stage in ("build", "tested"):
+            at = "%s/baseline-%s/" % (self.sides[0], stage)
+            name = INDEX["baseline"][len(BUILD) if stage == "build" else 0:]
+            os.rename(at + "files/" + name, self.at + "/moved")
+            try:
+                self.refuse("cannot be read")
+            finally:
+                os.rename(self.at + "/moved", at + "files/" + name)
+        # A build with the map of neither track, or with both.
+        root = self.live("unknown")
+        for path, text in templates("baseline").items():
+            if path.startswith(BUILD):
+                put("%s/wt/%s" % (root, path), fill(path, text, root, 1))
+        index = "%s/wt/%s" % (root, INDEX["baseline"])
+        shutil.copy(index, "%s/wt/%s" % (root, INDEX["app"]))
+        def refused(name):
+            with self.assertRaisesRegex(compare.Mismatch, "one known index map"):
+                relocate.capture("build", root + "/wt/" + BUILD[:-1], self.at + "/" + name)
+            self.assertFalse(os.path.exists("%s/%s/origin" % (self.at, name)))
+        refused("both-maps")
+        os.unlink("%s/wt/%s" % (root, INDEX["app"]))
+        os.rename(index, os.path.dirname(index) + "/index-CGHvoZ1R.js.map")
+        refused("no-known-map")
 
     def test_worktree_replaced_during_the_capture(self):
         root, real = self.live("replaced"), compare.capture
