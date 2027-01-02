@@ -190,12 +190,13 @@ def check_replay(track, at, root):
         require(canonical(stage, trees[stage], directory, root) == PINS[track][stage], "%s: not the pinned tree of this track" % stage)
     require(len(origins) == 1, "the stages are of different worktrees")
     where = origins.pop()
-    require(re.fullmatch(rb"%s/wt\n[0-9]+ [0-9]+\n" % re.escape(root.encode()), where), "a capture is from another root")
+    identity = re.fullmatch(rb"%s/wt\n(0|[1-9][0-9]{0,9}) ([1-9][0-9]{0,19})\n" % re.escape(root.encode()), where)
+    require(identity and int(identity[1]) < 2**32 and int(identity[2]) < 2**64, "a capture is from another root or has an invalid identity")
     # The pins leave the values open. These tie the stages of one replay together by them.
     build = {path[len(BUILD):]: row for path, row in trees["tested"].items() if path.startswith(BUILD)}
     require(build == trees["build"], "the build is not the one in the tested tree")
     require(all(trees["tested"][path] == trees["installed"][path] for path in compare.INSTALLED), "the tested tree is from another installation")
-    return hashes, where.split(b"\n")[1]
+    return hashes, (int(identity[1]), int(identity[2]))
 
 
 def compare_roots(track, first, second, first_root, second_root):

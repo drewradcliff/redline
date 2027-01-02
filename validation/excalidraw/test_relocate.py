@@ -336,6 +336,11 @@ class RelocateTest(unittest.TestCase):
                                ([right.split("\n")[0] + "\n" + other.split("\n")[1] + "\n"] * 3, "one worktree")):
             record(texts)
             self.refuse(pattern)
+        device, inode = other.splitlines()[1].split()
+        for invalid in ("0%s %s" % (device, inode), "%s 0%s" % (device, inode), "1 0", "4294967296 1", "1 18446744073709551616"):
+            with self.subTest(identity=invalid):
+                record([right.splitlines()[0] + "\n" + invalid + "\n"] * 3)
+                self.refuse("invalid identity")
         os.unlink(ats[0])
         self.refuse("an origin cannot be read")
 
