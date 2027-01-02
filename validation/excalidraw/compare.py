@@ -17,6 +17,7 @@ This says that two replays agree, not that either is right. Inputs, commands and
 """
 import collections
 import datetime
+import decimal
 import hashlib
 import json
 import os
@@ -48,12 +49,12 @@ def require(ok, what):
 
 # --- Reading files and manifests ---
 
-def read(path, what):
-    """The bytes of a regular file that is not reached through a link."""
+def read(path, what, limit=None):
+    """Read a regular file without following a final symlink or trusting a claimed size."""
     try:
         with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
             require(stat.S_ISREG(os.fstat(f.fileno()).st_mode), what + " is not a file")
-            return f.read()
+            return f.read() if limit is None else f.read(limit + 1)
     except OSError:
         raise Mismatch(what + " cannot be read") from None
 
@@ -83,6 +84,7 @@ def parse_manifest(data):
 
 def manifest(tree):
     """The manifest of everything in `tree`. Refuses what a row cannot hold."""
+    require(not os.path.islink(os.path.normpath(tree)), "the tree is a link")
     rows = []
 
     def add(directory, prefix):
@@ -132,8 +134,9 @@ def capture(stage, tree, destination):
 def bound(rows, path, at):
     """The bytes at `at`, if they are those that the manifest has for `path`."""
     require(path in rows and rows[path].kind == "F", path + " is missing")
-    require(int(rows[path].payload.split(" ")[0]) <= MOST_BYTES, path + " is too large")
-    data = read(at, path)
+    size = rows[path].payload.split(" ")[0]
+    require(len(size) <= len(str(MOST_BYTES)) and int(size) <= MOST_BYTES, path + " is too large")
+    data = read(at, path, int(size))
     require(rows[path].payload == "%d %s" % (len(data), hashlib.sha256(data).hexdigest()), path + " is not the file of its manifest")
     return data
 
@@ -267,7 +270,13 @@ def results(text, _):
         keys(result, ["duration", "failed"])
         equal(member(result, "failed"), False)
         duration = member(result, "duration")
-        require(type(duration.data) in (int, float) and 0 <= duration.data <= LONGEST_MS, "a duration is not a number of milliseconds")
+        # Compare the original decimal token. A float can round a negative to zero or a value
+        # just over the command limit down to that limit.
+        try:
+            valid = type(duration.data) in (int, float) and 0 <= decimal.Decimal(text[duration.start:duration.end]) <= LONGEST_MS
+        except decimal.InvalidOperation:
+            valid = False
+        require(valid, "a duration is not a number of milliseconds")
         spans[name.data] = duration.start, duration.end
     require(set(spans) == TESTS, "the results are not those of the four test files")
     return {"duration of " + name.rpartition("/")[2]: span for name, span in spans.items()}
@@ -355,7 +364,10 @@ def compare(stage, first, second, worktree):
 
 
 def split_file(rows, path, side, check, worktree):
-    content = bound(rows, path, os.path.join(side, FILES, path))
+    at = os.path.join(side, FILES, path)
+    parent = os.path.dirname(at)
+    require(os.path.realpath(parent) == parent, path + " has a linked parent")
+    content = bound(rows, path, at)
     try:
         return split(content, check, worktree)
     except Mismatch as e:

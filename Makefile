@@ -112,6 +112,7 @@ check-validation:
 test-validation:
 	python3 -B validation/test_validate.py
 	python3 -B validation/test_costs.py
+	python3 -I -B validation/excalidraw/test_compare.py
 
 # Exploratory: what the generated tests cost, and what element-web's do. Needs `make calibrate` once.
 .PHONY: validation-coverage validation-costs
@@ -137,11 +138,6 @@ check-part-c:
 # Only stand-ins run, and no time of theirs means anything.
 test-part-c:
 	python3 -B validation/test_timing.py
-
-# The comparator of the private replays in docs/excalidraw-local.md, with made-up files only.
-.PHONY: test-excalidraw
-test-excalidraw:
-	python3 -B validation/excalidraw/test_compare.py
 
 clean:
 	rm -rf build .blood

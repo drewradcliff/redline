@@ -163,6 +163,11 @@ class CompareTest(unittest.TestCase):
             text = contents(1)[RESULTS].replace('"failed":false', '"failed":' + failed, 1)
             self.refuse("expected value", self.pair(first={"RESULTS": text}, second={"RESULTS": text}))
 
+    def test_duration_bounds_before_rounding(self):
+        for token in ("-1e-400", "900000.00000000000000001", "1e-999999999999999999999999"):
+            text = contents(1)[RESULTS].replace('"duration":10.5,', '"duration":' + token + ',', 1)
+            self.refuse("duration", self.pair(first={"RESULTS": text}, second={"RESULTS": text}))
+
     def test_order_of_the_results(self):
         data = json.loads(contents(2)[RESULTS])
         data["results"].reverse()
@@ -218,6 +223,18 @@ class CompareTest(unittest.TestCase):
                 with open(os.path.join(side, "manifest"), "w") as f:
                     f.writelines(rows)
             self.refuse("is missing", sides)
+
+    def test_links_cannot_redirect_a_capture_or_its_files(self):
+        root = self.tree("tested", 1)
+        link = os.path.join(self.at, "redirect")
+        os.symlink(root, link)
+        with self.assertRaisesRegex(compare.Mismatch, "tree is a link"):
+            self.capture("tested", link)
+        sides = self.pair()
+        files = os.path.join(sides[0], "files")
+        os.rename(files, files + "-moved")
+        os.symlink(files + "-moved", files)
+        self.refuse("linked parent", sides)
 
     def test_capture_needs_every_file(self):
         root = self.tree("tested", 1)
