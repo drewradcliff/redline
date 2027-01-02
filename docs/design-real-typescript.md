@@ -23,7 +23,7 @@ The [first screen](typescript-app-screen.md) led to an [asset review](excalidraw
 
 ## What must work
 
-**Rebuild offline.** Pin the full commit and digests of the source, lockfile, package manager, runtime, compiler, runner, bundler and platform binaries. Verify downloads. From a verified local store, make two clean, frozen installs with networking and install scripts disabled. Require identical file trees per platform. Only the private Excalidraw feasibility check on macOS ARM64 may report a separate [field-level comparison](excalidraw-comparison.md) alongside raw differences. Check inputs before and after each run.
+**Rebuild offline.** Pin the full commit and digests of the source, lockfile, package manager, runtime, compiler, runner, bundler and platform binaries. Verify downloads. From a verified local store, make two clean, frozen installs with networking and install scripts disabled. Require identical file trees per platform. Only the private Excalidraw feasibility check on macOS ARM64 may report a separate [field-level comparison](excalidraw-comparison.md) alongside raw differences. For different workspace paths, also require the [pinned location checks](excalidraw-locations.md). Check inputs before and after each run.
 
 **Contain the application.** Tests execute third-party code. Require an unprivileged offline run with a fixed environment, writes confined to the disposable workspace and time limits on children. Reject any candidate that needs an exception. Publish only allowlisted metadata and digests.
 
