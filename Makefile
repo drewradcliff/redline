@@ -138,5 +138,10 @@ check-part-c:
 test-part-c:
 	python3 -B validation/test_timing.py
 
+# The comparator of the private replays in docs/excalidraw-local.md, with made-up files only.
+.PHONY: test-excalidraw
+test-excalidraw:
+	python3 -B validation/excalidraw/test_compare.py
+
 clean:
 	rm -rf build .blood
