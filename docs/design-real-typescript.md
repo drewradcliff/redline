@@ -1,6 +1,6 @@
 # Editing and verifying a pinned TypeScript application
 
-**Proposal for review.** Screen applications for a separate workload, provisionally `typescript-app`. No application is selected. Git stays the default. The [generated workload](design-typescript-workload.md), its references, twelve limits, [Part C](design-test-cost.md#part-c-provisional-limits) and published results stay as they are. This proposal does not complete milestone 2.1.
+**Proposal for review.** Excalidraw is the candidate for a separate workload, provisionally `typescript-app`. It has not been accepted. Git stays the default. The [generated workload](design-typescript-workload.md), its references, twelve limits, [Part C](design-test-cost.md#part-c-provisional-limits) and published results stay as they are. This proposal does not complete milestone 2.1.
 
 How long does one local edit and verification cycle take, and how much CPU and memory does it need? A real application preserves the developers' tool and dependency choices. Keeping it runnable costs maintenance, and the result describes only that application and task.
 
@@ -19,7 +19,7 @@ The exploratory breakdown groups [distinct V8 scripts](design-test-cost.md#what-
 2. Prefer MIT, BSD or Apache-2.0 projects. Review the exact license of the source, assets, dependencies and native tools. Record obligations and notices. Ship only a manifest and Redline's own instructions by default. Fetch from approved upstreams during explicit setup. Redistributing any source, patches, binaries or caches requires separate review. Reject unclear rights.
 3. Publish the ordered shortlist, exclusions, feature, edit, test selection rule and commands before collecting counts or times. Try the first eligible candidate. Record any failed gate before considering the next. If none qualifies, stop for review. Never choose by speed or proximity to element-web's counts.
 
-The [first screen](typescript-app-screen.md) led to an [asset review](excalidraw-replay.md). A [proposed rule for private local use](local-application-rights.md) would narrow the rights review in item 2. The original rule stands pending approval.
+The [first screen](typescript-app-screen.md) led to an [asset review](excalidraw-replay.md). The [private Excalidraw fixture](excalidraw-local.md) applies the [local-only review](local-application-rights.md) to a distinct source tree. Approval covers an untimed feasibility check only.
 
 ## What must work
 
