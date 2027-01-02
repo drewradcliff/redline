@@ -47,3 +47,26 @@ A helper shell inside the command's sandbox can signal only that sandbox's proce
 Before each command the guard tests the boundary with two children it owns. Only the one inside may be stopped by the helper. It repeats process scans during cleanup and rejects unresolved observations. This relies on undocumented macOS interfaces, including `sandbox_check`. Loss of the helper can prevent cleanup. Killing the launcher itself with SIGKILL can leave processes behind. In either case stop for inspection. This procedure establishes no CPU or memory accounting.
 
 `make test-validation` uses invented captures and a simulated process table. The private Mac check also exercised seven stand-ins with known PIDs across three groups. They covered a successful and a failing parent leaving children, inherited pipes, a detached orphan, two timeouts and launcher interruption. The independent PID checks found no survivors and an unrelated control stayed alive.
+
+## Mac ARM64 replay on 2027-01-02
+
+**All six same-path comparisons passed. All six raw manifest pairs differed.** The two runs used the guard and comparator from `3dc93df5e365eb4507bd7f504e20acea2c5762da`. The [original replay](excalidraw-local.md) remains a failed byte-for-byte check.
+
+An initial setup quoting error led to unpacking pnpm before verification. Nothing ran from that copy. It was discarded and setup restarted with the verified archive. The new fixture, notices, lockfile, tools and 1,207 package archives matched the previous pins. The guard launches through a shell, which can add environment variables. Setup and local capture checks ran separately from the offline commands.
+
+One containment check before the pair passed 20 probes. Both runs used the same private path sequentially, fresh inputs and the same extra case reports as before. Each ran 33 commands. The guard also covered the containment probe and online store fetch. No timeout, interruption, excess output, leftover or unresolved final scan was recorded. No real application process needed forced cleanup.
+
+All four offline installs passed. Both baselines passed. Each edit produced exactly the five expected TS2345 errors (exit 2). After adapting the callers the typecheck passed and only the selected X assertion failed (10.5 against 10, exit 1). Repair passed the target with 14 skipped. All 41 related case identities and outcomes matched baseline. All four production builds passed. Both patches matched the [five-file digest](excalidraw-local.md#results-in-both-completed-replays).
+
+The twelve captures matched a separate manifest walk. Each installed pair differed in the two pnpm files out of 68,274 entries. Each build pair differed in the sitemap and service-worker map out of 556. Each final worktree pair differed in those four files plus the Vitest cache out of 68,833. The fresh caches confirmed only four durations varied. The table gives raw manifest SHA-256 values.
+
+| Stage | Replay 1 | Replay 2 |
+|---|---|---|
+| Baseline, installed | `c0da21fdb3aff8b120aefb92766239a8ff1eef731a5e500210ef038f6544b2a9` | `cbb9c028f2d764ce543eb3f824229c65e911d53b88d9c2d05458b34429e8510c` |
+| Baseline, build | `2f4d2f0dfe3cc0a3e9560b53a2b4bcfcb7109451c5e5f06f25a7f4bcd0ee489f` | `e86a684f165fd78efc070e8c1027bab3083db26508eca1cded15893a42283633` |
+| Baseline, tested | `1755b2044bd7f04827ea15ce1e6fde8de3cfd17f73579fc6c73edb8b396178c2` | `02e9698654b4db7fac086ee8f2c414fbd7b34dc23868e11d5c224fc39b3d2d92` |
+| Edit, installed | `8ad8fc64bf9609ca119cad516b4d916f4ea20b6ae4be086453d904a7c0134226` | `725e68987480a9483bba38a1cd25f6e5048dde9233fb46a86db94ed8ba234e4a` |
+| Edit, build | `094f914c364058c44a66a1a32ee213896e60014d8aabdfac220fc3ee6bf3df95` | `30a9503f33d51020334bf436b3a46297255ee24bfc8eaf2401c83c80b382622d` |
+| Edit, tested | `019e1f6ff0bd7b35a057063a788d0f9f7e1c32bfe1d2924e94070a068e5d4a3c` | `adc83a8593ce97ed40761e64cc61af9729dab689bd7b2f902d8847fd71b99950` |
+
+**Location still matters.** The source map contains the workspace directory ten times in `sourcesContent`. A different root from the original replay changed those bytes. The comparator rejected changing that text or a cached failure flag in copies of the new captures, even with updated hashes. Keep those checks. Review how to give isolated agents stable paths before testing across locations. Linux, simultaneous agents, cache expiry, resource accounting and physical validation remain open.
